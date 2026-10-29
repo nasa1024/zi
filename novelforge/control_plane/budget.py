@@ -23,12 +23,16 @@ _PRICING: dict[str, tuple[float, float]] = {
     # Google Gemini 4：2026-11-30 前推广价 $2/$10，之后标准价 $4/$20。
     # 熔断按标准价保守估算；思考 token 按输出计费（provider 已并入 output）。
     "gemini-4-argon": (4.0, 20.0),
+    # Gemini 3.8 Flash（AGY 默认模型）：官方价未核实，按 Gemini 3 Flash 公开价
+    # $0.5/$3 估算；思考 token 同样按输出计。
+    "gemini-3.8-flash": (0.5, 3.0),
 }
 
 # 隐式缓存命中的输入单价（$/1M）。仅列出 Usage.input 已包含缓存命中量的模型；
 # 未列出的模型保持旧口径（cache_read 不参与计价）。
 _CACHED_INPUT_PRICING: dict[str, float] = {
     "gemini-4-argon": 0.20,   # 95% 折扣（推广期 $0.10）
+    "gemini-3.8-flash": 0.05,  # 估算：按 Gemini 3 Flash 缓存价（90% 折扣），偏保守
 }
 
 

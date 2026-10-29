@@ -37,9 +37,11 @@ def resolve_provider_env() -> tuple[Optional[str], Optional[str]]:
     """Resolve ``(provider, api_key)`` from the process env without cross-wiring.
 
     An explicit ``NOVELFORGE_PROVIDER`` is only ever paired with its own key.
+    ``agy`` (Gemini through the Antigravity SDK) shares the Gemini key.
     Without one, the provider is inferred from the available keys; Gemini wins
-    because it is the default creative model family.  ``GOOGLE_API_KEY`` is
-    too generic to drive inference and is only honoured for explicit Gemini.
+    because it is the default creative model family, and a Gemini key alone
+    never selects ``agy``.  ``GOOGLE_API_KEY`` is too generic to drive
+    inference and is only honoured for explicit Gemini / AGY.
     Returns ``(None, None)`` when nothing is configured.
     """
     requested = os.environ.get("NOVELFORGE_PROVIDER", "").strip().lower()
@@ -52,6 +54,8 @@ def resolve_provider_env() -> tuple[Optional[str], Optional[str]]:
         return "fake", None
     if requested in {"gemini", "google"}:
         return "gemini", gemini_key or os.environ.get("GOOGLE_API_KEY")
+    if requested == "agy":
+        return "agy", gemini_key or os.environ.get("GOOGLE_API_KEY")
     if requested in {"deepseek", "deepseek_anthropic"}:
         return requested, deepseek_key
     if requested == "anthropic":
@@ -121,6 +125,15 @@ def apply_provider_env(
             or cfg.provider.safety_threshold
         )
         # Unset tiers keep the Gemini 4 defaults chosen by the factory.
+        _apply_tier_model_env(cfg)
+    elif provider == "agy":
+        # Same endpoint override as Gemini; the SDK exposes no safety settings.
+        cfg.provider.base_url = (
+            os.environ.get("GEMINI_BASE_URL")
+            or os.environ.get("NOVELFORGE_GEMINI_BASE_URL")
+            or cfg.provider.base_url
+        )
+        # Unset tiers keep the AGY defaults (gemini-3.8-flash) from the factory.
         _apply_tier_model_env(cfg)
 
 

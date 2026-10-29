@@ -1123,7 +1123,9 @@ class AgentStartRequest(BaseModel):
     actor: str = Field(default="agent:web", max_length=200)
     governance_mode: Literal["human_gate", "auto_promote", "hybrid"] = "human_gate"
     hints: Optional[str] = Field(default=None, max_length=2000)
-    planning_horizon: int = Field(default=5, ge=1, le=10)
+    # 30 = LONG_OUTPUT_PLANNING_HORIZON; the runtime clamps to the configured
+    # model's max_planning_horizon (10 unless it reports long_output).
+    planning_horizon: int = Field(default=5, ge=1, le=30)
     auto_chapters: int = Field(default=1, ge=1, le=50)
 
 

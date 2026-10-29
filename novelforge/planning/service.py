@@ -84,8 +84,8 @@ class PlanningService:
     ) -> GeneratedPlanWindow:
         """Generate validated candidates without mutating planning tables."""
         limit = DEFAULT_PLANNING_HORIZON
-        if source == "volume_api":
-            # 卷规划是单次长输出：长输出模型（Gemini 4）可一次覆盖更大窗口
+        if source in ("volume_api", "agent"):
+            # 卷规划与 Agent 滚动路线都是单次长输出：长输出模型（Gemini 4）可一次覆盖更大窗口
             limit = max_planning_horizon(
                 build_project_config(project_id, self._db_path(conn), conn)
             )

@@ -691,6 +691,178 @@ class TestAgentChapterFlow:
         assert turn["status"] == "error"
         assert turn["finished_at"] is not None
 
+        # The rejected choice was never checkpointed: the session still waits
+        # on the same decision and accepts a different draft.
+        recovered = client.get(f"/v1/{project}/agent/{session['session_id']}").json()
+        assert recovered["status"] == "awaiting_choice"
+        assert recovered["decision"]["decision_id"] == decision_id
+        winner = next(
+            item for item in session["decision"]["options"]
+            if item["payload"]["candidate_index"] == detail["winner"]
+        )
+        response = client.post(
+            f"/v1/{project}/agent/{session['session_id']}/choose",
+            json={"action": "select", "option_id": winner["id"]},
+        )
+        assert response.status_code == 200, response.text
+        assert response.json()["stage"] == "post_chapter"
+
+
+def _checkpoint(project_id, session_id):
+    conn = _open_conn(project_id)
+    try:
+        return conn.execute(
+            "SELECT state_json, next_node, agy_conversation_id, agy_save_dir"
+            " FROM agent_checkpoints WHERE session_id=?",
+            (session_id,),
+        ).fetchone()
+    finally:
+        conn.close()
+
+
+class TestAgentCheckpointsV22:
+    def test_checkpoint_rows_track_pause_and_finish(self, client, project):
+        import json
+
+        session = _start(client, project)
+        row = _checkpoint(project, session["session_id"])
+        assert row["next_node"] == "choose"
+        state = json.loads(row["state_json"])
+        assert state["pending_decision_id"] == session["decision"]["decision_id"]
+        assert state["choice"] is None
+        assert row["agy_conversation_id"] is None and row["agy_save_dir"] is None
+
+        finished = _start(client, project, interaction_mode="autonomous", auto_chapters=1)
+        assert finished["status"] == "finished"
+        done = _checkpoint(project, finished["session_id"])
+        assert done["next_node"] is None
+        assert json.loads(done["state_json"])["stage"] == "finished"
+
+        conn = _open_conn(project)
+        try:
+            legacy_tables = conn.execute(
+                "SELECT COUNT(*) AS n FROM sqlite_master WHERE type='table'"
+                " AND name IN ('checkpoints','writes')"
+            ).fetchone()["n"]
+        finally:
+            conn.close()
+        assert legacy_tables == 0
+
+    def test_failed_prepare_is_retried_by_next_resume(self, client, project, monkeypatch):
+        import novelforge.app.agent_runtime as runtime_mod
+        from novelforge.app.deps import get_registry
+
+        session = _start(client, project)
+        story_option = session["decision"]["options"][0]["id"]
+        original = runtime_mod.generate_volume_options
+
+        def fail_volume(*args, **kwargs):
+            raise RuntimeError("synthetic volume failure")
+
+        monkeypatch.setattr(runtime_mod, "generate_volume_options", fail_volume)
+        runtime = runtime_mod.AgentRuntime(get_registry())
+        with pytest.raises(RuntimeError, match="synthetic volume failure"):
+            runtime.resume(
+                project, session["session_id"],
+                action="select", option_id=story_option, hints=None,
+            )
+
+        # The applied story plan is durable; the session waits to redo prepare.
+        stalled = client.get(f"/v1/{project}/agent/{session['session_id']}").json()
+        assert stalled["stage"] == "volume_plan"
+        assert stalled["status"] == "running"
+        assert stalled["decision"] is None
+        assert _checkpoint(project, session["session_id"])["next_node"] == "prepare"
+
+        monkeypatch.setattr(runtime_mod, "generate_volume_options", original)
+        retried = runtime.resume(
+            project, session["session_id"],
+            action="select", option_id=story_option, hints=None,
+        )
+        # The stale answer targeted the story decision and must not leak into
+        # the freshly prepared volume decision.
+        assert retried["stage"] == "volume_plan"
+        assert retried["status"] == "awaiting_choice"
+        assert retried["decision"]["status"] == "awaiting_choice"
+
+    def test_langgraph_era_session_is_adopted_from_decision_rows(self, client, project):
+        session = _advance_to_chapter_action(client, project)
+        session = _choose(client, project, session)  # generate chapter 1
+        assert session["stage"] == "draft_choice"
+        decision_id = session["decision"]["decision_id"]
+
+        # A session started before the migration has no agent_checkpoints row.
+        conn = _open_conn(project)
+        try:
+            conn.execute(
+                "DELETE FROM agent_checkpoints WHERE session_id=?", (session["session_id"],)
+            )
+            conn.commit()
+        finally:
+            conn.close()
+
+        recovered = client.get(f"/v1/{project}/agent/{session['session_id']}").json()
+        assert recovered["stage"] == "draft_choice"
+        assert recovered["status"] == "awaiting_choice"
+        assert recovered["decision"]["decision_id"] == decision_id
+        assert recovered["state"]["current_chapter"] == 1
+        assert recovered["state"]["last_run_id"] == session["state"]["last_run_id"]
+        assert any(
+            item["session_id"] == session["session_id"]
+            for item in client.get(f"/v1/{project}/agent/sessions").json()
+        )
+
+        winner = next(
+            index for index, option in enumerate(recovered["decision"]["options"])
+            if option["impact"].get("is_current_winner")
+        )
+        resumed = _choose(client, project, recovered, winner)
+        assert resumed["stage"] == "post_chapter"
+        assert _checkpoint(project, session["session_id"])["next_node"] == "choose"
+
+        # A rerolled (superseded) post-chapter decision is not a second chapter.
+        rerolled = _choose(client, project, resumed, action="reroll")
+        assert rerolled["stage"] == "post_chapter"
+        conn = _open_conn(project)
+        try:
+            conn.execute(
+                "DELETE FROM agent_checkpoints WHERE session_id=?", (session["session_id"],)
+            )
+            conn.commit()
+        finally:
+            conn.close()
+        adopted = client.get(f"/v1/{project}/agent/{session['session_id']}").json()
+        assert adopted["decision"]["decision_id"] == rerolled["decision"]["decision_id"]
+        assert adopted["state"]["chapters_generated"] == 1
+
+        # An ended session stays finished even if a decision was left open.
+        conn = _open_conn(project)
+        try:
+            conn.execute(
+                "UPDATE sessions SET ended_at=datetime('now') WHERE id=?", (session["session_id"],)
+            )
+            conn.execute(
+                "DELETE FROM agent_checkpoints WHERE session_id=?", (session["session_id"],)
+            )
+            conn.commit()
+        finally:
+            conn.close()
+        ended = client.get(f"/v1/{project}/agent/{session['session_id']}").json()
+        assert ended["status"] == "finished"
+        assert ended["decision"] is None
+        assert ended["state"]["chapters_generated"] == 1
+
+    def test_planning_horizon_is_clamped_to_model_capability(self, client, project):
+        session = _start(client, project, planning_horizon=25)
+        # FakeProvider does not report long_output → the 10-chapter guard holds.
+        assert session["state"]["planning_horizon"] == 10
+
+        too_long = client.post(
+            f"/v1/{project}/agent/start",
+            json={"interaction_mode": "guided", "planning_horizon": 31},
+        )
+        assert too_long.status_code == 422
+
 
 class TestAgentAuditFailures:
     def test_start_failure_closes_turn_as_error(self, client, project, monkeypatch):

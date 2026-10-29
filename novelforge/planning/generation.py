@@ -15,7 +15,7 @@ from typing import Any, Callable, TypeVar
 from pydantic import BaseModel, ValidationError
 
 from ..control_plane.llm.provider import Message
-from ..control_plane.llm.runtime import build_project_gateway
+from ..control_plane.llm.runtime import LONG_OUTPUT_PLANNING_HORIZON, build_project_gateway
 from ..control_plane.llm.tiers import ModelTier
 from ..craft.hooks import hook_menu
 from ..db.connection import get_meta
@@ -785,7 +785,9 @@ def generate_chapter_route_options(
     history_context: str | None = None,
     hints: str | None = None,
 ) -> tuple[list[DecisionOptionDraft], dict[str, Any]]:
-    horizon = max(1, min(10, horizon))
+    # PlanningService already clamped the window to the model's planning
+    # horizon (10, or 30 for long-output models); this is only a backstop.
+    horizon = max(1, min(LONG_OUTPUT_PLANNING_HORIZON, horizon))
     profile = get_project_writing_profile(conn, chapter=start_chapter)
     is_english = profile["content_language"].startswith("en")
     volume = conn.execute(
@@ -818,7 +820,9 @@ def generate_chapter_route_options(
     values, meta = _run_llm_options(
         project_id=project_id, db_path=db_path,
         system=compile_system_prompt(_ROUTE_SYSTEM, profile, english_system=_ROUTE_SYSTEM_EN), user=user,
-        parser=_parse_option_list(ChapterRoutePayload), max_tokens=10_000,
+        # Three routes per call: keep ~10k output tokens per 10 chapters.
+        parser=_parse_option_list(ChapterRoutePayload),
+        max_tokens=10_000 * ((horizon + 9) // 10),
     )
     meta = {
         **meta,
