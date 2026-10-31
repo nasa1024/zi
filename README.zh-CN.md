@@ -31,26 +31,74 @@ zi 是面向网文与长篇连载的本地优先 AI 创作引擎，把**分层�
 
 ## 快速开始
 
-需要 Python 3.13 和 Node.js 20+。
+需要 [uv](https://docs.astral.sh/uv/)（用它安装 Python 3.13）和 Node.js 20+。
+
+### 1. 首次安装
 
 ```bash
 git clone https://github.com/nasa1024/zi.git
 cd zi
-python3.13 -m venv .venv
-source .venv/bin/activate
-pip install -r requirements.txt
-uvicorn novelforge.app.main:app --host 127.0.0.1 --port 8787 --reload
+uv python install 3.13
+uv venv --managed-python --python 3.13
+uv sync --all-groups
+cd web && npm ci && cd ..
 ```
 
-另开终端：
+请使用 uv 管理的 Python。Miniconda/Anaconda 的 CPython 3.13.12（SQLite 3.51.1）在多个线程同时开关同一个数据库时会死锁，并发请求或后台连写时后端会卡死；`tests/test_sqlite_runtime.py` 在这类解释器上会失败。
+
+### 2. 启动后端（端口 8787）
+
+不接模型，只体验确定性功能：
 
 ```bash
-cd zi/web
-npm ci
-npm run dev
+uv run uvicorn novelforge.app.main:app --host 127.0.0.1 --port 8787 --reload
 ```
 
-打开 <http://127.0.0.1:5173>。无需模型 key 即可体验项目、世界圣经、状态投影、检索、审核、记忆健康和规划界面。
+接入模型：先把模板复制成 `.env` 并填入 key（见下方“接入模型”），再让 uv 读取它启动。后端本身不会自动读取 `.env`。
+
+```bash
+cp .env.example .env
+uv run --env-file .env uvicorn novelforge.app.main:app --host 127.0.0.1 --port 8787 --reload
+```
+
+Windows PowerShell 可以用仓库自带脚本，它会把 `.env` 注入进程环境后再启动：
+
+```powershell
+.venv\Scripts\Activate.ps1
+.\run-backend.ps1
+```
+
+启动后可以用 `curl http://127.0.0.1:8787/health` 检查，接口文档在 <http://127.0.0.1:8787/docs>。
+
+`--reload` 会在代码改动时重启进程，正在进行的后台连写和参考书拆解会被中断。长时间连写时建议去掉 `--reload`。
+
+### 3. 启动前端（另开终端）
+
+```bash
+cd web
+npm run dev        # 开发模式：http://127.0.0.1:5173
+```
+
+或者先构建再预览：
+
+```bash
+cd web
+npm run build
+npm run preview    # http://127.0.0.1:4173
+```
+
+两种方式都会把 `/v1` 和 `/health` 代理到 `127.0.0.1:8787`，所以要先启动后端。无需模型 key 即可体验项目、世界圣经、状态投影、检索、审核、记忆健康和规划界面。
+
+### 4. 常用启动变量
+
+| 变量 | 作用 |
+|---|---|
+| `NOVELFORGE_DATA` | 项目数据目录，默认 `./data`（每个项目一个 SQLite 库和草稿目录） |
+| `NOVELFORGE_PROVIDER` | 模型提供方：`gemini`、`agy`、`deepseek`、`anthropic`、`openai_compat`；`fake` 只回显占位文本，用于联调界面 |
+| `GEMINI_API_KEY` 等 | 对应提供方的 key，见 [.env.example](.env.example) |
+| `NOVELFORGE_API_KEY` | 保护本服务 REST 接口的密钥，不是模型 key。设置后，前端需要在浏览器控制台执行 `localStorage.setItem('nf_api_key', '你的密钥')` 再刷新页面 |
+
+用 `NOVELFORGE_PROVIDER=agy`（Google Antigravity SDK）时还要注意：macOS 开了系统 SOCKS 代理（例如 Clash 的“设置系统代理”）时，要设置 `NO_PROXY=localhost,127.0.0.1` 并显式设置 `HTTPS_PROXY`；`.venv` 放在 USB 或网络盘上时，可以把 harness 二进制复制到内置盘，再用 `ANTIGRAVITY_HARNESS_PATH` 指向它，以减少每次调用的冷启动时间。详见 [.env.example](.env.example) 的 AGY 小节。
 
 ## 接入模型（默认 Gemini 4）
 
@@ -69,7 +117,7 @@ export GEMINI_API_KEY=你的key   # Google AI Studio 付费层
 ## 验证
 
 ```bash
-.venv/bin/python -m pytest -q  # 726 passed
+uv run pytest -q
 cd web && npm run check
 ```
 

@@ -77,21 +77,44 @@ The exact pre-existing/new-work boundary, human decisions, Codex contributions, 
 
 ### Requirements
 
-- Python 3.13
+- Python 3.13 (uv-managed, via [uv](https://docs.astral.sh/uv/))
 - Node.js 20+
 - Git
 
-### 1. Start the API
+### 1. Install
 
 ```bash
 git clone https://github.com/nasa1024/zi.git
 cd zi
 
-python3.13 -m venv .venv
-source .venv/bin/activate
-pip install -r requirements.txt
+uv python install 3.13
+uv venv --managed-python --python 3.13
+uv sync --all-groups
+cd web && npm ci && cd ..
+```
 
-uvicorn novelforge.app.main:app --host 127.0.0.1 --port 8787 --reload
+Use a uv-managed Python. Miniconda/Anaconda's CPython 3.13.12 (SQLite 3.51.1) deadlocks when several threads open and close the same database at once, which freezes the backend under concurrent requests or background agent runs. `tests/test_sqlite_runtime.py` fails on such an interpreter.
+
+### 2. Start the API (port 8787)
+
+Without a model, for the deterministic core:
+
+```bash
+uv run uvicorn novelforge.app.main:app --host 127.0.0.1 --port 8787 --reload
+```
+
+With a model: copy the template to `.env`, fill in a key (see [Configure a live model](#configure-a-live-model)), and let uv load it. The backend never reads `.env` by itself.
+
+```bash
+cp .env.example .env
+uv run --env-file .env uvicorn novelforge.app.main:app --host 127.0.0.1 --port 8787 --reload
+```
+
+On Windows PowerShell, the bundled script loads `.env` into the process environment and starts the server:
+
+```powershell
+.venv\Scripts\Activate.ps1
+.\run-backend.ps1
 ```
 
 Open [http://127.0.0.1:8787/docs](http://127.0.0.1:8787/docs) for interactive API documentation. Verify the service with:
@@ -100,17 +123,36 @@ Open [http://127.0.0.1:8787/docs](http://127.0.0.1:8787/docs) for interactive AP
 curl http://127.0.0.1:8787/health
 ```
 
-### 2. Start the Studio
+`--reload` restarts the process whenever code changes, which interrupts running background agent runs and reference-book analyses. Drop it for long unattended runs.
+
+### 3. Start the Studio (second terminal)
 
 ```bash
 cd web
-npm ci
-npm run dev
+npm run dev        # http://127.0.0.1:5173
 ```
 
-Open [http://127.0.0.1:5173](http://127.0.0.1:5173). Vite proxies `/v1` calls to the local API.
+Or build and preview the production bundle:
 
-### 3. Try the deterministic core without an API key
+```bash
+cd web
+npm run build
+npm run preview    # http://127.0.0.1:4173
+```
+
+Both proxy `/v1` and `/health` to `127.0.0.1:8787`, so start the API first.
+
+Useful startup variables:
+
+| Variable | Purpose |
+|---|---|
+| `NOVELFORGE_DATA` | Project data directory, default `./data` (one SQLite database and draft folder per project) |
+| `NOVELFORGE_PROVIDER` | `gemini`, `agy`, `deepseek`, `anthropic`, `openai_compat`; `fake` only echoes placeholder text for UI work |
+| `NOVELFORGE_API_KEY` | Protects zi's own REST API (not an LLM key). When set, run `localStorage.setItem('nf_api_key', '<key>')` in the browser console and reload the Studio |
+
+With `NOVELFORGE_PROVIDER=agy` on macOS behind a system SOCKS proxy (for example Clash "set system proxy"), set `NO_PROXY=localhost,127.0.0.1` and an explicit `HTTPS_PROXY`. If `.venv` lives on a USB or network disk, copy the harness binary to an internal disk and point `ANTIGRAVITY_HARNESS_PATH` at it to cut the per-call cold start. See the AGY section of [.env.example](.env.example).
+
+### 4. Try the deterministic core without an API key
 
 ```bash
 curl -s -X POST http://127.0.0.1:8787/v1/projects \
@@ -211,7 +253,7 @@ The running `/docs` endpoint is the source of truth for the complete API.
 
 ```bash
 # Backend
-.venv/bin/python -m pytest -q
+uv run pytest -q
 # 726 passed
 
 # Frontend: types, lint, unit tests, production build
