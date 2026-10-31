@@ -8,6 +8,8 @@ from __future__ import annotations
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request
+from fastapi.encoders import jsonable_encoder
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
@@ -28,6 +30,7 @@ from .api.agent import router as agent_router
 from .api.planning import router as planning_router
 from .api.catalogs import router as catalogs_router
 from .api.writing_profiles import router as writing_profiles_router
+from .api.reference import router as reference_router
 
 
 @asynccontextmanager
@@ -118,6 +121,29 @@ async def conflict(request, exc):
     )
 
 
+_ECHO_LIMIT = 200
+
+
+@app.exception_handler(RequestValidationError)
+async def validation_error(request, exc):
+    """保持 FastAPI 默认的 422 结构，但不回显大段输入。
+
+    默认处理器把每个错误项的 ``input`` 原样带回：参考书上传一旦校验失败，
+    整本书（可达数 MB）会被回传给浏览器。长字符串截断，对象/数组等容器整项去掉。
+    """
+    errors = []
+    for item in exc.errors():
+        item = dict(item)
+        value = item.get("input")
+        if isinstance(value, str):
+            if len(value) > _ECHO_LIMIT:
+                item["input"] = value[:_ECHO_LIMIT] + "…"
+        elif value is not None and not isinstance(value, (int, float)):
+            item.pop("input", None)
+        errors.append(item)
+    return JSONResponse(status_code=422, content={"detail": jsonable_encoder(errors)})
+
+
 # 挂载路由（/v1 前缀）
 PREFIX = "/v1"
 app.include_router(projects_router, prefix=PREFIX)
@@ -135,6 +161,7 @@ app.include_router(agent_router, prefix=PREFIX)
 app.include_router(planning_router, prefix=PREFIX)
 app.include_router(catalogs_router, prefix=PREFIX)
 app.include_router(writing_profiles_router, prefix=PREFIX)
+app.include_router(reference_router, prefix=PREFIX)
 
 
 @app.get("/health")

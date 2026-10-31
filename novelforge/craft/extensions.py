@@ -48,6 +48,7 @@ EXTENSION_MODULES: tuple[str, ...] = (
     "deus_ex_machina",    # F2 "天降外挂"拦截
     "polarity",           # F3 极性序列与抑扬上限
     "payoff_reactions",   # F5 爽点三段式
+    "reference_blueprint",  # 参考书蓝图（技法与结构定位）
 )
 
 _ISSUE_SEVERITIES = {"warn", "block"}

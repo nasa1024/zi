@@ -37,8 +37,9 @@ _EN_NUMBER_WORDS = (
     "hundred|thousand|and|first|second|third"
 )
 
+# 行首只吞行内空白（[^\S\n]）：``^\s*`` 会跨行吞掉整段空行再回溯，长空白段是平方级
 _CHAPTER_HEAD = re.compile(
-    rf"""^\s*(?:
+    rf"""^[^\S\n]*(?:
         第\s*(?P<cn>[0-9零一二三四五六七八九十百千两]+)\s*[章回节卷]
         |
         (?P<special>prologue|epilogue|interlude)\b

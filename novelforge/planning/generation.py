@@ -25,6 +25,7 @@ from ..writing_profiles import (
     profile_prompt_block,
 )
 from .models import (
+    ChapterPlanDraft,
     ChapterRoutePayload,
     DecisionRecommendation,
     DecisionOptionDraft,
@@ -91,6 +92,19 @@ def _next_profile_chapter(conn: sqlite3.Connection) -> int:
         return 1
 
 
+def _blueprint_call(name: str, *args: Any) -> Any:
+    """调用参考书蓝图模块的只读函数；懒加载（它不得反向 import 本模块），任何异常都吞掉。
+
+    规划不能因为蓝图数据损坏或模块故障而失败：出错时按"没有蓝图"处理。
+    """
+    try:
+        from ..craft import reference_blueprint as rb
+
+        return getattr(rb, name)(*args)
+    except Exception:
+        return None
+
+
 def _setting_context(conn: sqlite3.Connection, *, genre: str, project_name: str) -> dict[str, Any]:
     keys = (
         "premise", "world_setting", "power_system", "protagonist",
@@ -116,6 +130,9 @@ def _setting_context(conn: sqlite3.Connection, *, genre: str, project_name: str)
         "profile_version": profile["writing_profile_version"],
         "prompt_rules": profile["prompt_rules"],
     }
+    blueprint = _blueprint_call("story_context", conn, profile["content_language"])
+    if blueprint:
+        setting["reference_blueprint"] = blueprint
     return setting
 
 
@@ -655,11 +672,16 @@ def generate_volume_options(
         "SELECT title, rolling_summary FROM volumes WHERE rolling_summary IS NOT NULL"
         " ORDER BY volume_no DESC LIMIT 1"
     ).fetchone()
+    volume_block = _blueprint_call(
+        "render_volume_block", conn, start, end, profile["content_language"],
+    ) or ""
+    volume_block = f"{volume_block}\n" if volume_block else ""
     if is_english:
         user = (
             profile_prompt_block(profile)
             + f"\n\n## Whole-Story Plan\n{json.dumps(plan, ensure_ascii=False, indent=2)}\n"
             + (f"## Previous Volume: Actual Events\n{previous['title']}: {previous['rolling_summary']}\n" if previous else "")
+            + volume_block
             + f"## Task\nGenerate three options for Volume {next_no} (Chapters {start}-{end})."
             + (f"\nAdditional direction: {hints}" if hints else "")
         )
@@ -668,6 +690,7 @@ def generate_volume_options(
             profile_prompt_block(profile)
             + f"\n\n## 全书方案\n{json.dumps(plan, ensure_ascii=False, indent=2)}\n"
             + (f"## 上一卷已发生\n{previous['title']}：{previous['rolling_summary']}\n" if previous else "")
+            + volume_block
             + f"## 任务\n为第{next_no}卷（第{start}-{end}章）生成3个候选。"
             + (f"\n额外方向：{hints}" if hints else "")
         )
@@ -797,6 +820,10 @@ def generate_chapter_route_options(
         (start_chapter, start_chapter),
     ).fetchone()
     context = plan_context or {}
+    route_block = _blueprint_call(
+        "render_route_block", conn, start_chapter, horizon, profile["content_language"],
+    ) or ""
+    route_block = f"{route_block}\n" if route_block else ""
     if is_english:
         user = (
             profile_prompt_block(profile)
@@ -804,6 +831,7 @@ def generate_chapter_route_options(
             + f"## Actual History (strictly through Chapter {start_chapter - 1})\n"
             + f"{history_context or '(No completed chapters yet.)'}\n"
             + f"## Future Plan Context\n{json.dumps(context, ensure_ascii=False, indent=2)}\n"
+            + route_block
             + f"## Task\nPlan {horizon} chapters beginning with Chapter {start_chapter}; return three routes."
             + (f"\nAdditional direction: {hints}" if hints else "")
         )
@@ -814,6 +842,7 @@ def generate_chapter_route_options(
             + f"## 已发生事实与前情（严格截至第 {start_chapter - 1} 章）\n"
             + f"{history_context or '(尚无已发生章节)'}\n"
             + f"## 未来计划上下文\n{json.dumps(context, ensure_ascii=False, indent=2)}\n"
+            + route_block
             + f"## 任务\n从第{start_chapter}章起规划{horizon}章，生成3套可选路线。"
             + (f"\n额外方向：{hints}" if hints else "")
         )
@@ -836,6 +865,9 @@ def generate_chapter_route_options(
         meta = {**meta, "degraded": True, "reason": "wrong_output_language"}
     routes = values or _fallback_routes(
         dict(volume) if volume else {}, start_chapter, horizon, profile=profile,
+        blueprint_chapters=_blueprint_call(
+            "fallback_route_chapters", conn, start_chapter, horizon, profile["content_language"],
+        ),
     )
     options = []
     for index, route in enumerate(routes[:3]):
@@ -864,6 +896,57 @@ def generate_chapter_route_options(
 
 
 def _fallback_routes(
+    volume: dict[str, Any], start: int, horizon: int, *, profile: dict | None = None,
+    blueprint_chapters: list[dict] | None = None,
+) -> list[ChapterRoutePayload]:
+    """确定性兜底路线；有已应用的参考书蓝图时第一套替换为蓝图对齐路线（分数仍最高）。"""
+    routes = _generic_fallback_routes(volume, start, horizon, profile=profile)
+    if blueprint_chapters:
+        aligned = _blueprint_aligned_route(
+            routes[0], blueprint_chapters, start, horizon, profile=profile,
+        )
+        if aligned is not None:
+            routes[0] = aligned
+    return routes
+
+
+def _blueprint_aligned_route(
+    base: ChapterRoutePayload, blueprint_chapters: list[dict], start: int, horizon: int,
+    *, profile: dict | None = None,
+) -> ChapterRoutePayload | None:
+    """蓝图覆盖的章用蓝图章，未覆盖的章用基础兜底路线同号章补齐，保证章数 == horizon。"""
+    is_english = bool(profile and str(profile.get("content_language") or "").startswith("en"))
+    by_chapter: dict[int, ChapterPlanDraft] = {}
+    for item in blueprint_chapters:
+        try:
+            number = int(item["chapter"])
+            if start <= number < start + horizon and number not in by_chapter:
+                by_chapter[number] = ChapterPlanDraft.model_validate(item)
+        except (KeyError, TypeError, ValueError, ValidationError):
+            continue
+    if not by_chapter:
+        return None
+    base_chapters = {chapter.chapter: chapter for chapter in base.chapters}
+    chapters = [
+        by_chapter.get(number) or base_chapters[number].model_copy(deep=True)
+        for number in range(start, start + horizon)
+    ]
+    try:
+        return ChapterRoutePayload(
+            route_title="Reference Beat Route" if is_english else "参考书节拍",
+            route_summary=(
+                "Follow the applied reference blueprint's chapter functions, polarity and hooks; "
+                "chapters it does not cover use the measured advance."
+                if is_english else
+                "按已应用参考书蓝图的逐章功能、极性与钩子推进；蓝图未覆盖的章沿用稳健推进"
+            ),
+            chapters=chapters,
+        )
+    except ValidationError:
+        return None
+
+
+def _generic_fallback_routes(
     volume: dict[str, Any], start: int, horizon: int, *, profile: dict | None = None,
 ) -> list[ChapterRoutePayload]:
     if profile and str(profile.get("content_language") or "").startswith("en"):

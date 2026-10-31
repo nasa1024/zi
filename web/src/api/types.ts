@@ -345,6 +345,7 @@ export interface AgentStartRequest {
   hints?: string | null;
   planning_horizon?: number;
   auto_chapters?: number;
+  background?: boolean;   // 后台线程连续推进；接口立即返回，前端轮询会话
 }
 
 export interface AgentChoiceRequest {
@@ -443,10 +444,222 @@ export interface AgentSessionResponse {
   state: Record<string, unknown> & {
     current_chapter?: number | null;
     chapters_generated?: number;
+    auto_chapters?: number;
     last_run_id?: string | null;
+    last_error?: string | null;
   };
   story_map: StoryMap;
   error?: string | null;
+  running_in_background?: boolean;
+}
+
+// 参考书拆解 + 换皮改写（Reference Blueprint）；字段与后端 data_json 一一对应。
+export type ReferenceBookRole = 'all' | 'structure' | 'style' | 'setting';
+export type ReferenceBlueprintStatus = 'analyzing' | 'analyzed' | 'failed' | 'applied';
+export type ReferencePolarity = '+' | '-' | '±';
+export type ReferenceTurningPoint = 'action' | 'revelation';
+
+export interface ReferenceBookInput {
+  title: string;
+  text: string;
+  role?: ReferenceBookRole;
+}
+
+export interface ReferenceAnalyzeRequest {
+  books: ReferenceBookInput[];
+  blueprint_chapters?: number;   // 5–30，默认 20
+}
+
+export interface ReferenceBookInfo {
+  index: number;
+  title: string;
+  role: ReferenceBookRole;
+  chars: number;
+  chapters_total: number;
+}
+
+export interface ReferenceProgress {
+  stage: string;                 // structure | style | archetype | done
+  done: number;
+  total: number;
+}
+
+export interface ReferenceMetrics {
+  avg_chapter_chars: number | null;
+  avg_sentence_chars: number | null;
+  dialogue_ratio: number | null;
+  avg_paragraph_chars: number | null;
+}
+
+export interface ReferenceStyleProfile {
+  narrative_pov: string;
+  sentence_rhythm: string;
+  dialogue_style: string;
+  chapter_end_habit: string;
+  payoff_pattern: string;
+  techniques: string[];
+  avoid: string[];
+}
+
+export interface ReferenceStyleAnchor {
+  key: string;
+  book_index: number;
+  chapter_no: number | null;
+  emotion: string;
+  title: string;
+  content: string;               // 已脱敏摘录
+  chars: number;
+}
+
+export interface ReferenceCharacterSlot {
+  slot: string;                  // protagonist | rival | ally | mentor | love_interest | antagonist | other
+  function: string;
+  lie: string;
+  want: string;
+  need: string;
+  tension: string;
+}
+
+export interface ReferenceSettingArchetype {
+  world_type: string;
+  power_ladder: string[];
+  conflict_engine: string;
+  opening_situation: string;
+  growth_loop: string;
+}
+
+export interface ReferenceChapterBeat {
+  index: number;
+  function: string;
+  polarity: ReferencePolarity | null;
+  turning_point: ReferenceTurningPoint | null;
+  opening_hook_type: string;
+  hook_type: string;
+  target_emotion: string;
+  beats: string[];
+  summary: string;
+}
+
+export interface ReferenceAdaptationSetting {
+  premise: string;
+  world_setting: string;
+  power_system: string;
+  protagonist: string;
+  main_conflict: string;
+  opening_hook: string;
+  target_audience: string;
+  tone: string;
+  power_ranks: string[];
+}
+
+export interface ReferenceAdaptationCharacter {
+  slot: string;
+  name: string;                  // 新名字；为空时应用不建人物
+  identity: string;
+  lie: string;
+  want: string;
+  need: string;
+  relation: string;
+}
+
+export interface ReferenceChapterGoal {
+  index: number;
+  goal: string;
+}
+
+export interface ReferenceAdaptation {
+  title: string;
+  summary: string;
+  setting: ReferenceAdaptationSetting;
+  characters: ReferenceAdaptationCharacter[];
+  chapter_goals: ReferenceChapterGoal[];
+}
+
+export interface ReferenceApplyReport {
+  setting_keys: string[];
+  power_ranks: number;
+  entities_created: number;
+  entities_reused: number;
+  character_cards: number;
+  style_anchors: number;
+  skipped: string[];
+  start_chapter: number;
+}
+
+export interface ReferenceAppliedInfo {
+  adaptation_index: number | null;
+  start_chapter: number;
+  applied_at: string | null;
+  report: ReferenceApplyReport | null;
+}
+
+export interface ReferenceDegraded {
+  structure: boolean;
+  style: boolean;
+  archetype: boolean;
+  adaptation: boolean;
+  reasons: Record<string, string | null>;
+}
+
+export interface ReferenceBlueprint {
+  id: string;
+  status: ReferenceBlueprintStatus;
+  error: string | null;
+  created_at: string | null;
+  updated_at: string | null;
+  content_language: string;
+  blueprint_chapters: number;
+  progress: ReferenceProgress | null;
+  books: ReferenceBookInfo[];
+  metrics: ReferenceMetrics;
+  style_profile: ReferenceStyleProfile;
+  style_anchors: ReferenceStyleAnchor[];
+  character_slots: ReferenceCharacterSlot[];
+  setting_archetype: ReferenceSettingArchetype;
+  chapters: ReferenceChapterBeat[];
+  adaptations: ReferenceAdaptation[];
+  rewrite_hints: string | null;
+  applied: ReferenceAppliedInfo | null;
+  degraded: ReferenceDegraded;
+}
+
+export interface ReferenceAdaptRequest {
+  rewrite_hints?: string | null;   // ≤2000
+}
+
+export interface ReferenceApplyRequest {
+  adaptation_index?: number | null;
+  adaptation?: ReferenceAdaptation | null;   // 编辑后的完整方案；与 index 同传时替换该套
+  rights_confirmed?: boolean;
+}
+
+export interface ReferenceApplyResponse {
+  blueprint: ReferenceBlueprint;
+  report: ReferenceApplyReport;
+}
+
+// meta_kv["reference_blueprint_json"]：已应用蓝图（后端规划/起草的读取入口，前端只作类型参考）。
+export interface AppliedReferenceBlueprint {
+  id: string;
+  applied_at: string;
+  content_language: string;
+  start_chapter: number;
+  style_profile: ReferenceStyleProfile;
+  metrics: ReferenceMetrics;
+  setting_archetype: ReferenceSettingArchetype;
+  characters: ReferenceAdaptationCharacter[];
+  chapters: Array<{
+    index: number;
+    chapter: number;               // = start_chapter + index - 1
+    goal: string;
+    function: string;
+    polarity: ReferencePolarity | null;
+    turning_point: ReferenceTurningPoint | null;
+    opening_hook_type: string;
+    hook_type: string;
+    target_emotion: string;
+    beats: string[];
+  }>;
 }
 
 export interface CandidateInfo {

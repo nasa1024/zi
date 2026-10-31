@@ -15,6 +15,7 @@ import Pillars from '../components/Pillars';
 import Saga from '../components/Saga';
 import Stats from '../components/Stats';
 import CreateProjectModal from '../components/studio/CreateProjectModal';
+import type { CreateProjectCreatedOptions } from '../components/studio/CreateProjectModal';
 import type { ProjectResponse } from '../api/types';
 
 export default function LandingPage(): JSX.Element {
@@ -25,9 +26,9 @@ export default function LandingPage(): JSX.Element {
   const closeModal = useCallback(() => setModalOpen(false), []);
 
   const handleCreated = useCallback(
-    (p: ProjectResponse) => {
+    (p: ProjectResponse, options?: CreateProjectCreatedOptions) => {
       setModalOpen(false);
-      navigate(`/studio/${encodeURIComponent(p.project_id)}/plan`);
+      navigate(`/studio/${encodeURIComponent(p.project_id)}/plan${options?.reference ? '#reference' : ''}`);
     },
     [navigate],
   );

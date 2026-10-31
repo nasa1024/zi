@@ -23,15 +23,21 @@ import {
   writingRuleLabel,
 } from '../../utils/uiText';
 import SettingOptionCards from './SettingOptionCards';
+import '../../styles/reference-workbench.css';
+
+export interface CreateProjectCreatedOptions {
+  // 选择"参考书开局"：创建后直接去规划室的参考书工作台。
+  reference?: boolean;
+}
 
 export interface CreateProjectModalProps {
   open: boolean;
   onClose: () => void;
-  onCreated: (project: ProjectResponse) => void;
+  onCreated: (project: ProjectResponse, options?: CreateProjectCreatedOptions) => void;
 }
 
 type WizardStep = 0 | 1 | 2;
-type Mode = 'manual' | 'generate';
+type Mode = 'manual' | 'generate' | 'reference';
 type TextKey =
   | 'premise'
   | 'world_setting'
@@ -494,7 +500,10 @@ export default function CreateProjectModal({
     if (step !== 2 || busy || !catalogReady) return;
     setSubmitting(true);
     setError(null);
-    const cleaned = stripSentinel({ ...draft, genre: primaryGenre });
+    // 参考书开局：设定由之后应用的改写方案写入，只提交题材，不带上在其他模式里填过、此时已隐藏的字段。
+    const cleaned = mode === 'reference'
+      ? emptyDraft(primaryGenre)
+      : stripSentinel({ ...draft, genre: primaryGenre });
     const request: ProjectCreateRequest = {
       name: trimmedName,
       genre: primaryGenre,
@@ -503,7 +512,8 @@ export default function CreateProjectModal({
       ...writingConfig(),
     };
     try {
-      onCreated(await api.createProject(request));
+      const project = await api.createProject(request);
+      onCreated(project, mode === 'reference' ? { reference: true } : undefined);
     } catch (createError) {
       setError(errorMessage(createError, '创建项目失败'));
       setSubmitting(false);
@@ -756,11 +766,19 @@ export default function CreateProjectModal({
               <div className="setup-context-summary"><span>{contentLanguageLabel(contentLanguage, true)}</span><span>{targetMarketLabel(targetMarket)}</span><span>{genreLabel(primaryGenre)}</span><span>{catalogProfileLabel(selectedProfile)}</span></div>
               <div className="nf-field full">
                 <label>情节设定<span className="setting-optional">（均为选填）</span></label>
-                <div className="setup-mode-seg" role="tablist" aria-label="设定模式">
+                <div className="setup-mode-seg setup-mode-seg-3" role="tablist" aria-label="设定模式">
                   <button type="button" role="tab" aria-selected={mode === 'manual'} className={mode === 'manual' ? 'active' : ''} onClick={() => setMode('manual')} disabled={busy}>✍️ 自己填</button>
                   <button type="button" role="tab" aria-selected={mode === 'generate'} className={mode === 'generate' ? 'active' : ''} onClick={() => setMode('generate')} disabled={busy}>✨ 系统生成选项</button>
+                  <button type="button" role="tab" aria-selected={mode === 'reference'} className={mode === 'reference' ? 'active' : ''} onClick={() => setMode('reference')} disabled={busy}>📚 参考书开局</button>
                 </div>
               </div>
+
+              {mode === 'reference' && (
+                <div className="setup-reference-note full">
+                  <b>先建书，再用参考书定开局</b>
+                  <p>创建后在规划室上传 1–3 本参考书，拆解它们的结构节奏与写法，再生成三套换成你自己人物与世界的改写方案；这里的设定字段可以全部留空。</p>
+                </div>
+              )}
 
               {mode === 'generate' && (
                 <>
@@ -804,7 +822,11 @@ export default function CreateProjectModal({
               {step < 2 && <button type="button" className="nf-btn pink" onClick={() => setStep((step + 1) as WizardStep)} disabled={busy || (step === 1 && !catalogReady)}>下一步 →</button>}
               {step === 2 && (
                 <button type="submit" className="nf-btn pink" disabled={busy || !catalogReady}>
-                  {submitting ? <><span className="nf-spin" /> 创建中…</> : trimmedName ? '⚡ 创建作品' : '✨ 零输入开始创作'}
+                  {submitting
+                    ? <><span className="nf-spin" /> 创建中…</>
+                    : mode === 'reference'
+                      ? '📚 创建并上传参考书'
+                      : trimmedName ? '⚡ 创建作品' : '✨ 零输入开始创作'}
                 </button>
               )}
               <button type="button" className="nf-btn ghost" onClick={onClose} disabled={busy}>取消</button>

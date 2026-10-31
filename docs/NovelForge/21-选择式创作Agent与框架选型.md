@@ -103,17 +103,15 @@ flowchart LR
 
   ```sql
   CREATE TABLE IF NOT EXISTS agent_checkpoints (
-      session_id          TEXT PRIMARY KEY,
-      state_json          TEXT NOT NULL CHECK(json_valid(state_json)),
-      next_node           TEXT,          -- 'prepare' | 'choose'；会话结束为 NULL
-      agy_conversation_id TEXT,          -- 预留，目前恒为 NULL（见下方说明）
-      agy_save_dir        TEXT,          -- 预留，目前恒为 NULL
-      updated_at          TEXT NOT NULL DEFAULT (datetime('now'))
+      session_id  TEXT PRIMARY KEY,
+      state_json  TEXT NOT NULL CHECK(json_valid(state_json)),
+      next_node   TEXT,          -- 'prepare' | 'choose'；会话结束为 NULL
+      updated_at  TEXT NOT NULL DEFAULT (datetime('now'))
   )
   ```
 
-  该表在首次使用时惰性创建，不进迁移，`SCHEMA_VERSION` 仍为 22。
-  原计划给每个会话绑定一个 AGY 对话（`<project_dir>/agy_sessions/<session_id>` 存档加 `conversation_id`），这里有意没有实现：状态机是确定性的，不消费 AGY 的对话历史；而如果规划、评委、正文共用同一段对话，F4 正反两序评委就会看到彼此的输出，失去独立性，每次调用也要重放越来越长的历史。两列只作预留；`AgyProvider` 每次调用都是独立对话；
+  该表在首次使用时惰性创建，不进迁移，`SCHEMA_VERSION` 仍为 22。早期建出的表可能多两列已废弃的 AGY 列，读写只用上面这几列，无需迁移。
+  原计划给每个会话绑定一个 AGY 对话（`<project_dir>/agy_sessions/<session_id>` 存档加 `conversation_id`），这里有意没有实现：状态机是确定性的，不消费 AGY 的对话历史；而如果规划、评委、正文共用同一段对话，F4 正反两序评委就会看到彼此的输出，失去独立性，每次调用也要重放越来越长的历史。`AgyProvider` 每次调用都是独立对话；
 - `prepare` 和 `apply` 完成后各自同步提交一次 checkpoint，再进入下一节点（对应原 `durability="sync"`）；
 - 选择本身不单独落盘：它只和消费它的 `apply` 一起成为持久状态。被拒绝的选择（例如不安全的备选正文）不会推进会话，会话仍停在同一个决策上；
 - `prepare` 失败时 checkpoint 仍指向 `prepare`，下一次 resume 会重试；此时附带的答案针对的是旧决策，会被丢弃；
@@ -214,11 +212,35 @@ Agent API：
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
-| POST | `/{project_id}/agent/start` | 创建会话并运行到第一个选择点 |
+| POST | `/{project_id}/agent/start` | 创建会话并运行到第一个选择点；`background: true` 时立即返回，交给后台线程推进；本作品已有驱动时 409 |
 | GET | `/{project_id}/agent/sessions` | 列出可恢复会话 |
 | GET | `/{project_id}/agent/{session_id}` | 从 checkpoint 读取当前状态 |
-| POST | `/{project_id}/agent/{session_id}/choose` | select / auto / reroll |
+| POST | `/{project_id}/agent/{session_id}/choose` | select / auto / reroll；该会话或本作品正在推进时 409 |
 | GET | `/{project_id}/story-map` | 读取全书路线、情节弧、里程碑和未来章节卡 |
+
+**后台运行。** 同步的 `start` 要等会话暂停或结束才返回，autonomous 连写多章时一次请求可能持续很久，容易被反向代理超时切断。`background: true` 时，会话行、`agent_start` 审计 turn 和初始 checkpoint（`next_node='prepare'`）仍在请求内同步写入，随后状态机交给一个守护线程执行，接口立即返回 `status="running"`、`running_in_background=true`。前端按会话 id 轮询 `GET /agent/{session_id}`，直到 `running_in_background` 变为 `false`，再按 `status` 和 `decision` 展示结果。实现约束如下：
+
+- 后台线程里的每个节点、checkpoint 读写和审计写入都各自打开 SQLite 连接，不和发起请求的线程共享连接；
+- 会话 state 多三个键：`background` 记启动方式；`background_active` 在线程接手时置 `true`，线程结束时（正常或异常）在 `finally` 里清回 `false`；`background_error` 见下文；
+- 正在后台推进的会话登记在进程内的集合里，由锁保护，线程结束时注销。登记期间，`GET` 一律返回 `status="running"` 且不带 `decision`（中途的决策由线程自己代选），`choose` 返回 409“会话正在后台推进，请稍候”，不写审计 turn；
+- 后台启动的会话，恢复时也在后台执行。`choose` 写好 `agent_choice` turn 后，把剩余流程交给新的守护线程，作者的答案照常传入，接口立即返回 `running_in_background=true`，前端继续轮询。安全暂停（`post_chapter` 报 `pause`）后点“继续”，剩下的章节因此不会挤在一个请求里。同步启动的会话，恢复仍在请求内执行；
+- 线程里抛出的异常会把这一轮的 turn 关成 `error`，并把“异常类型: 消息”（截断到 400 字符）写进最新 checkpoint 的 `background_error`，`next_node` 保持不变。`GET` 的 `error` 取 `last_error`，为空时取 `background_error`。下一次 `choose`（例如 `action=auto`）先清空 `background_error`，再从失败的节点重试。这里不复用 `last_error`，因为在 `chapter_action` 阶段它表示“本章生成失败”，autonomous 会据此走安全的“结束”出口；复用的话，一次可重试的锁库或 IO 故障会让会话以 0 章收尾；
+- autonomous 因章节生成失败走安全“结束”时，`last_error` 会保留到会话结束。`GET` 的 `error` 和该轮 turn 的 `result_json.error` 都能看到少写章数的原因。guided 作者看到错误后手动选“结束”时，不保留这个错误。
+
+**项目互斥。** 同一作品同一时刻只允许一个驱动，同步和后台都算。两个驱动并行时，会交替改写全书方案、卷和路线，并重复起草同一章，所以第二个直接拒绝：
+
+- `start` 在插入会话行之前、`choose` 在写审计 turn 之前，都要先在进程内的项目表（`project_id → session_id`）里登记，查重和登记在同一次加锁内完成；
+- 已有驱动时返回 409：作品被别的会话占用时为“本作品已有创作助手在推进，请等待完成后再开始”，同一会话正在推进时为“会话正在（后台）推进，请稍候”。被拒绝的请求不留下会话行或 turn；
+- 同步路径在请求结束时释放，后台路径在线程的 `finally` 里释放；
+- `project_has_active_run(project_id)` 供其他入口查询。参考书 `apply` 用它在本作品有驱动时返回 409（见 [24 号文档](24-参考书拆解与换皮改写.md)）。
+
+**服务重启。** 后台集合和项目表都只存在于当前进程。服务重启会直接杀掉守护线程，checkpoint 里的 `background_active` 仍为 `true`。`GET` 发现它为真、但本进程没有线程在推进这个会话时，返回 `error="后台运行被中断（服务重启），可点继续推进"` 和 `running_in_background=false`。作者点“继续推进”（`choose action=auto`）后，会话在后台从中断的节点重试。
+
+已知限制：
+
+- 互斥和中断判断都只在单进程内有效。多 worker 部署时，不同进程可以对同一作品各起一个驱动，别的进程正在跑的会话也会被误报为“被中断”；
+- 被重启杀掉的那一轮 turn 不会再关闭，审计里一直停在 `running`；
+- `autopilot_manager` 和手动 pipeline 不经过这张项目表，和 Agent 之间仍没有互斥（既有问题）。
 
 Studio 的首个标签为“创作 Agent”，提供：
 
@@ -262,4 +284,4 @@ cd web && npm run build
 
 因此“使用流行 Agent 框架优化”在本项目中的落地方式是：用 LangGraph 承担唯一主运行时，并吸收 Deep Agents 的任务分解/子 Agent 思路作为未来可插拔研究能力；不在同一条创作主链中叠加多个 runtime，避免重复 checkpoint、状态所有权冲突和难以审计的嵌套循环。
 
-> 2026-10-29 补充：主运行时已由 LangGraph 换成自有状态机（21.2 决策更新、21.3）。“不叠加多个 runtime”的原则不变：AGY 只作为 LLM provider，不持有 Agent 控制流状态，`agent_checkpoints` 的 `agy_*` 列仅为预留。
+> 2026-10-29 补充：主运行时已由 LangGraph 换成自有状态机（21.2 决策更新、21.3）。“不叠加多个 runtime”的原则不变：AGY 只作为 LLM provider，不持有 Agent 控制流状态。

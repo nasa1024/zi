@@ -11,7 +11,9 @@ gateway (``NOVELFORGE_PROVIDER=agy`` routes them through the Antigravity SDK).
 from __future__ import annotations
 
 import json
+import logging
 import sqlite3
+import threading
 from typing import Any, Literal, TypedDict
 
 from ..control_plane.llm.runtime import build_project_config, max_planning_horizon
@@ -25,6 +27,7 @@ from ..planning.generation import (
 from ..planning.service import PlanningService
 from ..planning.models import DecisionOptionDraft
 from ..planning.repository import (
+    DecisionConflictError,
     apply_chapter_route,
     apply_story_plan,
     apply_volume_plan,
@@ -38,6 +41,8 @@ from ..planning.repository import (
 )
 from ..writing_profiles import get_project_writing_profile
 from .deps import ProjectRegistry
+
+logger = logging.getLogger(__name__)
 
 
 class AgentState(TypedDict, total=False):
@@ -60,6 +65,14 @@ class AgentState(TypedDict, total=False):
     generation_meta: dict[str, Any]
     alignment_report: dict[str, Any] | None
     recommended_plan_action: Literal["keep", "patch", "replan", "pause"] | None
+    # Background runs: ``background`` is the start mode (resume() keeps it),
+    # ``background_active`` marks a run owned by a daemon thread, and
+    # ``background_error`` holds an exception that escaped that thread.  The
+    # latter is kept apart from ``last_error``, which on chapter_action means
+    # "chapter generation failed" and makes autonomous mode exit safely.
+    background: bool
+    background_active: bool
+    background_error: str | None
 
 
 def _connect(path: str) -> sqlite3.Connection:
@@ -72,23 +85,74 @@ def _connect(path: str) -> sqlite3.Connection:
 
 
 # Created lazily like the former LangGraph saver tables, so SCHEMA_VERSION and
-# fresh-database golden lists stay unchanged.  The agy_* columns are reserved
-# for binding a session to an Antigravity conversation (save_dir +
-# conversation_id); the state machine itself never depends on them.
+# fresh-database golden lists stay unchanged.
 _CHECKPOINT_DDL = """
 CREATE TABLE IF NOT EXISTS agent_checkpoints (
-    session_id          TEXT PRIMARY KEY,
-    state_json          TEXT NOT NULL CHECK(json_valid(state_json)),
-    next_node           TEXT,
-    agy_conversation_id TEXT,
-    agy_save_dir        TEXT,
-    updated_at          TEXT NOT NULL DEFAULT (datetime('now'))
+    session_id  TEXT PRIMARY KEY,
+    state_json  TEXT NOT NULL CHECK(json_valid(state_json)),
+    next_node   TEXT,
+    updated_at  TEXT NOT NULL DEFAULT (datetime('now'))
 )
 """
 
 # Runaway guard: an autonomous session runs ~12 nodes per chapter, and
 # AgentStartRequest caps auto_chapters at 50.
 _MAX_NODE_STEPS = 2000
+
+# Sessions whose state machine is being driven by a background thread of this
+# process, and the one session (sync or background) driving each project.
+# Process-local on purpose: after a restart nothing is running, and such a
+# session is resumed through the normal resume() path.
+_BACKGROUND_LOCK = threading.Lock()
+_BACKGROUND_SESSIONS: set[str] = set()
+_ACTIVE_PROJECTS: dict[str, str] = {}
+
+PROJECT_BUSY_ERROR = "本作品已有创作助手在推进，请等待完成后再开始"
+INTERRUPTED_ERROR = "后台运行被中断（服务重启），可点继续推进"
+
+
+def is_running_in_background(session_id: str) -> bool:
+    with _BACKGROUND_LOCK:
+        return session_id in _BACKGROUND_SESSIONS
+
+
+def project_has_active_run(project_id: str) -> bool:
+    """Whether any agent session is advancing ``project_id`` in this process."""
+    with _BACKGROUND_LOCK:
+        return project_id in _ACTIVE_PROJECTS
+
+
+def _claim_project(project_id: str, session_id: str) -> None:
+    """Make ``session_id`` the only driver of ``project_id`` (test-and-set).
+
+    Two drivers would interleave story/volume/route plans and draft the same
+    chapter twice, so a second one is refused with a 409 whether it targets
+    another session or the one already running.
+    """
+    with _BACKGROUND_LOCK:
+        holder = _ACTIVE_PROJECTS.get(project_id)
+        if holder is None:
+            _ACTIVE_PROJECTS[project_id] = session_id
+            return
+        if holder != session_id:
+            raise DecisionConflictError(PROJECT_BUSY_ERROR)
+        raise DecisionConflictError(
+            "会话正在后台推进，请稍候" if session_id in _BACKGROUND_SESSIONS
+            else "会话正在推进，请稍候"
+        )
+
+
+def _mark_background(session_id: str) -> None:
+    with _BACKGROUND_LOCK:
+        _BACKGROUND_SESSIONS.add(session_id)
+
+
+def _release_project(project_id: str, session_id: str) -> None:
+    """Drop the session's claim and background flag; safe to call twice."""
+    with _BACKGROUND_LOCK:
+        _BACKGROUND_SESSIONS.discard(session_id)
+        if _ACTIVE_PROJECTS.get(project_id) == session_id:
+            del _ACTIVE_PROJECTS[project_id]
 
 
 class AgentCheckpointStore:
@@ -829,6 +893,12 @@ def _apply_node(state: AgentState) -> dict[str, Any]:
                 updates["stage"] = "chapter_route"
             elif action == "finish":
                 updates.update({"stage": "finished", "status": "finished"})
+                if choice.get("action") == "auto" and state.get("last_error"):
+                    # Autonomous safety exit after a failed chapter: keep the
+                    # reason, or the run reads as a clean finish short of
+                    # auto_chapters.  A guided author who saw it and chose to
+                    # finish gets no stale error.
+                    updates["last_error"] = state["last_error"]
         elif stage == "draft_choice":
             from .api.orchestrator import select_candidate
             from .models import SelectCandidateRequest
@@ -963,7 +1033,17 @@ class AgentRuntime:
         hints: str | None,
         planning_horizon: int,
         auto_chapters: int,
+        background: bool = False,
     ) -> dict[str, Any]:
+        """Create a session and drive it to its first pause or to the end.
+
+        With ``background=True`` the session row, audit turn and initial
+        checkpoint are still written synchronously, but the state machine runs
+        in a daemon thread and the ``running`` session is returned at once;
+        callers poll :meth:`get` until ``running_in_background`` turns false.
+        Either way the project is claimed first, so a second driver gets
+        :class:`DecisionConflictError` and leaves no session row behind.
+        """
         store, pm = self._store(project_id)
         # Long-output models (Gemini 4 long decode) may plan up to 30 chapters
         # per window; everything else keeps the 10-chapter truncation guard.
@@ -973,60 +1053,179 @@ class AgentRuntime:
         ))
         session_id = new_id("sess")
         turn_id = new_id("turn")
-        conn = self.registry.open_conn(project_id)
+        _claim_project(project_id, session_id)
+        handed_off = False
         try:
-            conn.execute(
-                "INSERT INTO sessions(id, client, mode, actor, interaction_mode)"
-                " VALUES(?, 'web', ?, ?, ?)",
-                (session_id, governance_mode, actor, interaction_mode),
-            )
-            conn.execute(
-                "INSERT INTO turns(id, session_id, seq, kind, intent, request_json,"
-                " routed_endpoint, status, stream) VALUES(?,?,1,'long_task','agent_start',?,?,"
-                " 'running',0)",
-                (turn_id, session_id, json.dumps({
-                    "interaction_mode": interaction_mode,
-                    "hints": hints,
-                    "planning_horizon": planning_horizon,
-                    "auto_chapters": auto_chapters,
-                }, ensure_ascii=False), f"/v1/{project_id}/agent/start"),
-            )
-            conn.commit()
-        finally:
-            conn.close()
+            conn = self.registry.open_conn(project_id)
+            try:
+                conn.execute(
+                    "INSERT INTO sessions(id, client, mode, actor, interaction_mode)"
+                    " VALUES(?, 'web', ?, ?, ?)",
+                    (session_id, governance_mode, actor, interaction_mode),
+                )
+                conn.execute(
+                    "INSERT INTO turns(id, session_id, seq, kind, intent, request_json,"
+                    " routed_endpoint, status, stream) VALUES(?,?,1,'long_task','agent_start',?,?,"
+                    " 'running',0)",
+                    (turn_id, session_id, json.dumps({
+                        "interaction_mode": interaction_mode,
+                        "hints": hints,
+                        "planning_horizon": planning_horizon,
+                        "auto_chapters": auto_chapters,
+                        "background": bool(background),
+                    }, ensure_ascii=False), f"/v1/{project_id}/agent/start"),
+                )
+                conn.commit()
+            finally:
+                conn.close()
 
-        state: AgentState = {
-            "project_id": project_id,
-            "db_path": pm.db_path,
-            "session_id": session_id,
-            "interaction_mode": interaction_mode,
-            "governance_mode": governance_mode,
-            "stage": "bootstrap",
-            "status": "running",
-            "hints": hints or "",
-            "planning_horizon": planning_horizon,
-            "auto_chapters": auto_chapters,
-            "chapters_generated": 0,
-            "pending_decision_id": None,
-            "choice": None,
-            "last_run_id": None,
-            "current_chapter": None,
-            "last_error": None,
-            "generation_meta": {},
-            "alignment_report": None,
-            "recommended_plan_action": None,
-        }
+            state: AgentState = {
+                "project_id": project_id,
+                "db_path": pm.db_path,
+                "session_id": session_id,
+                "interaction_mode": interaction_mode,
+                "governance_mode": governance_mode,
+                "stage": "bootstrap",
+                "status": "running",
+                "hints": hints or "",
+                "planning_horizon": planning_horizon,
+                "auto_chapters": auto_chapters,
+                "chapters_generated": 0,
+                "pending_decision_id": None,
+                "choice": None,
+                "last_run_id": None,
+                "current_chapter": None,
+                "last_error": None,
+                "generation_meta": {},
+                "alignment_report": None,
+                "recommended_plan_action": None,
+                "background": bool(background),
+                "background_active": False,
+                "background_error": None,
+            }
+            if background:
+                response = self._start_background(
+                    project_id, session_id, turn_id, store, state, "prepare",
+                )
+                handed_off = True
+                return response
+            try:
+                # Checkpoint the input first so a failed first prepare can be
+                # retried through resume().
+                store.save(session_id, state, "prepare")
+                state, next_node = run_agent_session(store, session_id, state, "prepare")
+                response = self._response(project_id, session_id, state, next_node)
+                self._finish_turn(project_id, turn_id, response)
+                return response
+            except Exception as exc:
+                self._fail_turn(project_id, turn_id, exc)
+                raise
+        finally:
+            if not handed_off:
+                _release_project(project_id, session_id)
+
+    def _start_background(
+        self,
+        project_id: str,
+        session_id: str,
+        turn_id: str,
+        store: AgentCheckpointStore,
+        state: AgentState,
+        node: str,
+        answer: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        """Checkpoint ``state`` at ``node`` and drive it from a daemon thread.
+
+        The caller holds the project claim; once the thread starts it owns the
+        claim and releases it when the run ends.
+        """
         try:
-            # Checkpoint the input first so a failed first prepare can be
-            # retried through resume().
-            store.save(session_id, state, "prepare")
-            state, next_node = run_agent_session(store, session_id, state, "prepare")
-            response = self._response(project_id, session_id, state, next_node)
-            self._finish_turn(project_id, turn_id, response)
+            # Flag first, then mark the checkpoint: a reader never sees an
+            # active run that no thread of this process owns.
+            _mark_background(session_id)
+            state = {**state, "background_active": True}
+            store.save(session_id, state, node)
+            # Build the reply before the thread exists: a fast run could
+            # otherwise finish and unregister before the flag is read.
+            response = self._response(
+                project_id, session_id, state, node, running_in_background=True,
+            )
+            threading.Thread(
+                target=self._run_background,
+                args=(project_id, session_id, turn_id, store, state, node, answer),
+                daemon=True,
+                name=f"agent-{session_id}",
+            ).start()
             return response
         except Exception as exc:
             self._fail_turn(project_id, turn_id, exc)
             raise
+
+    def _run_background(
+        self,
+        project_id: str,
+        session_id: str,
+        turn_id: str,
+        store: AgentCheckpointStore,
+        state: AgentState,
+        node: str,
+        answer: dict[str, Any] | None,
+    ) -> None:
+        # Every node, the checkpoint store and the audit helpers open their
+        # own SQLite connection, so nothing here is shared with the request
+        # thread that started the session.
+        failure: Exception | None = None
+        try:
+            try:
+                state, next_node = run_agent_session(
+                    store, session_id, state, node, answer=answer,
+                )
+                # Close the marker before building the final reply, so the
+                # turn's result does not read as an interrupted run.
+                state = {**state, "background_active": False}
+                store.save(session_id, state, next_node)
+                response = self._response(
+                    project_id, session_id, state, next_node, running_in_background=False,
+                )
+                self._finish_turn(project_id, turn_id, response)
+            except Exception as exc:
+                failure = exc
+                logger.exception("background agent session %s failed", session_id)
+                try:
+                    self._fail_turn(project_id, turn_id, exc)
+                except Exception:
+                    logger.exception("could not close agent turn %s", turn_id)
+        finally:
+            try:
+                self._end_background_checkpoint(store, session_id, failure)
+            except Exception:
+                logger.exception("could not close background run of session %s", session_id)
+            # Release last: once the flag is clear every write of this run is
+            # committed, so a reader that saw it clear sees final state.
+            _release_project(project_id, session_id)
+
+    @staticmethod
+    def _end_background_checkpoint(
+        store: AgentCheckpointStore, session_id: str, exc: Exception | None,
+    ) -> None:
+        """Clear ``background_active`` and surface an escaped exception.
+
+        The thread-local ``state`` is stale once nodes have checkpointed, so
+        the latest checkpoint is reloaded and ``next_node`` stays where the
+        run left it; resume() retries from there.  The error goes to
+        ``background_error``: written to ``last_error`` it would make an
+        autonomous resume at chapter_action take the safe "finish" exit.
+        """
+        loaded = store.load(session_id)
+        if loaded is None:
+            return
+        latest, next_node = loaded
+        if exc is None and not latest.get("background_active"):
+            return
+        latest = {**latest, "background_active": False}
+        if exc is not None:
+            latest["background_error"] = f"{type(exc).__name__}: {str(exc)[:400]}"
+        store.save(session_id, latest, next_node)
 
     def resume(
         self,
@@ -1037,42 +1236,78 @@ class AgentRuntime:
         option_id: str | None,
         hints: str | None,
     ) -> dict[str, Any]:
-        store, state, next_node = self._load(project_id, session_id)
-        conn = self.registry.open_conn(project_id)
-        try:
-            seq = int(conn.execute(
-                "SELECT COALESCE(MAX(seq),0)+1 AS n FROM turns WHERE session_id=?",
-                (session_id,),
-            ).fetchone()["n"])
-            turn_id = new_id("turn")
-            conn.execute(
-                "INSERT INTO turns(id, session_id, seq, kind, intent, request_json,"
-                " routed_endpoint, status, stream) VALUES(?,?,?,'command','agent_choice',?,?,"
-                " 'running',0)",
-                (turn_id, session_id, seq,
-                 json.dumps({"action": action, "option_id": option_id, "hints": hints},
-                            ensure_ascii=False),
-                 f"/v1/{project_id}/agent/{session_id}/choose"),
-            )
-            conn.commit()
-        finally:
-            conn.close()
+        """Answer the pending choice (or retry the failed node) and continue.
 
+        A session started in the background continues in the background: the
+        ``running`` session is returned at once and the run is polled like
+        the first one.  Synchronous sessions run to their next pause here.
+        """
+        # Claimed before anything is read or written: a rejected call leaves
+        # no dangling audit turn behind, and the checkpoint loaded below
+        # cannot be advanced by another driver meanwhile.
+        _claim_project(project_id, session_id)
+        handed_off = False
         try:
-            state, next_node = run_agent_session(
-                store, session_id, state, next_node,
-                answer={"action": action, "option_id": option_id, "hints": hints},
-            )
-            response = self._response(project_id, session_id, state, next_node)
-            self._finish_turn(project_id, turn_id, response)
-            return response
-        except Exception as exc:
-            self._fail_turn(project_id, turn_id, exc)
-            raise
+            store, state, next_node = self._load(project_id, session_id)
+            conn = self.registry.open_conn(project_id)
+            try:
+                seq = int(conn.execute(
+                    "SELECT COALESCE(MAX(seq),0)+1 AS n FROM turns WHERE session_id=?",
+                    (session_id,),
+                ).fetchone()["n"])
+                turn_id = new_id("turn")
+                conn.execute(
+                    "INSERT INTO turns(id, session_id, seq, kind, intent, request_json,"
+                    " routed_endpoint, status, stream) VALUES(?,?,?,'command','agent_choice',?,?,"
+                    " 'running',0)",
+                    (turn_id, session_id, seq,
+                     json.dumps({"action": action, "option_id": option_id, "hints": hints},
+                                ensure_ascii=False),
+                     f"/v1/{project_id}/agent/{session_id}/choose"),
+                )
+                conn.commit()
+            finally:
+                conn.close()
+
+            answer = {"action": action, "option_id": option_id, "hints": hints}
+            # The previous background run's error is answered by this retry;
+            # the first checkpoint of the new run persists the cleared value.
+            state = {**state, "background_error": None}
+            if state.get("background") and next_node is not None:
+                response = self._start_background(
+                    project_id, session_id, turn_id, store, state, next_node, answer,
+                )
+                handed_off = True
+                return response
+            try:
+                state, next_node = run_agent_session(
+                    store, session_id, state, next_node, answer=answer,
+                )
+                response = self._response(project_id, session_id, state, next_node)
+                self._finish_turn(project_id, turn_id, response)
+                return response
+            except Exception as exc:
+                self._fail_turn(project_id, turn_id, exc)
+                raise
+        finally:
+            if not handed_off:
+                _release_project(project_id, session_id)
 
     def get(self, project_id: str, session_id: str) -> dict[str, Any]:
+        # Read the flag before the checkpoint: a cleared flag then guarantees
+        # the checkpoint below is the background run's final state.
+        background = is_running_in_background(session_id)
         _, state, next_node = self._load(project_id, session_id)
-        return self._response(project_id, session_id, state, next_node)
+        if state.get("background_active") and not background:
+            # Before calling the run interrupted, look again: a run started
+            # after the first read has flagged itself by now, and one that
+            # ended meanwhile cleared the marker before its flag.
+            background = is_running_in_background(session_id)
+            if not background:
+                _, state, next_node = self._load(project_id, session_id)
+        return self._response(
+            project_id, session_id, state, next_node, running_in_background=background,
+        )
 
     def list_sessions(self, project_id: str) -> list[dict[str, Any]]:
         conn = self.registry.open_conn(project_id)
@@ -1097,13 +1332,19 @@ class AgentRuntime:
         session_id: str,
         state: AgentState,
         next_node: str | None,
+        *,
+        running_in_background: bool | None = None,
     ) -> dict[str, Any]:
+        if running_in_background is None:
+            running_in_background = is_running_in_background(session_id)
         decision = None
         last_decision = None
         conn = self.registry.open_conn(project_id)
         try:
             decision_id = state.get("pending_decision_id")
-            if decision_id:
+            # A decision checkpointed mid-run is answered by the background
+            # thread itself; exposing it would only invite a 409 choice.
+            if decision_id and not running_in_background:
                 try:
                     decision = load_decision(conn, decision_id)
                 except KeyError:
@@ -1133,6 +1374,7 @@ class AgentRuntime:
             conn.close()
         status = (
             "finished" if _is_finished(state)
+            else "running" if running_in_background
             else "awaiting_choice" if next_node == "choose"
             else state.get("status", "running")
         )
@@ -1140,6 +1382,15 @@ class AgentRuntime:
             key: value for key, value in state.items()
             if key not in {"db_path", "choice"}
         }
+        error = state.get("last_error") or state.get("background_error")
+        if (
+            state.get("background_active")
+            and not running_in_background
+            and not _is_finished(state)
+        ):
+            # The checkpoint says a background thread owns the run, but none
+            # of this process does: the server restarted mid-run.
+            error = INTERRUPTED_ERROR
         return {
             "session_id": session_id,
             "project_id": project_id,
@@ -1150,7 +1401,8 @@ class AgentRuntime:
             "last_decision": last_decision,
             "state": public_state,
             "story_map": current_map,
-            "error": state.get("last_error"),
+            "error": error,
+            "running_in_background": bool(running_in_background),
         }
 
     def _finish_turn(self, project_id: str, turn_id: str, response: dict[str, Any]) -> None:
@@ -1163,6 +1415,7 @@ class AgentRuntime:
                     "stage": response["stage"],
                     "status": response["status"],
                     "decision_id": (response.get("decision") or {}).get("decision_id"),
+                    "error": response.get("error"),
                 }, ensure_ascii=False), turn_id),
             )
             conn.execute(
