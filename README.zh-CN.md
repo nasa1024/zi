@@ -31,7 +31,7 @@ zi 是面向网文与长篇连载的本地优先 AI 创作引擎，把**分层�
 
 ## 快速开始
 
-需要 [uv](https://docs.astral.sh/uv/)（用它安装 Python 3.13）和 Node.js 20+。
+需要 [uv](https://docs.astral.sh/uv/)（用它安装 Python 3.13）和 Node.js 22.13+ 或 24+。
 
 ### 1. 首次安装
 

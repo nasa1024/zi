@@ -1,3 +1,4 @@
+import type { JSX } from 'react';
 import { Navigate, Route, Routes } from 'react-router-dom';
 import LandingPage from './pages/LandingPage';
 import StudioPage from './pages/StudioPage';

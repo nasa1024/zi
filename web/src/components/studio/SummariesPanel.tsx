@@ -3,6 +3,7 @@
 // 改过的章摘要被后续 recall 前情窗口与卷 rollup 消费）。
 
 import { useCallback, useEffect, useState } from 'react';
+import type { JSX } from 'react';
 import { api } from '../../api/client';
 import type { SummaryBoardResponse, SummaryChapterItem, SummaryVolumeItem } from '../../api/types';
 import { userFacingError } from '../../utils/uiText';

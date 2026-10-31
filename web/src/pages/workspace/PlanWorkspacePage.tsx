@@ -1,4 +1,5 @@
 import { useEffect } from 'react';
+import type { JSX } from 'react';
 import { useLocation } from 'react-router-dom';
 import AgentPanel from '../../components/studio/AgentPanel';
 import ReferenceWorkbench from '../../components/studio/ReferenceWorkbench';

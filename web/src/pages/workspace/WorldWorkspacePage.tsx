@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
+import type { JSX } from 'react';
 import { api } from '../../api/client';
 import type { BibleRenderResponse, SearchFactsResponse, WorldStateSnapshot } from '../../api/types';
 import { useWorkspaceOutlet } from '../../components/workspace/WorkspaceShell';

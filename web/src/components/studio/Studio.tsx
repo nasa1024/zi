@@ -3,6 +3,7 @@
 // pipeline tab 需后端配置 LLM provider key 才能真正生成。
 
 import { useCallback, useEffect, useRef, useState } from 'react';
+import type { JSX } from 'react';
 import { ApiError, api } from '../../api/client';
 import { useHealth } from '../../api/hooks';
 import type {

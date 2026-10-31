@@ -1,5 +1,5 @@
 import { useMemo } from 'react';
-import type { RefObject } from 'react';
+import type { JSX, RefObject } from 'react';
 import type { SSEStageEvent } from '../../api/types';
 import { countContentUnits } from '../../utils/contentCount';
 import { agentStageLabel, contentLanguageLabel } from '../../utils/uiText';
@@ -10,7 +10,7 @@ interface ChapterEditorProps {
   title: string;
   goal?: string | null;
   text: string;
-  textareaRef: RefObject<HTMLTextAreaElement>;
+  textareaRef: RefObject<HTMLTextAreaElement | null>;
   dirty: boolean;
   canSave: boolean;
   saving: boolean;

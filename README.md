@@ -78,7 +78,7 @@ The exact pre-existing/new-work boundary, human decisions, Codex contributions, 
 ### Requirements
 
 - Python 3.13 (uv-managed, via [uv](https://docs.astral.sh/uv/))
-- Node.js 20+
+- Node.js 22.13+ or 24+
 - Git
 
 ### 1. Install

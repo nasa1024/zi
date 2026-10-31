@@ -2,6 +2,7 @@
 // 非长输出模型由后端自动退化为逐章顺序写。进度按章分组展示（SSE stage 带 chapter）。
 
 import { useRef, useState } from 'react';
+import type { JSX } from 'react';
 import { ApiError, api } from '../../api/client';
 import type {
   SSEBatchDoneEvent,

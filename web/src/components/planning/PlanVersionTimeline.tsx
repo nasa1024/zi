@@ -1,3 +1,4 @@
+import type { JSX } from 'react';
 import type { ChapterPlanVersion } from '../../api/types';
 import { planReasonLabel, planStatusLabel } from '../../utils/uiText';
 

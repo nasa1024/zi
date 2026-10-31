@@ -3,7 +3,7 @@
 // 所有进度都在服务端（蓝图记录 + 会话），onChanged 引起的整页重挂载后可原样恢复。
 
 import { useEffect, useRef, useState } from 'react';
-import type { ChangeEvent } from 'react';
+import type { ChangeEvent, JSX } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import {
   ApiError,

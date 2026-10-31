@@ -2,6 +2,7 @@
 // 新建项目后直接跳转到 URL 驱动的项目规划室。
 
 import { useCallback, useEffect, useState } from 'react';
+import type { JSX } from 'react';
 import { useNavigate } from 'react-router-dom';
 import CTA from '../components/CTA';
 import Footer from '../components/Footer';
