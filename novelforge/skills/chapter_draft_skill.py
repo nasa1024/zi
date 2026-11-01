@@ -141,7 +141,7 @@ class ChapterDraftSkill:
                 + (f"{anchor_block}\n\n" if anchor_block else "")
                 + f"## 本章任务\n"
                 f"第 {ctx.target_chapter} 章\n"
-                f"目标字数：约 {target_chars} 字\n"
+                f"{_zh_length_line(target_chars, target_range)}\n"
                 f"章节目标：{chapter_goal or '按情节发展'}\n\n"
                 f"## Beat Sheet\n{beats_str}"
             )
@@ -229,6 +229,13 @@ class ChapterDraftSkill:
             dod_outcomes=dod,
             usage_summary=f"in={resp.usage.input} out={resp.usage.output}",
         )
+
+
+def _zh_length_line(target_chars: int, target_range) -> str:
+    """中文目标字数行：与英文一样给出 profile 范围；只写"约 N 字"时模型常写到 1.5-2 倍。"""
+    lo, hi = int(target_range[0]), int(target_range[1])
+    aim = min(max(int(target_chars), lo), hi)
+    return f"目标字数：{lo}-{hi} 字（约 {aim} 字），不要超过上限"
 
 
 def _fmt_beats(beats: list[dict]) -> str:

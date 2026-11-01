@@ -6,6 +6,8 @@
 from __future__ import annotations
 
 import json
+import logging
+import re
 from typing import Any, Mapping, Optional
 
 from ..control_plane.skill_base import DoDOutcome, Skill, SkillContext, SkillResult
@@ -13,8 +15,11 @@ from ..control_plane.skill_contract import (
     DoDCheck, IOSpec, SkillContract, SkillTrigger,
 )
 from ..control_plane.llm.tiers import ModelTier
-from ..text_metrics import language_matches
+from ..text_metrics import chapter_window, language_matches
 from ..validators.types import WorldState
+
+
+logger = logging.getLogger(__name__)
 
 
 _CONTRACT = SkillContract(
@@ -243,12 +248,12 @@ def _run_soft_check(draft_text: str, proposals: list[dict], ctx: SkillContext) -
         prefix = f"{stable}\n\n" if stable else ""
         if english:
             user_content = (
-                f"{prefix}Draft chapter:\n\n{draft_text[:8000]}\n\n"
+                f"{prefix}Draft chapter:\n\n{chapter_window(draft_text, english=True)}\n\n"
                 f"Extracted proposal summary:\n{json.dumps(proposals[:5], ensure_ascii=False)}"
             )
         else:
             user_content = (
-                f"{prefix}草稿：\n\n{draft_text[:6000]}\n\n"
+                f"{prefix}草稿：\n\n{chapter_window(draft_text, english=False)}\n\n"
                 f"提案摘要：\n{json.dumps(proposals[:5], ensure_ascii=False)}"
             )
         from ..writing_profiles import compile_system_prompt
@@ -265,22 +270,72 @@ def _run_soft_check(draft_text: str, proposals: list[dict], ctx: SkillContext) -
             cache_hint=CacheHint(user_prefix_chars=len(stable)) if stable else None,
         )
         text = resp.text.strip()
-        if text.startswith("["):
-            from ..craft.findings import normalize_findings
-            findings = normalize_findings(json.loads(text), draft_text, "llm_soft")
-            if english:
-                findings = [
-                    finding for finding in findings
-                    if language_matches(finding.get("issue", ""), language)
-                    and (
-                        not finding.get("fix")
-                        or language_matches(finding.get("fix", ""), language)
-                    )
-                ]
-            return findings
+        # 宽容解析：Gemini flash 等常包 ```json 围栏或附说明文字，只认 startswith("[") 会静默放行
+        data = extract_llm_json(text, list)
+        if data is None:
+            if text:
+                logger.warning(
+                    "continuity soft check: unparseable LLM output, no findings (len=%d): %.200r",
+                    len(text), text,
+                )
+            return []
+        from ..craft.findings import normalize_findings
+        findings = normalize_findings(data, draft_text, "llm_soft")
+        if english:
+            findings = [
+                finding for finding in findings
+                if language_matches(finding.get("issue", ""), language)
+                and (
+                    not finding.get("fix")
+                    or language_matches(finding.get("fix", ""), language)
+                )
+            ]
+        return findings
     except Exception:
         pass
     return []
+
+
+# ── LLM 输出 JSON 宽容提取（continuity / craft / dedup 共用）────────────────────
+
+_FENCE_OPEN_RE = re.compile(r"^```[\w-]*[ \t]*\n?")
+_FENCE_CLOSE_RE = re.compile(r"\n?[ \t]*```\s*$")
+
+
+def extract_llm_json(text: str, expect: type = list) -> Any:
+    """从 LLM 输出中取出 expect 类型（list 或 dict）的 JSON 值；取不到返回 None。
+
+    顺序：剥首尾代码围栏（```json / ```）后整段直解 → 扫描原文，取第一个能完整
+    解析的顶层 JSON 值（raw_decode 保证括号平衡，嵌在其他值内部的不算顶层）。
+    不抛异常；None 由调用方按 fail-open 处理并记 warning。
+    """
+    source = (text or "").strip()
+    if not source:
+        return None
+    body = _FENCE_CLOSE_RE.sub("", _FENCE_OPEN_RE.sub("", source)).strip()
+    try:
+        value = json.loads(body)
+    except ValueError:
+        pass
+    else:
+        if isinstance(value, expect):
+            return value
+    decoder = json.JSONDecoder()
+    i = 0
+    n = len(source)
+    while i < n:
+        if source[i] not in "[{":
+            i += 1
+            continue
+        try:
+            value, end = decoder.raw_decode(source, i)
+        except ValueError:
+            i += 1
+            continue
+        if isinstance(value, expect):
+            return value
+        i = end   # 跳过整个非目标类型的值，不深入其内部
+    return None
 
 
 def _resolve_writing_profile(ctx: SkillContext) -> dict[str, Any]:

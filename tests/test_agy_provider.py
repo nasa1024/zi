@@ -294,6 +294,21 @@ def test_gateway_retries_quota_exhausted_and_charges_ledger(monkeypatch):
     assert not any(os.path.exists(c.save_dir) for c in f.configs)
 
 
+def test_gateway_retries_transient_network_eof(monkeypatch):
+    # 实测：AGY harness 偶发连接中断，一次 EOF 曾让整个检查阶段 fail-open
+    import novelforge.control_plane.llm.gateway as gateway_mod
+
+    monkeypatch.setattr(gateway_mod.time, "sleep", lambda s: None)
+    eof = RuntimeError('model unreachable: doRequest: error sending request: Post "https://'
+                       'generativelanguage.googleapis.com/v1beta/models/x:streamGenerateContent": EOF')
+    f = _Factory(_Reply(error=eof), _Reply("ok"))
+    gw = LLMGateway(_provider(f), BudgetLedger(max_tokens=10**7, max_usd=100.0), model_map={
+        "fast": "gemini-3.8-flash", "mid": "gemini-4-argon@medium", "strong": "gemini-4-argon@high",
+    })
+    assert gw.generate(ModelTier.FAST, [Message("user", "hi")]).text == "ok"
+    assert len(f.configs) == 2
+
+
 def test_agent_error_propagates_to_caller_and_cleans_workdir():
     f = _Factory(_Reply(error=RuntimeError("harness 503 unavailable")))
     with pytest.raises(RuntimeError, match="503"):

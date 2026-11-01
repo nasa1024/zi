@@ -25,6 +25,7 @@ from ..planning.alignment import (
     reconcile_plan,
 )
 from ..planning.context import gather_plan_context
+from ..text_metrics import chapter_window
 from ..world.replay import get_world_state
 from .budget import BudgetLedger, CircuitTripped
 from .llm.gateway import LLMGateway
@@ -251,6 +252,83 @@ def validate_final_candidate(
         "craft_issues": craft_issues,
         "plan_evaluation": plan_evaluation,
     }
+
+
+# 润色/修订全文重写的系统提示词。调用时按模块全局名读取，外部可 setattr 覆盖。
+_POLISH_SYSTEM = (
+    "你是 NovelForge 润色助手。在不改变情节走向、人物行为与事实设定的前提下"
+    "润色草稿，重点解决列出的工艺问题。只输出润色后的完整草稿，不要其他说明。"
+)
+
+_POLISH_SYSTEM_EN = (
+    "You are zi's prose editor. Fix only the listed craft problems while preserving "
+    "plot direction, character actions, facts, point of view, tense, and American "
+    "English spelling. Return only the complete polished chapter."
+)
+
+_REVISE_SYSTEM = (
+    "你是 NovelForge 修订助手。根据以下一致性问题修改草稿。只输出修改后的完整草稿，不要其他说明。"
+)
+
+_REVISE_SYSTEM_EN = (
+    "You are zi's revision editor. Correct the listed continuity and profile "
+    "violations while preserving unaffected events and prose. Keep the configured "
+    "point of view, tense, and American English. Return only the complete revised chapter."
+)
+
+# 全文重写（修订/润色补丁失败后的回退）是"整章送入、整章替换"：只送前缀再整章替换
+# 会静默丢掉章尾（常是钩子）。输出预算按草稿长度成比例估算（中文 ≈1.25 token/字，
+# 英文 ≈0.35 token/字符），只用来判断整章能否放进上限 8192（润色一直用的预算，
+# 也是默认/DeepSeek 等模型的 max_tokens_out）；放得进就直接给满 8192，不按字数收紧——
+# OpenAI 兼容 provider 的推理 token 与正文共用 max_tokens，收紧会让短章也被截断。估算超过上限（中文约 6500 字、英文
+# 约 23000 字符以上）时不做全文重写、保留原稿——前缀改写稿拼原文章尾会在拼接处
+# 重复或矛盾（模型被要求输出"完整章节"，常给前缀补一个结尾）。
+_FULL_REWRITE_MAX_TOKENS = 8192
+_FULL_REWRITE_TOKENS_PER_CHAR = 1.25
+_FULL_REWRITE_TOKENS_PER_CHAR_EN = 0.35
+
+
+def _full_rewrite_max_tokens(draft_text: str, *, is_english: bool) -> Optional[int]:
+    """整章重写的 max_tokens；草稿太长、整章输出放不进上限时返回 None（调用方保留原稿）。"""
+    ratio = _FULL_REWRITE_TOKENS_PER_CHAR_EN if is_english else _FULL_REWRITE_TOKENS_PER_CHAR
+    needed = int(len(draft_text) * ratio)
+    if needed > _FULL_REWRITE_MAX_TOKENS:
+        return None
+    return _FULL_REWRITE_MAX_TOKENS
+
+
+# 输出截断的 stop_reason：Anthropic/Gemini/AGY 归一为 "max_tokens"，OpenAI 兼容
+# provider（deepseek/openai_compat）原样透传 finish_reason，截断时为 "length"
+_TRUNCATED_STOP_REASONS = frozenset({"max_tokens", "length"})
+
+
+def _is_truncated(resp) -> bool:
+    """模型输出是否因 max_tokens 被截断（章尾可能已丢失）。"""
+    return getattr(resp, "stop_reason", None) in _TRUNCATED_STOP_REASONS
+
+
+def _record_full_rewrite_skip(workspace: dict, kind: str, reason: str, chars: int) -> None:
+    """全文重写未采用、保留原稿（kind = revise|polish；reason = draft_too_long|
+    truncated|empty），随 detail_json 落库供观测。"""
+    skipped = workspace.setdefault("full_rewrite_skipped", {})
+    s = skipped.setdefault(kind, {"count": 0})
+    s["count"] += 1
+    s["reason"] = reason
+    s["chars"] = chars
+
+
+def _revise_rounds_left(ledger) -> Optional[int]:
+    """账本还能再记几轮 revise 而不熔断；账本没有轮数上限信息时返回 None（不夹紧）。
+
+    CircuitBreaker.guard 在 revise_rounds >= max_revise_rounds 后对**之后每一次**
+    LLM 调用都抛 CircuitTripped（含本轮修订、复检、结算、摘要），所以每章最多只能
+    记到 max_revise_rounds-1 轮。
+    """
+    cap = getattr(ledger, "max_revise_rounds", None)
+    spent = getattr(ledger, "revise_rounds", None)
+    if not isinstance(cap, int) or not isinstance(spent, int):
+        return None
+    return max(0, cap - 1 - spent)
 
 
 class Orchestrator:
@@ -639,13 +717,28 @@ class Orchestrator:
                 _prog = _volume_progress(conn, chapter)
                 if _prog is not None and 0.4 <= _prog <= 0.6:
                     revise_budget += 1
+            # 夹紧到账本剩余 revise 轮数：记满 max_revise_rounds 后 guard 会让之后每次
+            # 调用都熔断，整章失败。夹紧后带着残留 block 收尾（保留当前稿），不再硬撞熔断。
+            rounds_left = _revise_rounds_left(ledger)
+            revise_allowed = (
+                revise_budget if rounds_left is None else min(revise_budget, rounds_left)
+            )
             hard_blocks = [i for i in all_issues if i.get("severity") == "block"]
-            for _iter in range(revise_budget):
+            for _iter in range(revise_allowed):
                 if not hard_blocks:
                     break
                 if ledger and hasattr(ledger, "charge_revise_round"):
                     ledger.charge_revise_round()
                 revise_result = self._revise(skill_ctx, hard_blocks)
+                if not revise_result:
+                    # 全文重写未采用（草稿超长/输出截断或为空）且无补丁命中：正文未变，
+                    # 复检与再修都是白花钱
+                    workspace["revise_stopped_early"] = {
+                        "reason": "full_rewrite_skipped",
+                        "rounds_done": _iter + 1,
+                        "unresolved_blocks": len(hard_blocks),
+                    }
+                    break
                 workspace.update(revise_result)
                 _ensure_final_proposals(self._reg, skill_ctx)
                 # 重跑两项 check
@@ -660,6 +753,14 @@ class Orchestrator:
                     {"source": "craft", **i} for i in craft_issues
                 ] + plan_issues
                 hard_blocks = [i for i in all_issues if i.get("severity") == "block"]
+            if (hard_blocks and revise_allowed < revise_budget
+                    and "revise_stopped_early" not in workspace):
+                workspace["revise_stopped_early"] = {
+                    "reason": "revise_rounds_cap",
+                    "planned_rounds": revise_budget,
+                    "allowed_rounds": revise_allowed,
+                    "unresolved_blocks": len(hard_blocks),
+                }
 
             # ── 5b. 质量评分 + 软问题润色（M5-⑦，enabled=False 时零额外调用）──
             quality_score: Optional[float] = None
@@ -794,6 +895,10 @@ class Orchestrator:
             }
             if workspace.get("patch_stats"):
                 run_detail = {**(run_detail or {}), "patch_stats": workspace["patch_stats"]}
+            # revise/润色提前收手的原因（账本轮数触顶、全文重写未采用）
+            for _key in ("revise_stopped_early", "polish_skipped", "full_rewrite_skipped"):
+                if workspace.get(_key):
+                    run_detail = {**(run_detail or {}), _key: workspace[_key]}
             if workspace.get("quality_dimensions"):
                 run_detail = {**(run_detail or {}),
                               "quality_dimensions": workspace["quality_dimensions"]}
@@ -1144,6 +1249,10 @@ class Orchestrator:
         polish_trigger_warns = [i for i in craft_warns if not i.get("advisory")]
         need_polish = (qcfg.polish_enabled and not hard_blocks and
                        (verdict.low or len(polish_trigger_warns) >= 3))
+        if need_polish and _revise_rounds_left(self._gw.ledger) == 0:
+            # 润色也记一轮 revise：再记就触顶，之后结算/摘要的每次调用都会熔断
+            need_polish = False
+            ctx.workspace["polish_skipped"] = "revise_rounds_cap"
         if need_polish:
             old_draft = ctx.workspace.get("draft_text", "")
             old_craft = list(ctx.workspace.get("craft_issues", []))
@@ -1211,7 +1320,7 @@ class Orchestrator:
             from ..craft.patch_revise import apply_patches, generate_patches
             patches = generate_patches(
                 self._gw, ModelTier.MID,
-                stable_context=stable, draft_text=draft_text[:8000],
+                stable_context=stable, draft_text=chapter_window(draft_text, english=is_english),
                 issues_str=warns_str,
                 task_label="Polish Patch Task" if is_english else "润色补丁任务",
                 writing_profile=profile,
@@ -1222,16 +1331,15 @@ class Orchestrator:
                 if result.applied > 0:
                     return result.text
 
+        # 全文润色整章送入、整章替换：放不进输出上限就保留原稿（见 _full_rewrite_max_tokens）
+        budget = _full_rewrite_max_tokens(draft_text, is_english=is_english)
+        if budget is None:
+            _record_full_rewrite_skip(ctx.workspace, "polish", "draft_too_long", len(draft_text))
+            return draft_text
+
         from .llm.provider import CacheHint, Message
         system = compile_system_prompt(
-            "你是 NovelForge 润色助手。在不改变情节走向、人物行为与事实设定的前提下"
-            "润色草稿，重点解决列出的工艺问题。只输出润色后的完整草稿，不要其他说明。",
-            profile,
-            english_system=(
-                "You are zi's prose editor. Fix only the listed craft problems while preserving "
-                "plot direction, character actions, facts, point of view, tense, and American "
-                "English spelling. Return only the complete polished chapter."
-            ),
+            _POLISH_SYSTEM, profile, english_system=_POLISH_SYSTEM_EN,
         )
         prefix = f"{stable}\n\n" if stable else ""
         # P1#9：润色是文风敏感环节，注入锚点块（锚点补丁分支不注入——局部修复
@@ -1243,16 +1351,23 @@ class Orchestrator:
                 f"{prefix}"
                 + (f"{anchor_block}\n\n" if anchor_block else "")
                 + (
-                    f"Craft issues:\n{warns_str}\n\nCurrent draft:\n{draft_text[:9000]}"
+                    f"Craft issues:\n{warns_str}\n\nCurrent draft:\n{draft_text}"
                     if is_english else
-                    f"工艺问题：\n{warns_str}\n\n当前草稿：\n{draft_text[:6000]}"
+                    f"工艺问题：\n{warns_str}\n\n当前草稿：\n{draft_text}"
                 )
             ))],
             system=system,
-            max_tokens=8192,
+            max_tokens=budget,
             cache_hint=CacheHint(user_prefix_chars=len(stable)) if stable else None,
         )
-        return resp.text.strip()
+        polished = resp.text.strip()
+        # 输出被截断（章尾丢失）或为空时不能整章替换
+        if _is_truncated(resp) or not polished:
+            _record_full_rewrite_skip(
+                ctx.workspace, "polish", "truncated" if polished else "empty", len(draft_text),
+            )
+            return draft_text
+        return polished
 
     def _revise(self, ctx: SkillContext, hard_blocks: list[dict]) -> dict:
         from ..craft.findings import findings_to_issues_str
@@ -1272,7 +1387,7 @@ class Orchestrator:
             from ..craft.patch_revise import apply_patches, generate_patches
             patches = generate_patches(
                 self._gw, ModelTier.STRONG,
-                stable_context=stable, draft_text=draft_text[:8000],
+                stable_context=stable, draft_text=chapter_window(draft_text, english=is_english),
                 issues_str=issues_str,
                 task_label="Revision Patch Task" if is_english else "修订补丁任务",
                 writing_profile=profile,
@@ -1283,33 +1398,40 @@ class Orchestrator:
                 if result.applied > 0:
                     return {"draft_text": result.text}
 
+        # 全文重写整章送入、整章替换：放不进输出上限就保留原稿（返回 {} = 未改动）
+        budget = _full_rewrite_max_tokens(draft_text, is_english=is_english)
+        if budget is None:
+            _record_full_rewrite_skip(ctx.workspace, "revise", "draft_too_long", len(draft_text))
+            return {}
+
         from .llm.provider import CacheHint, Message
         system = compile_system_prompt(
-            "你是 NovelForge 修订助手。根据以下一致性问题修改草稿。只输出修改后的完整草稿，不要其他说明。",
-            profile,
-            english_system=(
-                "You are zi's revision editor. Correct the listed continuity and profile "
-                "violations while preserving unaffected events and prose. Keep the configured "
-                "point of view, tense, and American English. Return only the complete revised chapter."
-            ),
+            _REVISE_SYSTEM, profile, english_system=_REVISE_SYSTEM_EN,
         )
         prefix = f"{stable}\n\n" if stable else ""
         user_msg = (
             f"{prefix}"
             + (
-                f"Issues to correct:\n{issues_str}\n\nCurrent draft:\n{draft_text[:9000]}"
+                f"Issues to correct:\n{issues_str}\n\nCurrent draft:\n{draft_text}"
                 if is_english else
-                f"一致性问题：\n{issues_str}\n\n当前草稿：\n{draft_text[:4000]}"
+                f"一致性问题：\n{issues_str}\n\n当前草稿：\n{draft_text}"
             )
         )
         resp = ctx.llm.generate(
             ModelTier.STRONG,
             [Message(role="user", content=user_msg)],
             system=system,
-            max_tokens=5000,
+            max_tokens=budget,
             cache_hint=CacheHint(user_prefix_chars=len(stable)) if stable else None,
         )
-        return {"draft_text": resp.text.strip()}
+        revised = resp.text.strip()
+        # 输出被截断（章尾丢失）或为空时不能整章替换
+        if _is_truncated(resp) or not revised:
+            _record_full_rewrite_skip(
+                ctx.workspace, "revise", "truncated" if revised else "empty", len(draft_text),
+            )
+            return {}
+        return {"draft_text": revised}
 
 
 # ── 辅助函数 ──────────────────────────────────────────────────────────────────
@@ -1667,6 +1789,30 @@ changes, and (3) the ending question or emotional landing. Write natural
 American English. Return only the summary, with no heading or commentary.
 """
 
+_VOLUME_ROLLUP_SYSTEM = (
+    "你是 NovelForge 的卷情节梳理助手。把各章摘要压缩成不超过 300 字的本卷剧情概要，"
+    "保留主线推进、关键转折与当前悬而未决的冲突。只输出概要正文。"
+)
+
+_VOLUME_ROLLUP_SYSTEM_EN = (
+    "You are zi's volume summarizer. Compress the chapter summaries into at most "
+    "250 English words, retaining main-line movement, key turns, and unresolved "
+    "pressures. Return only the summary."
+)
+
+_GLOBAL_SYNOPSIS_SYSTEM = (
+    "你是 NovelForge 的全书梗概助手。把以下各卷概要与近期章节摘要压缩成"
+    "不超过 400 字的全书至此梗概：主线推进、主要人物当前处境、最大的未解冲突。"
+    "只输出梗概正文。"
+)
+
+_GLOBAL_SYNOPSIS_SYSTEM_EN = (
+    "You are zi's whole-story summarizer. Compress the volume summaries and recent "
+    "chapters into at most 300 English words covering main-line movement, each major "
+    "character's current position, and the largest unresolved pressure. Return only "
+    "the synopsis."
+)
+
 
 def _run_l2(conn: sqlite3.Connection, gateway, cfg, chapter: int, draft_text: str) -> None:
     """§06.2.2 L2 场景聚合。触发=每 N 章 或 卷末；聚合当前章 + 回填本窗口缺 L2 的章。
@@ -1766,8 +1912,9 @@ def _persist_chapter_summary(conn: sqlite3.Connection, gateway, chapter: int, dr
             [Message(
                 role="user",
                 content=(
-                    f"Chapter {chapter} text:\n\n{draft_text[:9000]}"
-                    if is_english else f"第 {chapter} 章正文：\n\n{draft_text[:6000]}"
+                    f"Chapter {chapter} text:\n\n{chapter_window(draft_text, english=True)}"
+                    if is_english
+                    else f"第 {chapter} 章正文：\n\n{chapter_window(draft_text, english=False)}"
                 ),
             )],
             system=compile_system_prompt(
@@ -1848,14 +1995,7 @@ def _rollup_volume_summary(conn: sqlite3.Connection, gateway, volume_no: int) ->
             if is_english else f"以下是本卷各章摘要：\n\n{joined[:8000]}"
         ))],
         system=compile_system_prompt(
-            "你是 NovelForge 的卷情节梳理助手。把各章摘要压缩成不超过 300 字的本卷剧情概要，"
-            "保留主线推进、关键转折与当前悬而未决的冲突。只输出概要正文。",
-            profile,
-            english_system=(
-                "You are zi's volume summarizer. Compress the chapter summaries into at most "
-                "250 English words, retaining main-line movement, key turns, and unresolved "
-                "pressures. Return only the summary."
-            ),
+            _VOLUME_ROLLUP_SYSTEM, profile, english_system=_VOLUME_ROLLUP_SYSTEM_EN,
         ),
         max_tokens=500,
     )
@@ -1917,16 +2057,7 @@ def _update_global_synopsis(
         ModelTier.FAST,
         [Message(role="user", content="\n".join(parts)[:8000])],
         system=compile_system_prompt(
-            "你是 NovelForge 的全书梗概助手。把以下各卷概要与近期章节摘要压缩成"
-            "不超过 400 字的全书至此梗概：主线推进、主要人物当前处境、最大的未解冲突。"
-            "只输出梗概正文。",
-            profile,
-            english_system=(
-                "You are zi's whole-story summarizer. Compress the volume summaries and recent "
-                "chapters into at most 300 English words covering main-line movement, each major "
-                "character's current position, and the largest unresolved pressure. Return only "
-                "the synopsis."
-            ),
+            _GLOBAL_SYNOPSIS_SYSTEM, profile, english_system=_GLOBAL_SYNOPSIS_SYSTEM_EN,
         ),
         max_tokens=600,
     )

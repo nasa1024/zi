@@ -1,0 +1,100 @@
+{
+  "task_id": "zh_xuanyi",
+  "domain": "zh",
+  "title": "雨夜档案室",
+  "writing": {
+    "content_language": "zh-CN",
+    "target_market": "cn_web",
+    "publication_format": "web_serial",
+    "writing_profile_id": "cn_web_novel_v1",
+    "primary_genre": "xuanyi",
+    "story_tags": ["刑侦", "旧案", "本格推理"],
+    "writing_profile_overrides": {"chapter_word_range": [2000, 3000]}
+  },
+  "target_length": {"unit": "chars", "value": 2500},
+  "setting": {
+    "premise": "刑侦支队画像师苏晚在一场雨夜命案中发现，死者手里攥着的素描，是她十年前画过却从未公开的一张嫌疑人画像。",
+    "world_setting": "南方港城临江市：老城区档案馆即将拆迁，市局刑侦支队人手吃紧；十年前的码头连环失踪案至今悬而未决，卷宗封存在档案馆地下室。",
+    "protagonist": "苏晚，二十九岁，市局刑侦支队模拟画像师，记性极好、不善交际，十年前作为实习生参与过码头失踪案。",
+    "main_conflict": "苏晚要查清自己那张未公开的画像为何出现在命案现场，而真相指向十年前办案的人里有人说了谎。",
+    "opening_hook": "暴雨夜，档案馆地下室发现一具尸体，死者掌心攥着一张被雨水泡皱的素描。",
+    "target_audience": "悬疑推理读者",
+    "tone": "冷峻、克制、线索公平"
+  },
+  "entities": [
+    {"name": "苏晚", "type": "character", "aliases": ["苏老师"]},
+    {"name": "陆沉", "type": "character", "aliases": ["陆队"]},
+    {"name": "何守礼", "type": "character", "aliases": ["何伯"]},
+    {"name": "临江市档案馆", "type": "location"},
+    {"name": "嫌疑人素描", "type": "item"},
+    {"name": "码头失踪案", "type": "concept"}
+  ],
+  "facts": [
+    {"op": "add", "fact_type": "character_trait", "entity": "苏晚",
+     "new": {"subject": "苏晚", "predicate": "能力与习惯", "object": "看过的面孔能凭记忆画出九成相似，作画时惯用左手，从不在画像上签名"},
+     "valid_from_chapter": 0, "risk_tier": "low"},
+    {"op": "add", "fact_type": "relationship", "entity": "陆沉",
+     "new": {"subject": "陆沉", "predicate": "与苏晚的关系", "object": "刑侦支队副队长，十年前是码头失踪案专案组里最年轻的刑警，和苏晚共事多年但交情不深"},
+     "valid_from_chapter": 0, "risk_tier": "low"},
+    {"op": "add", "fact_type": "character_trait", "entity": "何守礼",
+     "new": {"subject": "何守礼", "predicate": "身份", "object": "档案馆地下室的老档案员，守了二十年卷宗，案发当晚值夜班"},
+     "valid_from_chapter": 0, "risk_tier": "low"},
+    {"op": "add", "fact_type": "knowledge", "entity": "码头失踪案",
+     "new": {"subject": "码头失踪案", "predicate": "经过", "object": "十年前临江码头三个月内先后失踪四名夜班工人，专案组锁定过一名嫌疑人后撤销，案件封存"},
+     "valid_from_chapter": 0, "risk_tier": "low"},
+    {"op": "add", "fact_type": "knowledge", "entity": "嫌疑人素描",
+     "new": {"subject": "嫌疑人素描", "predicate": "来历", "object": "苏晚十年前根据唯一目击者口述画出，专案组决定不公开，原稿随卷宗封存"},
+     "valid_from_chapter": 0, "risk_tier": "low"},
+    {"op": "add", "fact_type": "location", "entity": "临江市档案馆",
+     "new": {"subject": "临江市档案馆", "predicate": "格局", "object": "地下室只有一个出入口，门禁刷卡记录保存三十天，下雨时排水泵会响一整夜"},
+     "valid_from_chapter": 0, "risk_tier": "low"}
+  ],
+  "contracts": [
+    {
+      "chapter": 1,
+      "title": "掌心的画",
+      "goal": "暴雨夜苏晚被叫到档案馆地下室命案现场，认出死者掌心的素描是自己十年前的未公开画像，并发现封存卷宗里的原稿不见了。",
+      "must_advance": ["苏晚确认死者手中的素描就是她十年前画的未公开画像"],
+      "must_include_entities": ["苏晚", "陆沉", "临江市档案馆", "嫌疑人素描"],
+      "must_not_reveal": ["死者是当年唯一的目击者", "凶手是专案组的旧成员"],
+      "must_not_resolve": ["原稿被谁取走"],
+      "success_criteria": ["正文写出命案现场的具体细节且线索对读者公开", "正文写出苏晚认出画像的依据", "章末出现与卷宗相关的新疑点"],
+      "hook_text": "封存箱的铅封完好无损，可箱子里属于那张画像的位置，只剩一枚生锈的回形针。",
+      "target_emotion": "寒意渐起",
+      "opening_hook_type": "anomaly",
+      "hook_type": "mystery",
+      "expectation_score": 4,
+      "polarity": "-",
+      "turning_point": "revelation",
+      "beats": [
+        {"seq": 1, "beat_type": "setup", "summary": "暴雨夜苏晚被陆沉叫到档案馆地下室，排水泵轰鸣，尸体倒在卷宗架之间", "value_axis": "平静→紧张"},
+        {"seq": 2, "beat_type": "tension_point", "summary": "苏晚展开死者掌心的素描，认出左手排线的习惯和自己十年前的笔迹", "value_axis": "旁观者→当事人", "constraint_level": "hard"},
+        {"seq": 3, "beat_type": "turn", "summary": "苏晚坚持开箱核对码头失踪案卷宗，何守礼支支吾吾不愿交出钥匙", "value_axis": "合作→阻力"},
+        {"seq": 4, "beat_type": "hook", "summary": "铅封完好，原稿却不见了", "value_axis": "悬念"}
+      ]
+    },
+    {
+      "chapter": 2,
+      "title": "门禁记录",
+      "goal": "苏晚和陆沉调取档案馆门禁记录，发现案发前一晚有一张早已注销的专案组门禁卡被刷过；苏晚凭记忆重画原稿，与死者手中的那张对比出关键差异。",
+      "must_advance": ["苏晚通过重画原稿找出死者手中素描与原稿的差异"],
+      "must_include_entities": ["苏晚", "陆沉", "何守礼"],
+      "must_not_reveal": ["死者是当年唯一的目击者", "凶手是专案组的旧成员"],
+      "must_not_resolve": ["注销门禁卡的持有人身份"],
+      "success_criteria": ["正文写出门禁记录的具体异常", "正文写出两张画像差异的具体所在且读者能自行核对", "章末出现新的威胁或证据指向"],
+      "hook_text": "陆沉合上记录本，声音压得很低：那张卡，十年前是我亲手交还注销的。",
+      "target_emotion": "逼近真相的不安",
+      "opening_hook_type": "suspense",
+      "hook_type": "reversal",
+      "expectation_score": 4,
+      "polarity": "±",
+      "turning_point": "revelation",
+      "beats": [
+        {"seq": 1, "beat_type": "setup", "summary": "苏晚和陆沉调取三十天内的门禁刷卡记录，何守礼在一旁不停擦眼镜", "value_axis": "排查"},
+        {"seq": 2, "beat_type": "turn", "summary": "记录显示案发前一晚，一张注销十年的专案组门禁卡在凌晨两点刷开过地下室", "value_axis": "已知→异常", "constraint_level": "hard"},
+        {"seq": 3, "beat_type": "payoff_beat", "summary": "苏晚凭记忆重画原稿，发现死者手中那张的耳垂形状被人改过", "value_axis": "迷雾→线索", "witnesses": ["陆沉", "何守礼"], "constraint_level": "hard"},
+        {"seq": 4, "beat_type": "hook", "summary": "陆沉说出那张门禁卡是他当年亲手交还的", "value_axis": "反转"}
+      ]
+    }
+  ]
+}

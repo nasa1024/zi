@@ -119,9 +119,50 @@ def _language_base(language: str | None) -> str:
     return str(language or "").strip().lower().replace("_", "-").split("-", 1)[0]
 
 
+# 超预算正文保留首 60% / 尾 40%：章末钩子、终场转折和状态变化多在结尾，
+# 硬截前 N 字会让评委 / 摘要 / 抽取 / 检查系统性看不到它们。
+_HEAD_RATIO = 0.6
+
+
+def elision_marker(omitted: int, english: bool) -> str:
+    """独占一行的省略标记，形制与正文明显不同，避免被模型当作正文。"""
+    if english:
+        return f"\n…[{omitted} chars omitted]…\n"
+    return f"\n…[中略 {omitted} 字]…\n"
+
+
+def head_tail(text: str, budget: int, *, english: bool = False) -> str:
+    """把 text 压进 budget 字符：未超预算原样返回；超出时 首段 + 省略标记 + 尾段。
+
+    标记长度计入预算（按全文长度估位数，实际省略数只会更小），
+    因此结果长度 ≤ budget，prompt 体积与旧的 text[:budget] 截断持平。
+    """
+    if budget <= 0 or len(text) <= budget:
+        return text
+    keep = max(0, budget - len(elision_marker(len(text), english)))
+    head = int(keep * _HEAD_RATIO)
+    tail = keep - head
+    return (text[:head] + elision_marker(len(text) - keep, english)
+            + text[len(text) - tail:])
+
+
+# 整章喂给摘要 / 抽取 / 检查 / 补丁时的字符预算：覆盖常见章长（英文 ~3k 词
+# ≈ 18k 字符；中文 ~6k 字），只有超长章才走 head_tail。
+CHAPTER_CHARS_EN = 24_000
+CHAPTER_CHARS_ZH = 12_000
+
+
+def chapter_window(text: str, *, english: bool) -> str:
+    """整章正文的模型输入：常见章长原样，超长时保留首尾（结尾不丢）。"""
+    budget = CHAPTER_CHARS_EN if english else CHAPTER_CHARS_ZH
+    return head_tail(text, budget, english=english)
+
+
 __all__ = [
     "count_words",
     "count_characters",
     "count_content_units",
+    "chapter_window",
+    "head_tail",
     "language_matches",
 ]

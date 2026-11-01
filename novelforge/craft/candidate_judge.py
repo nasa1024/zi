@@ -22,7 +22,7 @@ import re
 from typing import Any, Mapping, Optional
 
 from ..control_plane.llm.tiers import ModelTier
-from ..text_metrics import count_words, language_matches
+from ..text_metrics import count_words, head_tail as _head_tail, language_matches
 from ..writing_profiles import compile_system_prompt
 from .language_quality import (
     check_english_quality,
@@ -37,6 +37,7 @@ _JUDGE_SYSTEM = """\
 ① 钩子力度（章末悬念是否抓人；若本章目标含细纲契约承诺的钩子类型，以是否兑现承诺为准）② 节奏（张弛是否得当）
 ③ 人物声音（对话/行为是否符合人设）④ 与本章目标的契合度
 ⑤ plan_fidelity（是否完成本章契约，并继续推动本卷和主线目标）
+长稿中段可能以「…[中略 N 字]…」省略，该标记不是正文；章首与章末原文保留。
 
 输出 JSON 对象（不要其他说明）：
 {"winner": 候选编号(从0起), "scores": [各候选0-10总分], "reason": "30字内理由"}
@@ -46,7 +47,9 @@ _ENGLISH_JUDGE_SYSTEM = """\
 You are a web-serial fiction editor. Compare candidates for the same chapter on:
 1) completion of the chapter contract and forward hook, 2) pacing, 3) character
 voice, 4) fit with the chapter goal, and 5) adherence to the supplied writing
-profile and long-term plan. Return JSON only:
+profile and long-term plan. Long candidates may elide the middle as
+"…[N chars omitted]…"; that marker is not story text, and the opening and ending
+are kept verbatim. Return JSON only:
 {"winner": zero-based candidate index, "scores": [0-10 scores], "reason": "brief reason"}
 """
 
@@ -465,18 +468,22 @@ def _llm_judge(
         if _is_english_profile(writing_profile):
             profile_summary = json.dumps(writing_profile or {}, ensure_ascii=False)
             parts = [f"Chapter goal: {chapter_goal or '(not specified)'}\n"]
-            parts.append(f"## Writing profile\n{profile_summary[:5000]}\n")
+            parts.append(
+                f"## Writing profile\n{_head_tail(profile_summary, 5000, english=True)}\n"
+            )
             if contract_text:
-                parts.append(f"## Chapter contract\n{contract_text[:5000]}\n")
+                parts.append(
+                    f"## Chapter contract\n{_head_tail(contract_text, 5000, english=True)}\n"
+                )
             for pos, (_, text) in enumerate(finalists):
-                parts.append(f"### Candidate {pos}\n{text[:2500]}\n")
+                parts.append(f"### Candidate {pos}\n{_head_tail(text, 2500, english=True)}\n")
             system = _ENGLISH_JUDGE_SYSTEM
         else:
             parts = [f"本章目标：{chapter_goal or '（未指定）'}\n"]
             if contract_text:
-                parts.append(f"## 计划契约\n{contract_text[:5000]}\n")
+                parts.append(f"## 计划契约\n{_head_tail(contract_text, 5000)}\n")
             for pos, (_, text) in enumerate(finalists):
-                parts.append(f"### 候选 {pos}\n{text[:2500]}\n")
+                parts.append(f"### 候选 {pos}\n{_head_tail(text, 2500)}\n")
             system = _JUDGE_SYSTEM
         resp = gateway.generate(
             tier,
@@ -524,6 +531,7 @@ _SCORE_SYSTEM = """\
 你是网文主编。给这一章打分（0-10，可一位小数），先按四个维度分别评分，再给总分：
 hook=钩子力度（章末悬念是否抓人；本章目标含钩子承诺时，验承诺是否兑现）　pacing=节奏张弛
 character=人物声音（对话/行为是否符合人设）　prose=文笔表现力（含与本章目标的契合）
+长稿中段可能以「…[中略 N 字]…」省略，该标记不是正文；章首与章末原文保留。
 输出 JSON 对象（不要其他说明）：
 {"score": 7.5, "dimensions": {"hook": 8.0, "pacing": 7.0, "character": 7.5, "prose": 7.0}, "reason": "30字内理由"}
 """
@@ -532,8 +540,9 @@ _SCORE_SYSTEM_EN = """\
 You are a fiction editor scoring one chapter from 0 to 10. Score four dimensions
 before the overall score: hook (or the profile-appropriate chapter landing),
 pacing, character voice, and prose/goal fit. Judge the chapter against the locked
-writing profile; do not impose progression-fantasy beats on every genre. Return
-JSON only:
+writing profile; do not impose progression-fantasy beats on every genre. A long
+chapter may elide the middle as "…[N chars omitted]…"; that marker is not story
+text, and the opening and ending are kept verbatim. Return JSON only:
 {"score": 7.5, "dimensions": {"hook": 8.0, "pacing": 7.0, "character": 7.5, "prose": 7.0}, "reason": "brief reason"}
 """
 
@@ -584,7 +593,8 @@ def score_chapter_detailed(
         resp = gateway.generate(
             tier,
             [Message(role="user",
-                     content=f"{goal_label}{chapter_goal or missing_goal}\n\n{draft_text[:4000]}")],
+                     content=f"{goal_label}{chapter_goal or missing_goal}\n\n"
+                             f"{_head_tail(draft_text, 4000, english=english)}")],
             system=system,
             # 思考型模型（deepseek-v4-pro 等）的内部推理计入 max_tokens，
             # 预算过小会把 JSON 截断（实测 120 时 stop_reason=length）——上限放宽不增成本

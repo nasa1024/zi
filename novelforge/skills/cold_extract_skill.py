@@ -20,6 +20,7 @@ from ..control_plane.skill_contract import (
     DoDCheck, IOSpec, SkillContract, SkillTrigger,
 )
 from ..control_plane.llm.tiers import ModelTier
+from ..text_metrics import chapter_window
 
 
 _CONTRACT = SkillContract(
@@ -166,8 +167,10 @@ class ColdExtractSkill:
 
         is_english = str(profile.get("content_language") or "").startswith("en")
         user_msg = (
-            f"Source text for Chapter {chapter_no}:\n\n{source_text[:8000]}"
-            if is_english else f"第 {chapter_no} 章正文如下：\n\n{source_text[:8000]}"
+            f"Source text for Chapter {chapter_no}:\n\n"
+            f"{chapter_window(source_text, english=True)}"
+            if is_english
+            else f"第 {chapter_no} 章正文如下：\n\n{chapter_window(source_text, english=False)}"
         )
 
         from ..control_plane.llm.provider import Message

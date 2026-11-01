@@ -1,0 +1,103 @@
+{
+  "task_id": "zh_dushi",
+  "domain": "zh",
+  "title": "旧物回声",
+  "writing": {
+    "content_language": "zh-CN",
+    "target_market": "cn_web",
+    "publication_format": "web_serial",
+    "writing_profile_id": "cn_web_novel_v1",
+    "primary_genre": "dushi",
+    "story_tags": ["都市异能", "鉴宝", "逆袭"],
+    "writing_profile_overrides": {"chapter_word_range": [2000, 3000]}
+  },
+  "target_length": {"unit": "chars", "value": 2500},
+  "setting": {
+    "premise": "旧货市场的修复师顾临在一次触电事故后，能听见旧物上残留的最后一句话；他靠这份能力在古玩行里翻身，却卷进一桩被压下的拍卖旧案。",
+    "world_setting": "现代滨江市：城西旧货市场鱼龙混杂、靠眼力吃饭，城东滨江拍卖行代表体面与规矩；古玩行里口碑比钱更难挣。",
+    "protagonist": "顾临，二十六岁，城西旧货市场一间修复铺的老板，手艺扎实但欠了三个月房租，嘴硬心软，最恨被人当傻子。",
+    "main_conflict": "顾临想靠旧物回声还债翻身、在行里站稳脚跟，而滨江拍卖行副总周牧怀疑他手里有一件不该落到外人手里的东西。",
+    "opening_hook": "房东下最后通牒的当天，顾临收下一只缺口青瓷笔洗，耳边响起一句不属于任何活人的话。",
+    "target_audience": "男频都市读者",
+    "tone": "接地气、步步打脸、暗线悬疑"
+  },
+  "entities": [
+    {"name": "顾临", "type": "character", "aliases": ["小顾"]},
+    {"name": "许棠", "type": "character"},
+    {"name": "周牧", "type": "character", "aliases": ["周总"]},
+    {"name": "老秦", "type": "character"},
+    {"name": "滨江拍卖行", "type": "faction"},
+    {"name": "城西旧货市场", "type": "location"},
+    {"name": "青瓷笔洗", "type": "item"},
+    {"name": "旧物回声", "type": "concept"}
+  ],
+  "facts": [
+    {"op": "add", "fact_type": "world_rule", "entity": "旧物回声",
+     "new": {"subject": "旧物回声", "predicate": "规则", "object": "顾临手掌贴住旧物三息后能听见它最后一次被人提及时的一句话；一天用到第三次就会耳鸣、流鼻血"},
+     "valid_from_chapter": 0, "risk_tier": "low"},
+    {"op": "add", "fact_type": "character_trait", "entity": "顾临",
+     "new": {"subject": "顾临", "predicate": "处境", "object": "修复铺欠房租三个月，房东限他月底前补齐，否则收回铺面"},
+     "valid_from_chapter": 0, "risk_tier": "low"},
+    {"op": "add", "fact_type": "relationship", "entity": "许棠",
+     "new": {"subject": "许棠", "predicate": "与顾临的关系", "object": "房东的女儿，律所实习生，嘴上催租，私下替顾临拖延过两次"},
+     "valid_from_chapter": 0, "risk_tier": "low"},
+    {"op": "add", "fact_type": "character_trait", "entity": "周牧",
+     "new": {"subject": "周牧", "predicate": "身份与作风", "object": "滨江拍卖行副总，笑脸迎人，手下养着一批专做鉴定背书的人"},
+     "valid_from_chapter": 0, "risk_tier": "low"},
+    {"op": "add", "fact_type": "relationship", "entity": "老秦",
+     "new": {"subject": "老秦", "predicate": "与顾临的关系", "object": "市场里摆了三十年摊的老摊主，顾临入行时的半个师父"},
+     "valid_from_chapter": 0, "risk_tier": "low"},
+    {"op": "add", "fact_type": "world_rule", "entity": "滨江拍卖行",
+     "new": {"subject": "滨江拍卖行", "predicate": "规矩", "object": "拍品上拍前必须出具两名鉴定师签字的意见书，预展期间任何人可当场提出质疑"},
+     "valid_from_chapter": 0, "risk_tier": "low"}
+  ],
+  "contracts": [
+    {
+      "chapter": 1,
+      "title": "缺口笔洗",
+      "goal": "房租到期当天，顾临收下一只缺口青瓷笔洗并第一次清楚听见旧物回声，又靠回声当众识破一件赝品，替老秦挽回损失、赚到第一笔钱。",
+      "must_advance": ["顾临确认自己能听见旧物回声，并用它赚到第一笔钱"],
+      "must_include_entities": ["顾临", "老秦", "青瓷笔洗"],
+      "must_not_reveal": ["青瓷笔洗的原主人是顾临失踪多年的父亲"],
+      "must_not_resolve": ["顾临拖欠的房租"],
+      "success_criteria": ["正文写出顾临第一次听见回声时的具体感受和代价", "正文写出识破赝品的具体过程与在场者的反应", "章末出现拍卖行的人"],
+      "hook_text": "铺门外停下一辆黑色轿车，来人放下名片：滨江拍卖行周总，愿意出十倍价钱买那只笔洗。",
+      "target_emotion": "憋屈后反击",
+      "opening_hook_type": "crisis",
+      "hook_type": "new_threat",
+      "expectation_score": 4,
+      "polarity": "+",
+      "turning_point": "revelation",
+      "beats": [
+        {"seq": 1, "beat_type": "setup", "summary": "房东许家下了最后通牒，顾临咬牙收下一只没人要的缺口青瓷笔洗", "value_axis": "窘迫"},
+        {"seq": 2, "beat_type": "turn", "summary": "顾临修复笔洗时听见一句清晰的低语：别把它交给周家", "value_axis": "常识→异常", "constraint_level": "hard"},
+        {"seq": 3, "beat_type": "payoff_beat", "summary": "有人拿赝品铜炉坑老秦，顾临借回声说出铜炉真正的来路，当场揭穿骗局", "value_axis": "打脸：被看轻→被刮目", "witnesses": ["老秦"], "constraint_level": "hard"},
+        {"seq": 4, "beat_type": "hook", "summary": "拍卖行的人上门，十倍价钱求购笔洗", "value_axis": "新威胁"}
+      ]
+    },
+    {
+      "chapter": 2,
+      "title": "预展",
+      "goal": "顾临拒绝出售笔洗，许棠帮他查到笔洗曾出现在十年前一场流拍记录里；顾临在拍卖行预展上用回声揭穿一件造假拍品，让周牧手下的鉴定师当众下不来台。",
+      "must_advance": ["顾临在拍卖行预展上当众揭穿一件造假拍品"],
+      "must_include_entities": ["顾临", "许棠", "周牧", "滨江拍卖行"],
+      "must_not_reveal": ["青瓷笔洗的原主人是顾临失踪多年的父亲", "周牧当年亲手压下了那场流拍"],
+      "must_not_resolve": ["青瓷笔洗的真正来历"],
+      "success_criteria": ["正文写出许棠查到流拍记录的经过", "正文写出预展上质疑、对质、揭穿的完整过程", "至少两名在场者对顾临的揭穿作出可见反应"],
+      "hook_text": "深夜回到铺子，卷帘门被撬开一道缝，笔洗不见了，柜台上只留着一块滨江拍卖行的竞拍号牌。",
+      "target_emotion": "扬眉吐气后心头一紧",
+      "opening_hook_type": "dialogue",
+      "hook_type": "cliffhanger",
+      "expectation_score": 4,
+      "polarity": "±",
+      "turning_point": "action",
+      "beats": [
+        {"seq": 1, "beat_type": "setup", "summary": "顾临回绝了周牧的人，许棠一边催租一边答应帮他查笔洗的来历", "value_axis": "试探"},
+        {"seq": 2, "beat_type": "turn", "summary": "许棠在旧档案里查到：笔洗十年前上过一次拍，以流拍收场，送拍人一栏被涂黑", "value_axis": "已知→未知"},
+        {"seq": 3, "beat_type": "payoff_beat", "summary": "预展现场，顾临借回声指出一件压轴拍品的做旧手法，当场驳倒周牧手下的鉴定师", "value_axis": "打脸：嘲讽→哑口", "witnesses": ["许棠", "周牧"], "constraint_level": "hard"},
+        {"seq": 4, "beat_type": "aftermath", "summary": "周牧笑着鼓掌，却在散场时多看了顾临一眼", "value_axis": "余波"},
+        {"seq": 5, "beat_type": "hook", "summary": "铺子被撬，笔洗失踪，留下一块竞拍号牌", "value_axis": "危机"}
+      ]
+    }
+  ]
+}

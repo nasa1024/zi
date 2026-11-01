@@ -14,7 +14,7 @@
 """
 from __future__ import annotations
 
-import json
+import logging
 from dataclasses import dataclass
 from typing import Any, Mapping
 
@@ -26,6 +26,10 @@ from ..control_plane.llm.tiers import ModelTier
 from ..craft.payoff_binding import check_payoff_binding
 from ..craft.language_quality import check_english_quality
 from ..craft.voice import check_voice_distinctness
+from .continuity_check_skill import extract_llm_json
+
+
+logger = logging.getLogger(__name__)
 
 
 _CONTRACT = SkillContract(
@@ -281,16 +285,24 @@ def _check_flat_character_llm(
             cache_hint=CacheHint(user_prefix_chars=len(stable)) if stable else None,
         )
         raw = resp.text.strip()
-        if raw.startswith("["):
-            # P1#8：证据强制 + 宽容解析（无 evidence 的 finding 整条丢弃）
-            from ..craft.findings import normalize_findings
-            parsed = normalize_findings(json.loads(raw), draft_text, "craft_llm")
-            return [
-                CraftIssue(check="flat_character", severity=p["severity"],
-                           detail=p["issue"], span=p["evidence"], fix=p["fix"],
-                           repair_scope=p["repair_scope"])
-                for p in parsed
-            ]
+        # 宽容解析：容忍 ```json 围栏 / 前后说明文字（只认 startswith("[") 会静默放行）
+        data = extract_llm_json(raw, list)
+        if data is None:
+            if raw:
+                logger.warning(
+                    "craft flat_character check: unparseable LLM output, no findings (len=%d): %.200r",
+                    len(raw), raw,
+                )
+            return []
+        # P1#8：证据强制 + 宽容解析（无 evidence 的 finding 整条丢弃）
+        from ..craft.findings import normalize_findings
+        parsed = normalize_findings(data, draft_text, "craft_llm")
+        return [
+            CraftIssue(check="flat_character", severity=p["severity"],
+                       detail=p["issue"], span=p["evidence"], fix=p["fix"],
+                       repair_scope=p["repair_scope"])
+            for p in parsed
+        ]
     except Exception:
         pass
     return []

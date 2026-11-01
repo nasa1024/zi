@@ -31,8 +31,13 @@ _DEFAULT_MODEL_MAP: dict[str, str] = {
     "strong": "claude-opus-4-8",
 }
 
-# HTTP 状态码前缀 → 可重试
-_RETRYABLE = ("429", "500", "502", "503", "504", "529", "overloaded", "rate_limit")
+# HTTP 状态码前缀 / 瞬时网络故障 → 可重试（按小写子串匹配）。网络段对应 AGY harness 的
+# "model unreachable: doRequest: error sending request ... EOF" 与 SDK 的连接类错误。
+_RETRYABLE = (
+    "429", "500", "502", "503", "504", "529", "overloaded", "rate_limit",
+    "model unreachable", "error sending request", "network issue",
+    "connection error", "connection reset", "server disconnected",
+)
 
 
 class LLMGateway:
