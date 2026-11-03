@@ -162,6 +162,14 @@ class BatchConfig:
 
 
 @dataclass
+class AiToneConfig:
+    """去 AI 腔（craft/ai_tone.py）：起草后确定性检测越界项，做一轮锚点补丁，复检不改善就回退。"""
+    enabled: bool = True                 # craft_check 报告 ai_tone 问题、选稿时把越界项计入
+    repair: bool = True                  # 抽取事实前做一轮局部修订（每章至多一次 MID 调用，只在有越界项时）
+    max_findings: int = 6                # 单次修订最多交给模型的原文片段数
+
+
+@dataclass
 class NovelForgeConfig:
     db_path: str = "novel.db"
     project_id: str = "default"
@@ -179,7 +187,8 @@ class NovelForgeConfig:
     polarity: PolarityConfig = field(default_factory=PolarityConfig)
     payoff: PayoffConfig = field(default_factory=PayoffConfig)
     batch: BatchConfig = field(default_factory=BatchConfig)
-    max_revise_loops: int = 2            # REVISE 阶段最大迭代次数
+    ai_tone: AiToneConfig = field(default_factory=AiToneConfig)
+    max_revise_loops: int = 2           # REVISE 阶段最大迭代次数
     patch_revise: bool = True            # M7: revise/润色先尝试锚点补丁（局部修改），失败回退全文重写
     midpoint_boost: bool = True          # M2-⑤: 卷中段(40-60%)章节 revise 上限 +1（ConStory 实证错误高发区）
     draft_target_chars: int = 3000       # 目标字数（约 3000 汉字/章）

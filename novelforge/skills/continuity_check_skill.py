@@ -246,6 +246,21 @@ def _run_soft_check(draft_text: str, proposals: list[dict], ctx: SkillContext) -
         # M1-⑥：跨章软检查共享稳定前缀（前缀缓存命中），设定语境也让软检查更准
         stable = ctx.workspace.get("stable_context", "")
         prefix = f"{stable}\n\n" if stable else ""
+        # 本章契约（无则未来护栏）与当前世界状态紧跟稳定前缀：检查器要对照
+        # 知情关系/当前境界/数值事实，也要知道契约明确要求的内容不是违规。
+        # 只追加在 stable 之后，稳定前缀字节与 CacheHint 不变。
+        contract_block = (
+            ctx.workspace.get("chapter_contract_context")
+            or ctx.workspace.get("future_guardrails", "")
+        )
+        dynamic = ctx.workspace.get("dynamic_context")
+        if contract_block:
+            prefix += f"{contract_block}\n\n"
+        if dynamic:
+            prefix += (
+                f"## Current world state\n{dynamic}\n\n" if english
+                else f"## 世界状态（当前）\n{dynamic}\n\n"
+            )
         if english:
             user_content = (
                 f"{prefix}Draft chapter:\n\n{chapter_window(draft_text, english=True)}\n\n"

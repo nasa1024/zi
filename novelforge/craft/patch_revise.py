@@ -51,11 +51,22 @@ class PatchResult:
 
 def generate_patches(gateway, tier, *, stable_context: str, draft_text: str,
                      issues_str: str, task_label: str,
-                     writing_profile: dict | None = None) -> list[dict]:
-    """单次 LLM 调用产出补丁列表。失败返回 []（调用方回退全文重写）。"""
+                     writing_profile: dict | None = None,
+                     contract_context: str = "",
+                     english: bool = False) -> list[dict]:
+    """单次 LLM 调用产出补丁列表。失败返回 []（调用方回退全文重写）。
+
+    contract_context：本章契约块，插在稳定前缀之后、任务标题之前（稳定前缀字节不变）。
+    english：英文项目用英文标签（默认中文，输出不变）。
+    """
     try:
         from ..control_plane.llm.provider import CacheHint, Message
         prefix = f"{stable_context}\n\n" if stable_context else ""
+        if contract_context:
+            prefix += f"{contract_context}\n\n"
+        issues_label, draft_label = (
+            ("Issues to fix:", "Full draft:") if english else ("待修订问题：", "草稿全文：")
+        )
         system = _PATCH_SYSTEM
         if writing_profile:
             from ..writing_profiles import compile_system_prompt
@@ -66,8 +77,8 @@ def generate_patches(gateway, tier, *, stable_context: str, draft_text: str,
             tier,
             [Message(role="user", content=(
                 f"{prefix}## {task_label}\n"
-                f"待修订问题：\n{issues_str}\n\n"
-                f"草稿全文：\n{draft_text}"
+                f"{issues_label}\n{issues_str}\n\n"
+                f"{draft_label}\n{draft_text}"
             ))],
             system=system,
             max_tokens=4096,   # 补丁输出短；思考型模型推理也计入，留足余量

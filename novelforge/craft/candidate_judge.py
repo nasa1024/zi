@@ -65,10 +65,12 @@ def select_best(
     judge_tier: str = "mid",
     writing_profile: Optional[dict] = None,
     judge_both_orders: bool = True,
+    ai_tone: bool = True,
 ) -> dict:
     """从候选列表选出最优。candidates 元素：{draft_text, proposals}。
 
     judge_both_orders=True（默认）时第 5 级评委正序、逆序各判一次，见 _judge_finalists。
+    ai_tone=True 时第 4c 级按 AI 腔越界项数淘汰明显更差的候选（见 ai_tone.py）。
     """
     n = len(candidates)
     contract_scores = [1.0] * n
@@ -97,6 +99,7 @@ def select_best(
         "reason": "",
         # v22/F4：None=未做正反两序校验；True/False=两序胜者是否不一致
         "judge_disagreement": None,
+        "ai_tone_out_of_band": [None] * n,   # 4c 级只给进入该级的候选计数
         "judge_verdicts": [],
     }
     if english:
@@ -236,6 +239,22 @@ def select_best(
         if len(finalists) == 1:
             report["winner"] = finalists[0]
             report["reason"] = "profile_adherence_veto"
+            return report
+
+    # ── 4c. AI 腔越界项（确定性）：比最少者多 2 项及以上的候选出局；差 1 项交给评委 ──
+    if ai_tone:
+        from .ai_tone import profile_whitelist, scan_ai_tone
+        language = str((writing_profile or {}).get("content_language") or "")
+        whitelist = profile_whitelist(writing_profile)
+        for i in finalists:
+            report["ai_tone_out_of_band"][i] = scan_ai_tone(
+                candidates[i].get("draft_text", ""), language, whitelist=whitelist,
+            ).out_of_band
+        fewest = min(report["ai_tone_out_of_band"][i] for i in finalists)
+        finalists = [i for i in finalists if report["ai_tone_out_of_band"][i] <= fewest + 1]
+        if len(finalists) == 1:
+            report["winner"] = finalists[0]
+            report["reason"] = "ai_tone_veto"
             return report
 
     # ── 5. LLM 文学质量评委（v22/F4：正反两序各判一次，一致才采纳）──────────

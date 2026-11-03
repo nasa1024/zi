@@ -92,7 +92,12 @@ def apply_state_transition(
         raise ProjectionError(
             f"facet '{facet}' 无硬状态投影（craft 层 foreshadow/beats/pacing 见 §05）"
         )
-    return fn(t, p, source_fact_id, conn)
+    try:
+        return fn(t, p, source_fact_id, conn)
+    except (KeyError, ValueError, TypeError) as exc:
+        # 提案缺字段/字段非法（如章节抽取的 event 没有 story_time_start）：按投影前置
+        # 不满足处理，由 gate 转人审，不能让整批结算失败
+        raise ProjectionError(f"facet '{facet}' 提案缺少或含非法字段：{exc!r}") from exc
 
 
 # ── per-facet 实现 ────────────────────────────────────────────────────────────

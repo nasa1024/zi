@@ -573,10 +573,15 @@ class TestDraftBrief:
         # 告警口径不变（自埋下起计），写手照提示呼应后静默
         assert _checks(pl.craft_checks(_ctx(conn, 12, _PLAIN)), "promise_short_overdue")
         assert pl.craft_checks(_ctx(conn, 12, "断剑之谜终于有了线索。")) == []
-        en = pl.draft_brief(conn, 12, {}, language="en-US", cfg=None).splitlines()
-        assert en[1] == ("- 断剑之谜 (short line, planted in chapter 1, still open after "
-                         "about 22,000 words, over the 20,000-word budget): 断剑从何而来; "
-                         "advance or resolve it this chapter")
+        # 英文项目：旧的中文账本行不进起草 prompt，英文行照常提示
+        _fs(conn, "fs_e", "The broken sword", desc="Where the blade came from", planted=1,
+            advanced=11, line_type="short")
+        en = pl.draft_brief(conn, 12, {}, language="en-US", cfg=None)
+        assert "断剑" not in en
+        assert en.splitlines()[1] == (
+            "- The broken sword (short line, planted in chapter 1, still open after "
+            "about 22,000 words, over the 20,000-word budget): Where the blade came from; "
+            "advance or resolve it this chapter")
 
     def test_due_and_overdue_short_line_listed_once(self, conn):
         _fs(conn, "fs_s", "断剑之谜", desc="断剑从何而来", planted=1, line_type="short")

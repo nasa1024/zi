@@ -1083,3 +1083,14 @@ class TestDeferredPipelineWindow:
         draft_prompt = next(str(c["messages"][-1].content) for c in fake.calls[seen:]
                             if "本章任务" in str(c["messages"][-1].content))
         assert ("第3章的爽点" in draft_prompt) == bool(expected)
+
+
+@pytest.mark.parametrize("text, witness, language", [
+    ("高台之上，陆沧手中那只慢条斯理转动的白玉茶盏悬停在了半空。", "陆沧", "zh-CN"),
+    ("赵师兄把到嘴边的话咽了回去。", "赵师兄", "zh-CN"),
+    ("Otto's cup stopped halfway to his mouth.", "Otto", "en-US"),
+])
+def test_behavioural_reactions_count_without_stock_body_language(text, witness, language):
+    """去 AI 腔后的反应写法（动作停顿、收声）也算可见反应，主角本人仍不算。"""
+    assert pr.detect_reactions(text, [witness], language=language)
+    assert not pr.detect_reactions(text, [witness], language=language, protagonist_names=[witness])

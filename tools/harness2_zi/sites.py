@@ -56,6 +56,7 @@ _SITES: tuple[tuple[str, str], ...] = (
     ("craft.candidate_judge", "_SCORE_SYSTEM"),
     ("craft.candidate_judge", "_SCORE_SYSTEM_EN"),
     ("craft.foreshadow_settle", "_SETTLE_SYSTEM"),
+    ("craft.foreshadow_settle", "_SETTLE_SYSTEM_EN"),
     ("craft.patch_revise", "_PATCH_SYSTEM"),
     ("craft.patch_revise", "_PATCH_SYSTEM_EN"),
     ("craft.volume_kr", "_KR_SYSTEM"),
@@ -212,6 +213,10 @@ PROTECTED_TOKENS: dict[str, list[str]] = {
         '"settlements"', '"new_hooks"', '"id"', '"action"', '"evidence"', '"label"',
         '"description"', '"entity"', '"action":"mention|advance|payoff"',
     ],
+    "craft.foreshadow_settle._SETTLE_SYSTEM_EN": [
+        '"settlements"', '"new_hooks"', '"id"', '"action"', '"evidence"', '"label"',
+        '"description"', '"entity"', '"action":"mention|advance|payoff"',
+    ],
     # 锚点补丁：parse_patches 只收含 find 的对象
     "craft.patch_revise._PATCH_SYSTEM": ['"find"', '"replace"'],
     "craft.patch_revise._PATCH_SYSTEM_EN": ['"find"', '"replace"'],
@@ -292,6 +297,7 @@ EDITABLE_PIDS: tuple[str, ...] = (
     "control_plane.orchestrator._SUMMARY_SYSTEM",
     "control_plane.orchestrator._SUMMARY_SYSTEM_EN",
     "craft.foreshadow_settle._SETTLE_SYSTEM",
+    "craft.foreshadow_settle._SETTLE_SYSTEM_EN",
 )
 
 # 评估性质、永不进入可编辑面的站点（Goodhart 防线；EDITABLE_PIDS 与之不相交）

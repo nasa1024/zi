@@ -90,7 +90,7 @@ Each LLM stage reads exactly one prompt file. The stages of one chapter, in orde
 | anchored patch (tried first when every blocking problem is local) | prompts/craft.patch_revise._PATCH_SYSTEM.md | prompts/craft.patch_revise._PATCH_SYSTEM_EN.md | JSON array of {"find", "replace"} objects |
 | full revise (structural problems, or no patch applied) | prompts/control_plane.orchestrator._REVISE_SYSTEM.md | prompts/control_plane.orchestrator._REVISE_SYSTEM_EN.md | the whole revised chapter as plain text |
 | chapter summary (context for the next chapter) | prompts/control_plane.orchestrator._SUMMARY_SYSTEM.md | prompts/control_plane.orchestrator._SUMMARY_SYSTEM_EN.md | plain-text summary |
-| foreshadowing settlement | prompts/craft.foreshadow_settle._SETTLE_SYSTEM.md (shared by both languages) | -- | JSON object with "settlements" and "new_hooks" |
+| foreshadowing settlement | prompts/craft.foreshadow_settle._SETTLE_SYSTEM.md | prompts/craft.foreshadow_settle._SETTLE_SYSTEM_EN.md | JSON object with "settlements" and "new_hooks" |
 
 After a revise, extraction and both checks run again; a chapter gets at most one revise round. Code
 appends the project's writing-profile block (language, pacing, chapter ending) to most of these
@@ -444,7 +444,7 @@ def _sha(data: bytes) -> str:
 
 
 def base_tree_sha() -> str:
-    """15 个可编辑 prompt 当前默认值（import 后活值）的摘要：默认值一变，旧 rollout 全部失效。"""
+    """全部可编辑 prompt 当前默认值（import 后活值）的摘要：默认值一变，旧 rollout 全部失效。"""
     h = hashlib.sha256()
     for pid in sites.EDITABLE_PIDS:
         h.update(pid.encode() + b"\0" + sites.base_value(pid).encode("utf-8") + b"\0")

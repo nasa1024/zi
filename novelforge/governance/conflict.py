@@ -123,6 +123,24 @@ def _run_validators(cand: FactCandidate, prop: dict, conn) -> list[ConflictItem]
 
 # ── 证据打分 ──────────────────────────────────────────────────────────────────
 
+def _evidence_ref_count(refs) -> int:
+    """evidence_refs 的引用条数：JSON 数组（流水线写入的 [{"chapter","quote"}]）按元素计，
+    其余（旧的逗号分隔串）按逗号分段计。"""
+    if not refs:
+        return 0
+    if isinstance(refs, (list, tuple)):
+        return len(refs)
+    text = str(refs).strip()
+    if text.startswith("["):
+        try:
+            data = json.loads(text)
+        except ValueError:
+            data = None
+        if isinstance(data, list):
+            return len(data)
+    return len([r for r in text.split(",") if r.strip()])
+
+
 def score_evidence(
     cand: FactCandidate,
     conflict_set: Optional["ConflictSet"] = None,
@@ -137,10 +155,8 @@ def score_evidence(
     # src_verifiable：evidence_refs 非空视为可验证
     src = 1.0 if cand.evidence_refs else 0.0
 
-    # recurrence_norm：evidence_refs 中引用数量估算（逗号分隔条数，上限3）
-    refs = cand.evidence_refs or ""
-    ref_count = len([r for r in refs.split(",") if r.strip()])
-    recurrence = min(ref_count / 3.0, 1.0)
+    # recurrence_norm：引用条数（JSON 数组按元素计；旧数据按逗号分隔计），上限 3
+    recurrence = min(_evidence_ref_count(cand.evidence_refs) / 3.0, 1.0)
 
     # cross_consistency：有 block 级冲突则 0，否则 1
     has_conflict = bool(conflict_set and conflict_set.has_block)

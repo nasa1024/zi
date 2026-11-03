@@ -639,16 +639,16 @@ def test_self_measured_block_metrics_leave_the_gate(fake, tmp_path):
 
 def test_unexercised_changed_prompt_blocks_adoption(fake, tmp_path):
     revise_en = "control_plane.orchestrator._REVISE_SYSTEM_EN"
-    settle = "craft.foreshadow_settle._SETTLE_SYSTEM"
+    settle = "craft.foreshadow_settle._SETTLE_SYSTEM_EN"
     ev.aa("aa1", tasks=SIX, repeats=1, eval_root=tmp_path, runner_cmd=_fake_runner_cmd,
           cache_dir=tmp_path / "cache")
-    # 改了英文修订 prompt 与共用的伏笔结算 prompt，但中文任务里只调用过结算
+    # 改了英文修订 prompt 与英文伏笔结算 prompt，但中文任务里只调用过结算
     cfg = {"changed_pids": [DRAFT_ZH, revise_en, settle], "sites": {DRAFT_ZH: 1, settle: 1}}
     rep = ev.ab("ab_cov", _cand(tmp_path, "c", **cfg), aa_experiment="aa1", tasks=SIX, repeats=1,
                 eval_root=tmp_path, runner_cmd=_fake_runner_cmd, cache_dir=tmp_path / "cache")
     cov = rep["coverage"]
     assert sorted(cov["unverified"]) == [revise_en, settle]
-    assert cov["exercised"][settle]["languages"] == ["zh"] and cov["exercised"][settle]["required"] == ["en", "zh"]
+    assert cov["exercised"][settle]["languages"] == ["zh"] and cov["exercised"][settle]["required"] == ["en"]
     assert not rep["adoption"]["adopted"] and not rep["adoption"]["checks"]["changed_pids_exercised"]
     assert "改动的 prompt 覆盖" in (tmp_path / "ab_cov" / "report.md").read_text()
 

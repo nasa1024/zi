@@ -94,6 +94,9 @@ METRIC_DIRECTIONS: dict[str, int] = {
     "state_degraded": -1, "extraction_empty": -1,
     "revise_stopped_early": -1, "full_rewrite_skipped": -1,
     "tokens": -1, "usd": -1, "wall_s": -1,
+    # AI 腔（novelforge/craft/ai_tone.py）：越界规则数、全部规则原始命中数。只报告不进闸门——
+    # 候选流程本身用同一检测器做修订，这是被测对象自己的量具。
+    "ai_tone": -1, "ai_tone_hits": -1,
 }
 # 进入采纳闸门的指标，以及噪声带下限（A/A 恰好全 0 时也给一点容差；语言不给）。
 # state_degraded：结算块（canon/摘要/伏笔）失败；extraction_empty：终稿抽取 0 条提案
@@ -115,7 +118,8 @@ METRIC_INSTRUMENTS: dict[str, tuple[str, ...]] = {
                     "skills.craft_check_skill._FLAT_SYSTEM_EN"),
 }
 # 两种语言共用的 prompt：改动必须在 zh 与 en rollout 里都被调用过才算验证
-SHARED_LANGUAGE_PIDS = frozenset({"craft.foreshadow_settle._SETTLE_SYSTEM"})
+# （伏笔结算已按语言拆成 _SETTLE_SYSTEM / _SETTLE_SYSTEM_EN，当前没有共用 prompt）
+SHARED_LANGUAGE_PIDS: frozenset[str] = frozenset()
 # 无效率比较的容差：候选最多比 base 多 max(1 份, 5%) 无效 rollout（一次瞬时故障不定生死）
 INVALID_RATE_TOLERANCE = 0.05
 
@@ -474,7 +478,8 @@ def chapter_metrics(
     contract: dict | None = None,
     chapter: int = 1,
 ) -> dict[str, Any]:
-    """用基线 zi 代码复算：长度偏差、语言、计划对齐（只依赖任务契约，确定性）。"""
+    """用基线 zi 代码复算：长度偏差、语言、AI 腔、计划对齐（只依赖任务契约，确定性）。"""
+    from novelforge.craft.ai_tone import scan_ai_tone
     from novelforge.text_metrics import count_content_units, language_matches
 
     units = count_content_units(text, language)
@@ -483,9 +488,16 @@ def chapter_metrics(
         "target_units": list(target) if isinstance(target, (list, tuple)) else target,
         "length_dev": length_deviation(units, target),
         "language_ok": bool(language_matches(text, language)),
+        "ai_tone": None, "ai_tone_hits": None,
         "alignment": None, "plan_fidelity": None, "goal_score": None,
         "beat_score": None, "reveal_score": None, "plan_blocks": None,
     }
+    try:
+        tone = scan_ai_tone(text, language)
+    except Exception as exc:  # 检测器异常只让该指标缺失
+        logger.warning("AI 腔复算失败（第 %s 章）：%s", chapter, exc)
+    else:
+        out.update(ai_tone=tone.out_of_band, ai_tone_hits=sum(tone.counts.values()))
     if contract:
         from novelforge.planning.actuals import extract_chapter_actuals
         from novelforge.planning.scoring import evaluate_candidate_against_plan, score_plan_alignment

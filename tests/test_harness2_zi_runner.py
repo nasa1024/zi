@@ -89,10 +89,10 @@ def test_runner_fake_end_to_end(tmp_path, task_id):
     # fake 软检查：第 1 章 local block → 锚点补丁；第 2 章 structural block → 全文修订
     assert f"craft.patch_revise._PATCH_SYSTEM{sfx}" in report["chapters"][0]["sites"]
     assert f"control_plane.orchestrator._REVISE_SYSTEM{sfx}" in report["chapters"][1]["sites"]
-    # 探针触达的站点 = 可编辑面中该语言的全部文件（伏笔结算只有一份，两种语言共用）
+    # 探针触达的站点 = 可编辑面中该语言的全部文件
     used = set().union(*(c["sites"] for c in report["chapters"]))
     expected = {p for p in sites.EDITABLE_PIDS if sites.is_english_pid(p) == en}
-    assert used == expected | {"craft.foreshadow_settle._SETTLE_SYSTEM"}
+    assert used == expected
 
     traj = (out / "trajectory.md").read_text(encoding="utf-8")
     draft = f"skills.chapter_draft_skill._SYSTEM{sfx}"

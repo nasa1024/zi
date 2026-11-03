@@ -1102,7 +1102,8 @@ def select_candidate(
 
             selected_proposals = list(validation.get("proposals") or [])
             candidates = _proposals_to_candidates(
-                selected_proposals, chapter, conn, source_draft_id=draft_id
+                selected_proposals, chapter, conn, source_draft_id=draft_id,
+                draft_text=chosen_text,
             )
             persist_proposal_atoms(
                 conn,
@@ -1198,7 +1199,8 @@ def select_candidate(
         # 因此人工换稿必须立即重建本章，不能等到下一个 N 章触发点。
         try:
             if cfg.recall.enable_summaries and gateway is not None:
-                _persist_chapter_summary(conn, gateway, chapter, chosen_text)
+                # 换稿时 _persist_draft 已清掉本卷滚动摘要与全书梗概：同步重建
+                _persist_chapter_summary(conn, gateway, chapter, chosen_text, redraft=did_replace)
             if did_replace and cfg.memory.enable_l2:
                 from ...memory.embedding import build_embedder
                 from ...memory.l2_aggregate import aggregate_chapter_scenes

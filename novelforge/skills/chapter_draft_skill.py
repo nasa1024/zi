@@ -37,6 +37,20 @@ _CONTRACT = SkillContract(
     description="按完整计划契约与 beat sheet 起草章节正文",
 )
 
+# 起草的行文倾向只给英文。中文起草提示词加行文规则会把网文爽点一起写淡（A/B aitone-v1~v3：
+# 爽点专项评委 3:9 输给去 AI 味前），中文 AI 腔只靠 craft/ai_tone.py 检测后局部修订。
+# 改写自 Sepia 与 blader/humanizer 的写法规则，见 craft/THIRD_PARTY_NOTICES.md；单章与连写共用。
+PROSE_RULES_EN = """\
+Prose:
+- Name a feeling plainly or show it through what the character does next. Save embodied sensations (a tight chest, a caught breath, cold sweat) for one or two peaks in the chapter.
+- Leave out stock gestures and phrases that do no work: a smile tugging at someone's lips, eyes glinting, a voice barely above a whisper, a shiver down the spine. Cut them rather than swapping in another gesture.
+- State things directly instead of "not X, but Y" or "It wasn't X. It was Y." Keep a contrast only when the negated half corrects something a character actually believes.
+- Do not have the narrator name what a scene just showed ("The message was clear." "Something had shifted.") or state the lesson. End scenes on action, dialogue or an open question.
+- Prefer the concrete thing to wrapper phrases such as "a mix of pride and fear" or "a sense of dread".
+- Ground the setting in what characters move through and handle. Weather can just be weather; go easy on smells. Plain "said" is fine.
+- These are tendencies, not a banned-word list: one occurrence is fine, and the fix for a cliché is a specific detail or a cut, never a synonym.
+"""
+
 _SYSTEM = """\
 你是 NovelForge 的创作助手，负责起草中文网文章节。
 
@@ -65,7 +79,8 @@ Stay in the configured point of view and tense. Use English dialogue
 punctuation and paragraphing. Do not add commentary or proposals; state-change
 extraction runs only after a final candidate is selected. Do not imitate a
 named author or copy wording from a style reference.
-"""
+
+""" + PROSE_RULES_EN
 
 
 class ChapterDraftSkill:
@@ -109,7 +124,7 @@ class ChapterDraftSkill:
                 ) if dynamic else "",
             ) if p
         ) or ("(No recalled context)" if is_english else "(无召回上下文)")
-        beats_str = _fmt_beats(beats)
+        beats_str = _fmt_beats(beats, is_english)
 
         # Prompt 顺序固定为：稳定世界 → 当前状态 → 计划契约 → 文风 →
         # 本章任务/Beat Sheet。同章多候选间字节一致，前缀缓存不受影响。
@@ -141,7 +156,7 @@ class ChapterDraftSkill:
                 + (f"{anchor_block}\n\n" if anchor_block else "")
                 + f"## 本章任务\n"
                 f"第 {ctx.target_chapter} 章\n"
-                f"{_zh_length_line(target_chars, target_range)}\n"
+                f"目标字数：约 {target_chars} 字\n"
                 f"章节目标：{chapter_goal or '按情节发展'}\n\n"
                 f"## Beat Sheet\n{beats_str}"
             )
@@ -231,16 +246,9 @@ class ChapterDraftSkill:
         )
 
 
-def _zh_length_line(target_chars: int, target_range) -> str:
-    """中文目标字数行：与英文一样给出 profile 范围；只写"约 N 字"时模型常写到 1.5-2 倍。"""
-    lo, hi = int(target_range[0]), int(target_range[1])
-    aim = min(max(int(target_chars), lo), hi)
-    return f"目标字数：{lo}-{hi} 字（约 {aim} 字），不要超过上限"
-
-
-def _fmt_beats(beats: list[dict]) -> str:
+def _fmt_beats(beats: list[dict], english: bool = False) -> str:
     if not beats:
-        return "(无 beats)"
+        return "(no beats)" if english else "(无 beats)"
     lines = []
     for i, b in enumerate(beats, 1):
         bt = b.get("beat_type", "?")
@@ -257,15 +265,83 @@ def _fmt_beats(beats: list[dict]) -> str:
     return "\n".join(lines)
 
 
+_FENCE_LINE_RE = re.compile(r"^[ \t]*```[\w-]*[ \t]*$")
+# 中文章节标题行：第N章 + 短标题（须有空白/标点分隔，避免误删"第三章的事……"这类正文首句）
+_CHAPTER_TITLE_RE = re.compile(
+    r"^(?:#{1,6}[ \t]*)?第[ \t]*[0-9零〇一二两三四五六七八九十百千]+[ \t]*[章回]"
+    r"(?:[ \t]*$|(?:[ \t\u3000]+|[ \t\u3000]*[:：、.．\-—·][ \t\u3000]*)"
+    r"[^\n。！？!?，,；;、…“”\"]{1,30}[ \t]*$)"
+)
+
+
+# ```draft 围栏：标签后必须换行（或文本结束），避免 ```drafting / ```draft_v2 被当成 draft 围栏
+_DRAFT_CLOSED_RE = re.compile(r"```draft[ \t]*\r?\n(.*?)\s*```", re.DOTALL)
+_DRAFT_OPEN_RE = re.compile(r"```draft[ \t]*(?:\r?\n|$)(.*)", re.DOTALL)
+
+
+def strip_code_fences(text: str) -> str:
+    """去掉模型输出里孤立的代码围栏行：首行 ``` 加可选标签、末尾单独的 ```。
+
+    只处理首尾：正文中间成对的围栏不动；首行不是围栏时，仅在围栏行总数为奇数
+    （末尾那条无配对）时才删末尾围栏。
+    """
+    lines = text.strip().split("\n")
+    opened = bool(lines) and bool(_FENCE_LINE_RE.match(lines[0]))
+    if opened:
+        lines = lines[1:]
+    if lines and lines[-1].strip() == "```":
+        fences = sum(1 for ln in lines if _FENCE_LINE_RE.match(ln))
+        if opened or fences % 2 == 1:
+            lines = lines[:-1]
+    return "\n".join(lines).strip()
+
+
+def clean_rewrite_output(text: str, english: bool = False) -> str:
+    """润色/修订整章重写的输出清洗：优先取 ```draft 块（闭合或未闭合）；否则剥首行
+    围栏，并在首行是围栏时截到第一条单独的 ``` 行（丢掉其后的说明）。
+    中文再剥离"第N章 标题"行。围栏之前的前言只在存在 ```draft 块时才会被丢掉。"""
+    dm = _DRAFT_CLOSED_RE.search(text) or _DRAFT_OPEN_RE.search(text)
+    if dm:
+        out = strip_code_fences(dm.group(1))
+    else:
+        lines = text.strip().split("\n")
+        if lines and _FENCE_LINE_RE.match(lines[0]):
+            body = lines[1:]
+            for i, ln in enumerate(body):
+                if ln.strip() == "```":
+                    body = body[:i]
+                    break
+            out = "\n".join(body).strip()
+        else:
+            out = strip_code_fences(text)
+    return out if english else _strip_chapter_title(out)
+
+
+def _strip_chapter_title(text: str) -> str:
+    """中文稿首行若完整匹配"第N章 短标题"且后面还有正文，则剥离该行。"""
+    head, sep, rest = text.partition("\n")
+    if sep and rest.strip() and _CHAPTER_TITLE_RE.match(head.strip()):
+        return rest.strip()
+    return text
+
+
 def _parse_output(text: str, chapter: int) -> tuple[str, list[dict]]:
     # ── 提取 draft 块 ─────────────────────────────────────────────────────────
     draft_text = ""
-    dm = re.search(r"```draft\s*(.*?)\s*```", text, re.DOTALL)
+    dm = _DRAFT_CLOSED_RE.search(text)
     if dm:
         draft_text = dm.group(1).strip()
     else:
-        # 兜底：去掉代码块后剩余文本当草稿
-        draft_text = re.sub(r"```.*?```", "", text, flags=re.DOTALL).strip()
+        # 容忍缺失的闭合围栏：取 ```draft 起始行之后直到文本结尾
+        um = _DRAFT_OPEN_RE.search(text)
+        if um:
+            draft_text = strip_code_fences(um.group(1))
+        else:
+            # 兜底：只去掉 proposals/json 块，其余交给 strip_code_fences——整章被
+            # ```text / ``` / ```markdown 包裹时正文必须保留
+            rest = re.sub(r"```(?:proposals|json)\b.*?```", "", text, flags=re.DOTALL)
+            draft_text = strip_code_fences(rest)
+    draft_text = _strip_chapter_title(draft_text)
 
     # ── 提取 proposals 块 ─────────────────────────────────────────────────────
     proposals: list[dict] = []

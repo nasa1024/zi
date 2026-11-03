@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import json
+import re
 import sqlite3
 from dataclasses import dataclass, field
 from typing import Optional
@@ -25,6 +26,7 @@ from ..planning.alignment import (
     reconcile_plan,
 )
 from ..planning.context import gather_plan_context
+from ..skills.chapter_draft_skill import clean_rewrite_output
 from ..text_metrics import chapter_window
 from ..world.replay import get_world_state
 from .budget import BudgetLedger, CircuitTripped
@@ -176,6 +178,11 @@ def validate_final_candidate(
     if context is None:
         context = gather_plan_context(skill_ctx.conn, skill_ctx.target_chapter)
     workspace["plan_context"] = context
+    # 人工换稿路径的 workspace 不带契约：补上，软检查才看得到本章契约
+    if context is not None and not workspace.get("chapter_contract_context"):
+        language = str(writing_profile.get("content_language") or "zh-CN")
+        workspace["chapter_contract_context"] = context.render_contract_for_draft(language)
+        workspace.setdefault("future_guardrails", context.render_guardrails_for_draft(language))
     if not workspace.get("beats") and context is not None:
         workspace["beats"] = list(context.selected_beats)
     if workspace.get("world_state") is None:
@@ -592,6 +599,7 @@ class Orchestrator:
                     judge_tier=getattr(cfg.candidates, "judge_tier", "mid"),
                     writing_profile=writing_profile,
                     judge_both_orders=getattr(cfg.candidates, "judge_both_orders", True),
+                    ai_tone=getattr(getattr(cfg, "ai_tone", None), "enabled", True),
                 )
                 winner = cand_list[report["winner"]]
                 workspace["draft_text"] = winner["draft_text"]
@@ -688,6 +696,10 @@ class Orchestrator:
                         getattr(ledger, "cache_read_tokens", 0) - _cache0
                     ),
                 )
+
+            # ── 3b. AI 腔局部修订：确定性检测越界项 → 一轮锚点补丁 → 复检不改善就回退。
+            # 放在抽取与检查之前，后续抽取、检查、修订都基于修过的正文，不额外复检。
+            self._ai_tone_pass(skill_ctx, writing_profile, progress_cb)
 
             # Only the selected final candidate gets state-change extraction.
             # This must precede craft validation because payoff_binding uses the
@@ -1020,7 +1032,8 @@ class Orchestrator:
                 ctx = RunContext(conn=conn, policy_mode=cfg.governance.mode,
                                  actor="orchestrator")
                 candidates = _proposals_to_candidates(
-                    proposals, chapter, conn, source_draft_id=draft_id
+                    proposals, chapter, conn, source_draft_id=draft_id,
+                    draft_text=draft_text,
                 )
                 successful_candidates = list(candidates)
                 created = [c.candidate_id for c in candidates]
@@ -1109,8 +1122,17 @@ class Orchestrator:
             contract=getattr(workspace.get("plan_context"), "current_contract", None),
         ))
         if getattr(cfg.recall, "enable_summaries", True) and draft_text:
+            _redraft = False
+            if draft_id:
+                try:
+                    _rr = conn.execute(
+                        "SELECT revision_round FROM draft_index WHERE id=?", (draft_id,),
+                    ).fetchone()
+                    _redraft = bool(_rr and (_rr["revision_round"] or 0) > 0)
+                except sqlite3.Error:
+                    pass
             _step("summary", lambda: _persist_chapter_summary(
-                conn, self._gw, chapter, draft_text))
+                conn, self._gw, chapter, draft_text, redraft=_redraft))
         _step("foreshadow_flip", lambda: _flip_overdue_foreshadow(conn, chapter))
         plan_context = workspace.get("plan_context")
         has_future_plan = bool(
@@ -1299,6 +1321,38 @@ class Orchestrator:
             })
         return score
 
+    def _ai_tone_pass(self, ctx: SkillContext, profile: dict, progress_cb=None) -> None:
+        """一轮 AI 腔锚点补丁（craft/ai_tone.py）。不记 revise 轮数：每章至多一次、
+        不循环；预算熔断等异常一律保留原稿，后续调用照常受熔断约束。"""
+        acfg = getattr(self._cfg, "ai_tone", None)
+        draft_text = ctx.workspace.get("draft_text", "")
+        if acfg is None or not (acfg.enabled and acfg.repair) or not draft_text:
+            return
+        from ..craft.ai_tone import profile_whitelist, repair_ai_tone
+        try:
+            text, info = repair_ai_tone(
+                self._gw, ModelTier.MID, draft_text, profile["content_language"],
+                stable_context=ctx.workspace.get("stable_context", ""),
+                contract_context=_contract_block(ctx.workspace),
+                writing_profile=profile,
+                whitelist=profile_whitelist(profile),
+                max_findings=acfg.max_findings,
+            )
+        except Exception as exc:
+            text, info = draft_text, {"status": "error", "error": str(exc)[:200]}
+        ctx.workspace["ai_tone"] = info
+        if "patches" in info:
+            stats = ctx.workspace.setdefault("patch_stats", {}).setdefault(
+                "ai_tone", {"rounds": 0, "patches": 0, "applied": 0, "failed": 0})
+            stats["rounds"] += 1
+            stats["patches"] += info["patches"]
+            stats["applied"] += info["applied"] if info["status"] == "applied" else 0
+            stats["failed"] += info["failed"]
+        if text != draft_text:
+            ctx.workspace["draft_text"] = text
+        if progress_cb and info.get("status") != "clean":
+            progress_cb("ai_tone", "ok", dict(info))
+
     def _polish(self, ctx: SkillContext, craft_warns: list[dict]) -> str:
         """单轮工艺润色：不改情节/人物行为/事实设定，只解决 craft warn。
 
@@ -1310,11 +1364,13 @@ class Orchestrator:
             ctx.conn, chapter=ctx.target_chapter,
         )
         is_english = profile["content_language"].startswith("en")
-        warns_str = findings_to_issues_str(craft_warns) or (
+        warns_str = findings_to_issues_str(craft_warns, english=is_english) or (
             "- Improve pacing, prose clarity, and the continuation hook."
             if is_english else "- 整体打磨节奏与钩子"
         )
         stable = ctx.workspace.get("stable_context", "")
+        # 本章契约块：润色不能抹掉契约要求的节拍/章末情境（紧跟稳定前缀，缓存无损）
+        contract_block = _contract_block(ctx.workspace)
 
         if getattr(self._cfg, "patch_revise", True):
             from ..craft.patch_revise import apply_patches, generate_patches
@@ -1324,6 +1380,8 @@ class Orchestrator:
                 issues_str=warns_str,
                 task_label="Polish Patch Task" if is_english else "润色补丁任务",
                 writing_profile=profile,
+                contract_context=contract_block,
+                english=is_english,
             )
             if patches:
                 result = apply_patches(draft_text, patches)
@@ -1342,6 +1400,8 @@ class Orchestrator:
             _POLISH_SYSTEM, profile, english_system=_POLISH_SYSTEM_EN,
         )
         prefix = f"{stable}\n\n" if stable else ""
+        if contract_block:
+            prefix += f"{contract_block}\n\n"
         # P1#9：润色是文风敏感环节，注入锚点块（锚点补丁分支不注入——局部修复
         # 引入风格样本反而引导改写过多）
         anchor_block = ctx.workspace.get("style_anchor_block", "")
@@ -1360,7 +1420,7 @@ class Orchestrator:
             max_tokens=budget,
             cache_hint=CacheHint(user_prefix_chars=len(stable)) if stable else None,
         )
-        polished = resp.text.strip()
+        polished = clean_rewrite_output(resp.text, is_english)
         # 输出被截断（章尾丢失）或为空时不能整章替换
         if _is_truncated(resp) or not polished:
             _record_full_rewrite_skip(
@@ -1372,12 +1432,14 @@ class Orchestrator:
     def _revise(self, ctx: SkillContext, hard_blocks: list[dict]) -> dict:
         from ..craft.findings import findings_to_issues_str
         draft_text: str = ctx.workspace.get("draft_text", "")
-        issues_str = findings_to_issues_str(hard_blocks)
         stable = ctx.workspace.get("stable_context", "")
         profile = ctx.workspace.get("writing_profile") or get_project_writing_profile(
             ctx.conn, chapter=ctx.target_chapter,
         )
         is_english = profile["content_language"].startswith("en")
+        issues_str = findings_to_issues_str(hard_blocks, english=is_english)
+        # 本章契约块：修订不能把契约要求的内容当违规删掉（紧跟稳定前缀，缓存无损）
+        contract_block = _contract_block(ctx.workspace)
 
         # P0#2/P1#8（inkos repair_scope 路由）：结构性问题（OOC/主线偏离/时间线）
         # 补丁救不了，跳过锚点补丁直接全文重写；全 local 才走补丁。
@@ -1391,6 +1453,8 @@ class Orchestrator:
                 issues_str=issues_str,
                 task_label="Revision Patch Task" if is_english else "修订补丁任务",
                 writing_profile=profile,
+                contract_context=contract_block,
+                english=is_english,
             )
             if patches:
                 result = apply_patches(draft_text, patches)
@@ -1409,6 +1473,8 @@ class Orchestrator:
             _REVISE_SYSTEM, profile, english_system=_REVISE_SYSTEM_EN,
         )
         prefix = f"{stable}\n\n" if stable else ""
+        if contract_block:
+            prefix += f"{contract_block}\n\n"
         user_msg = (
             f"{prefix}"
             + (
@@ -1424,7 +1490,7 @@ class Orchestrator:
             max_tokens=budget,
             cache_hint=CacheHint(user_prefix_chars=len(stable)) if stable else None,
         )
-        revised = resp.text.strip()
+        revised = clean_rewrite_output(resp.text, is_english)
         # 输出被截断（章尾丢失）或为空时不能整章替换
         if _is_truncated(resp) or not revised:
             _record_full_rewrite_skip(
@@ -1436,16 +1502,74 @@ class Orchestrator:
 
 # ── 辅助函数 ──────────────────────────────────────────────────────────────────
 
-def _infer_entity_ids(conn: sqlite3.Connection, chapter: int, limit: int = 10) -> list[str]:
-    rows = conn.execute(
-        "SELECT DISTINCT entity_id FROM character_power_log"
-        " WHERE change_chapter<=? ORDER BY change_chapter DESC LIMIT ?",
-        (chapter, limit),
-    ).fetchall()
-    if rows:
-        return [r["entity_id"] for r in rows]
-    rows = conn.execute("SELECT id FROM entities LIMIT ?", (limit,)).fetchall()
-    return [r["id"] for r in rows]
+def _contract_block(workspace: dict) -> str:
+    """本章契约块（无则未来护栏），供检查/修订/润色拼在稳定前缀之后。"""
+    return str(
+        workspace.get("chapter_contract_context")
+        or workspace.get("future_guardrails")
+        or ""
+    )
+
+
+def _name_in_text(name: str, text: str) -> bool:
+    """名字/别名是否出现在文本中：中文子串匹配；纯 ASCII 名字按单词边界匹配
+    （避免 "Al" 命中 "Also"、"Kit" 命中 "Kitchen"）。"""
+    if len(name) < 2:
+        return False
+    if name.isascii():
+        return re.search(rf"(?<!\w){re.escape(name)}(?!\w)", text) is not None
+    return name in text
+
+
+def _infer_entity_ids(
+    conn: sqlite3.Connection, chapter: int, limit: int = 10, chapter_goal: str = "",
+) -> list[str]:
+    """召回实体集：chapter_goal 中出现名字/别名的实体 ∪ 有境界日志的实体，
+    再按稳定顺序（创建先后）补满到 limit；结果按创建先后输出。
+
+    只取境界日志实体会让其他角色及其 canon 从 prompt 消失；无序 LIMIT 则让
+    实体超过上限后后加入的角色永远进不了上下文。
+    """
+    chosen: list[str] = []
+
+    def _add(eid: str) -> None:
+        if eid and eid not in chosen:
+            chosen.append(eid)
+
+    ordered = [r["id"] for r in conn.execute(
+        "SELECT id FROM entities ORDER BY rowid").fetchall()]
+    if chapter_goal:
+        names: dict[str, list[str]] = {}
+        for r in conn.execute(
+            "SELECT id, canonical_name AS name FROM entities ORDER BY rowid"
+        ).fetchall():
+            names.setdefault(r["id"], []).append(r["name"] or "")
+        try:
+            for r in conn.execute(
+                "SELECT entity_id, alias FROM entity_aliases ORDER BY rowid"
+            ).fetchall():
+                names.setdefault(r["entity_id"], []).append(r["alias"] or "")
+        except sqlite3.OperationalError:
+            pass
+        for eid in ordered:
+            if any(_name_in_text(n, chapter_goal) for n in names.get(eid, [])):
+                _add(eid)
+    # 按最近一次变化排序（GROUP BY 取 MAX，DISTINCT+ORDER BY 会按任意一行排）
+    for r in conn.execute(
+        "SELECT entity_id, MAX(change_chapter) AS last_ch FROM character_power_log"
+        " WHERE change_chapter<=? GROUP BY entity_id ORDER BY last_ch DESC, entity_id",
+        (chapter,),
+    ).fetchall():
+        _add(r["entity_id"])
+    chosen = chosen[:limit]
+    for eid in ordered:
+        if len(chosen) >= limit:
+            break
+        if eid not in chosen:
+            chosen.append(eid)
+    # 选中集合按创建先后输出：实体不超过上限时各章集合相同，稳定前缀可跨章命中缓存
+    rank = {eid: i for i, eid in enumerate(ordered)}
+    return sorted(chosen, key=lambda eid: rank.get(eid, len(rank)))
 
 
 def gather_recall_pack(
@@ -1459,7 +1583,11 @@ def gather_recall_pack(
 ):
     """as_of(chapter-1) 的召回包。单章流程与多章连写（v22/F6）共用，保证两者
     的稳定前缀逐字节一致。"""
-    entity_ids = entity_ids or _infer_entity_ids(conn, chapter)
+    entity_ids = entity_ids or _infer_entity_ids(
+        conn, chapter,
+        limit=getattr(cfg.recall, "max_entities", 10) or 10,
+        chapter_goal=chapter_goal,
+    )
     mcfg = getattr(cfg, "memory", None)
     _vec_on = getattr(cfg.recall, "enable_vector", False) and mcfg is not None
     _embedder = None
@@ -1543,8 +1671,10 @@ def _profile_pacing_hint(profile: dict, pacing: PacingController, state) -> str:
 
 def _proposals_to_candidates(
     proposals: list[dict], chapter: int, conn: sqlite3.Connection,
-    *, source_draft_id: str | None = None,
+    *, source_draft_id: str | None = None, draft_text: str = "",
 ) -> list[FactCandidate]:
+    """提案落 fact_candidates。draft_text 给出时为每条提案找原文证据写入 evidence_refs：
+    auto_promote 只凭证据分（score_evidence）自动入 canon，没有证据的提案一律进人审。"""
     candidates = []
     for p in proposals:
         p = normalize_proposal_fact_type(p)
@@ -1555,13 +1685,14 @@ def _proposals_to_candidates(
         risk_tier = p.get("risk_tier", "low")
         proposal_json = json.dumps(p, ensure_ascii=False)
         op = p.get("op", "add")
+        evidence_refs = _evidence_refs_json(p, draft_text, chapter)
         conn.execute(
             "INSERT INTO fact_candidates"
             "(candidate_id, op, entity_id, fact_type, proposal_json, status, risk_tier,"
-            " source_chapter, source_draft_id)"
-            " VALUES(?,?,?,?,?,?,?,?,?)",
+            " source_chapter, source_draft_id, evidence_refs)"
+            " VALUES(?,?,?,?,?,?,?,?,?,?)",
             (cid, op, entity_id, fact_type, proposal_json, "proposed", risk_tier,
-             chapter, source_draft_id),
+             chapter, source_draft_id, evidence_refs),
         )
         conn.commit()
         candidates.append(FactCandidate(
@@ -1572,8 +1703,48 @@ def _proposals_to_candidates(
             status="proposed",
             risk_tier=risk_tier,
             source_chapter=chapter,
+            evidence_refs=evidence_refs,
         ))
     return candidates
+
+
+# 模糊定位证据句的门槛：目标词在同一句里的覆盖率。自动入 canon 只认几乎逐字的出处。
+_EVIDENCE_MATCH_THRESHOLD = 0.8
+_EVIDENCE_QUOTE_MAX = 300
+
+
+def _evidence_refs_json(proposal: dict, draft_text: str, chapter: int) -> Optional[str]:
+    """提案在终稿里的原文出处 → JSON 数组 [{"chapter", "quote"}]；找不到返回 None。
+
+    优先用提案自带、且确实出现在正文里的 quote；否则用提案的宾语/取值/陈述在正文中
+    逐字或按句高覆盖率定位。宁缺毋滥：找不到可核验片段的提案保持无证据，走人审。
+    """
+    text = draft_text or ""
+    if not text.strip():
+        return None
+    refs: list[dict] = []
+    for ref in proposal.get("evidence_refs") or []:
+        if not isinstance(ref, dict):
+            continue
+        quote = str(ref.get("quote") or "").strip()
+        if quote and quote in text:
+            refs.append({"chapter": int(ref.get("chapter") or chapter),
+                         "quote": quote[:_EVIDENCE_QUOTE_MAX]})
+    if not refs:
+        from ..planning.actuals import find_evidence_span
+        new = proposal.get("new") if isinstance(proposal.get("new"), dict) else {}
+        for key in ("object", "value", "after", "statement", "detail"):
+            target = new.get(key)
+            if target is None or isinstance(target, (dict, list)):
+                continue
+            target = str(target).strip()
+            if len(target) < 2:
+                continue
+            span = find_evidence_span(text, target, threshold=_EVIDENCE_MATCH_THRESHOLD)
+            if span is not None and span.text.strip():
+                refs.append({"chapter": chapter, "quote": span.text.strip()[:_EVIDENCE_QUOTE_MAX]})
+                break
+    return json.dumps(refs, ensure_ascii=False) if refs else None
 
 
 def _apply_dedup(
@@ -1603,10 +1774,12 @@ def _apply_dedup(
 
 
 def _resolve_entity(ref: str, conn: sqlite3.Connection) -> Optional[str]:
-    row = conn.execute(
-        "SELECT id FROM entities WHERE id=? OR canonical_name=? LIMIT 1", (ref, ref)
-    ).fetchone()
-    return row["id"] if row else None
+    """id → canonical_name → 别名（与 commit 时的 resolve_entity_id 同口径）；未知返回 None。"""
+    from ..world.projection import ProjectionError, resolve_entity_id
+    try:
+        return resolve_entity_id(ref, conn)
+    except (ProjectionError, sqlite3.Error):
+        return None
 
 
 def _begin_pipeline_run(
@@ -1778,8 +1951,10 @@ def _volume_progress(conn: sqlite3.Connection, chapter: int) -> Optional[float]:
 
 
 _SUMMARY_SYSTEM = """\
-你是 NovelForge 的前情摘要助手。用不超过 250 字概括本章，必须覆盖三点：
-① 发生了什么（关键事件）；② 谁的状态/关系变了；③ 章末悬念或情绪落点。
+你是 NovelForge 的连续性摘要助手。用不超过 250 字客观记录本章，不用评价性形容词，必须覆盖：
+① 按顺序的关键事件；
+② 人物状态与关系变化（伤势、代价、持有或藏匿的关键物品、新出场人物的姓名与身份）；
+③ 章末场景（地点、时间、在场者、正在发生的事）。
 只输出摘要正文，不要标题、不要解释。"""
 
 _SUMMARY_SYSTEM_EN = """\
@@ -1878,7 +2053,7 @@ def _run_l3(
     )
     if proposals:
         _proposals_to_candidates(
-            proposals, chapter, conn, source_draft_id=draft_id
+            proposals, chapter, conn, source_draft_id=draft_id, draft_text=draft_text,
         )
 
 
@@ -1899,8 +2074,16 @@ def _load_chapter_text(conn: sqlite3.Connection, chapter: int) -> Optional[str]:
     return load_latest_draft_text(conn, chapter)
 
 
-def _persist_chapter_summary(conn: sqlite3.Connection, gateway, chapter: int, draft_text: str) -> None:
-    """M2-②：章摘要 + 每 5 章卷级滚动摘要。失败静默，不阻断主流程。"""
+def _persist_chapter_summary(
+    conn: sqlite3.Connection, gateway, chapter: int, draft_text: str,
+    *, redraft: bool = False,
+) -> None:
+    """M2-②：章摘要 + 每 5 章卷级滚动摘要。失败静默，不阻断主流程。
+
+    redraft=True 表示本稿是换稿（_persist_draft 已清掉本卷滚动摘要与全书梗概）：
+    同次结算里立即重建，而不是等下一个 5/10 章节点。只由"换稿"触发，
+    不按"摘要缺失"判断。
+    """
     from .llm.provider import Message
     from .llm.tiers import ModelTier
 
@@ -1959,11 +2142,20 @@ def _persist_chapter_summary(conn: sqlite3.Connection, gateway, chapter: int, dr
                 "SELECT end_chapter FROM volumes WHERE volume_no=?", (volume_no,)
             ).fetchone()
             at_volume_end = bool(vol and vol["end_chapter"] == chapter)
-            if chapter % 5 == 0 or at_volume_end:
+            if chapter % 5 == 0 or at_volume_end or redraft:
                 _rollup_volume_summary(conn, gateway, volume_no)
 
         # 全局梗概：每 10 章或卷末刷新（M2-② 第三层，跨卷长程记忆的地基）
-        if chapter % 10 == 0 or at_volume_end:
+        refresh_synopsis = chapter % 10 == 0 or at_volume_end
+        if redraft and not refresh_synopsis:
+            # 换稿清掉了梗概；与正常触发同口径：已写到第 10 章，或已有卷在 n 章前结束
+            latest_ch = conn.execute("SELECT MAX(chapter) FROM chapter_summaries").fetchone()[0]
+            n = max(chapter, int(latest_ch or 0))
+            refresh_synopsis = n >= 10 or conn.execute(
+                "SELECT 1 FROM volumes WHERE end_chapter IS NOT NULL AND end_chapter<=?"
+                " LIMIT 1", (n,),
+            ).fetchone() is not None
+        if refresh_synopsis:
             _update_global_synopsis(conn, gateway, as_of_chapter=chapter)
     except Exception:
         pass
@@ -2182,15 +2374,18 @@ def _persist_draft(
         except sqlite3.Error:
             pass
         # 章/卷/全书摘要同样是正文派生快照；换稿后宁可暂缺，也不能继续召回旧稿摘要。
+        # 卷摘要与全书梗概只在该章已有旧修订（换稿）时失效：新章首次落盘时它们
+        # 汇总的是此前各章，仍然有效，清掉会让长篇多数章节失去超出前情窗口的记忆。
         try:
             conn.execute("DELETE FROM chapter_summaries WHERE chapter=?", (chapter,))
-            conn.execute(
-                "UPDATE volumes SET rolling_summary=NULL"
-                " WHERE start_chapter IS NOT NULL AND start_chapter<=?"
-                " AND (end_chapter IS NULL OR end_chapter>=?)",
-                (chapter, chapter),
-            )
-            conn.execute("DELETE FROM meta_kv WHERE key='global_synopsis'")
+            if latest_id is not None:
+                conn.execute(
+                    "UPDATE volumes SET rolling_summary=NULL"
+                    " WHERE start_chapter IS NOT NULL AND start_chapter<=?"
+                    " AND (end_chapter IS NULL OR end_chapter>=?)",
+                    (chapter, chapter),
+                )
+                conn.execute("DELETE FROM meta_kv WHERE key='global_synopsis'")
         except sqlite3.Error:
             pass
         # L0 FTS 与 draft_index 同事务提交；只索引最新修订。

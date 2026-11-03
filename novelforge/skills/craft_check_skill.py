@@ -9,6 +9,7 @@
   6. flat_character    纸片人检测                 warn (LLM)
   7. beat_contract     beats 契约对齐             block
   8. hook_repeat       连续两章同型章尾钩子       warn (P1#7)
+  另有英文 profile 确定性质量、v22 扩展检查与 ai_tone（AI 腔越界项，中英文各一套规则，advisory warn）。
 
 与 ContinuityCheckSkill 并行运行（Orchestrator 负责调度）。
 """
@@ -141,6 +142,12 @@ class CraftCheckSkill:
                 category=raw["category"], advisory=True,
             ))
 
+        # ⑪ AI 腔（中英文各一套确定性规则，见 craft/ai_tone.py）。修订由编排器在抽取前
+        # 单独做一轮（_ai_tone_pass），这里报告剩余越界项；advisory：不计入润色阈值。
+        acfg = getattr(ctx.workspace.get("cfg"), "ai_tone", None)
+        if draft_text and (acfg is None or acfg.enabled):
+            issues += _check_ai_tone(draft_text, content_language, writing_profile)
+
         ctx.workspace["craft_issues"] = [_issue_dict(i) for i in issues]
         blocks = [i for i in issues if i.severity == "block"]
 
@@ -163,6 +170,22 @@ class CraftCheckSkill:
 
 
 # ── 确定性检查 ────────────────────────────────────────────────────────────────
+
+def _check_ai_tone(draft_text: str, language: str, profile: Mapping[str, Any]) -> list[CraftIssue]:
+    from ..craft.ai_tone import ai_tone_findings, profile_whitelist, scan_ai_tone
+    try:
+        report = scan_ai_tone(draft_text, language, whitelist=profile_whitelist(profile))
+    except Exception:
+        logger.exception("ai_tone scan failed")
+        return []
+    return [
+        CraftIssue(
+            check="ai_tone", severity="warn", detail=f["detail"], span=f["span"], fix=f["fix"],
+            category=f["category"], source="ai_tone", advisory=True,
+        )
+        for f in ai_tone_findings(report)
+    ]
+
 
 def _check_value_shift(beats: list[dict]) -> list[CraftIssue]:
     if not beats:

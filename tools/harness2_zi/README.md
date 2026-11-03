@@ -12,7 +12,7 @@ Data flow:
 
 ## Interface
 - CLI `uv run python -m tools.harness2_zi.run <cmd>` ([`run.py`](run.py)):
-  - `export-base [--out DIR]`: writes the 15 live default prompts as `DIR/prompts/<pid>.md`. The default directory is `data/harness2/base_harness`.
+  - `export-base [--out DIR]`: writes the 16 live default prompts as `DIR/prompts/<pid>.md`. The default directory is `data/harness2/base_harness`.
   - `smoke [--task zh_xuanhuan] [--k 1] [--modes agg] [--chapters 2] [--root DIR] [--keep] [--no-library] [--json]`: a zero-cost end-to-end run through Harness² core, with a fake runner and `smoke.ScriptedProposer`. It exits 0 only when all of the following hold:
     - the selected harness passes `validate_tree` and differs from base;
     - the ledger shows R=4k and P=3k;
@@ -21,11 +21,11 @@ Data flow:
 
     Without `--root` it uses a temp dir and deletes it afterwards. It refuses a `--root` that already holds `runs/`.
   - `optimize [--tasks all|zh|en|id,..] [--domains zh,en] [--k 1] [--modes agg[,seq]] [--library on|off] [--chapters 2] [--seed N] [--tag T] [--model M] [--effort high] [--root data/harness2] [--dry-run] [--yes]`: a real run with codex sessions and live AGY rollouts. When it finishes it prints each task's selected harness directory.
-  - `eval-aa [--experiment aa]` and `eval-ab --candidate DIR [--experiment ab-<hash>] [--aa-experiment aa] [--min-decided 8] [--min-tasks 3] [--comparisons 1] [--allow-in-sample] [--no-require-aa]` share these flags: `--task-set auto|heldout|train` (`auto` means `tasks_heldout/` when it has tasks), `--tasks`, `--domains`, `--repeats 3`, `--chapters 2`, `--concurrency 2`, `--judge-*`, `--no-judge`, `--fake`, `--eval-root`, `--force`, `--dry-run`, `--yes`. Before it spends anything, `eval-ab` validates the candidate and refuses a task selection that cannot exercise a changed file (an `_EN` file needs an en task, `_SETTLE_SYSTEM` needs both languages).
+  - `eval-aa [--experiment aa]` and `eval-ab --candidate DIR [--experiment ab-<hash>] [--aa-experiment aa] [--min-decided 8] [--min-tasks 3] [--comparisons 1] [--allow-in-sample] [--no-require-aa]` share these flags: `--task-set auto|heldout|train` (`auto` means `tasks_heldout/` when it has tasks), `--tasks`, `--domains`, `--repeats 3`, `--chapters 2`, `--concurrency 2`, `--judge-*`, `--no-judge`, `--fake`, `--eval-root`, `--force`, `--dry-run`, `--yes`. Before it spends anything, `eval-ab` validates the candidate and refuses a task selection that cannot exercise a changed file (an `_EN` file needs an en task).
   - `adopt-preview --candidate DIR`: prints a unified diff of each changed prompt against the live default, with its source location (`novelforge/<module>.py :: ATTR`) and any rule violations. It writes nothing.
   - Exit codes: 0 means ok or dry-run, 1 means a check failed or the candidate is invalid, 2 means a spending command ran without `--yes`.
 - [`sites.py`](sites.py) is the single source for prompt sites:
-  - `PROMPT_SITES` (59 pids), `EDITABLE_PIDS` (15) and `EVALUATOR_PIDS`; `EVALUATOR_PIDS` never overlaps `EDITABLE_PIDS`.
+  - `PROMPT_SITES` (60 pids), `EDITABLE_PIDS` (16) and `EVALUATOR_PIDS`; `EVALUATOR_PIDS` never overlaps `EDITABLE_PIDS`.
   - `PROTECTED_TOKENS` with `missing_tokens` / `token_regex` (bare identifiers match on word boundaries, `"key":"a|b"` templates tolerate spaces around `:` and `|`), `base_value`, `export_base`, `read_overrides`, `apply_overrides` and `SiteMatcher`.
   - A pid is `<module under novelforge>.<ATTR>`, and its harness file is `prompts/<pid>.md`.
 - [`surface.py`](surface.py) defines `ZI_SURFACE` (`SurfaceSpec(name="zi")`, which selects the zi texts in the vendored `prompts.py`) and `ZiSubstrate`.
@@ -57,7 +57,7 @@ Data flow:
 
 ## Invariants
 - **Fixed editable surface.** `validate_tree` rejects proposals that break any of these rules, and lists every problem back to the improver:
-  - the harness is exactly the 15 `prompts/<pid>.md` files of `EDITABLE_PIDS`, with nothing added, deleted, emptied or renamed;
+  - the harness is exactly the 16 `prompts/<pid>.md` files of `EDITABLE_PIDS`, with nothing added, deleted, emptied or renamed;
   - every `PROTECTED_TOKENS` entry (fence labels, JSON keys, chapter markers, and enum templates as whole lines such as `"severity":"warn|block"`, `"repair_scope":"local|structural"` and `"action":"mention|advance|payoff"`) is kept verbatim. A file that keeps the bare word `block` but rewrites the template as `minor|major` is rejected;
   - no file adds a project fact: an entity name or alias, 12 consecutive CJK characters, or 8 consecutive English words from any task in `tasks/` or `tasks_heldout/` (title, setting, seeded facts, contract text). Text that is already in the default prompt does not count;
   - English-profile files (any attribute segment `EN` or `ENGLISH`, so `_EN_SYSTEM` counts) contain no CJK;
@@ -71,6 +71,7 @@ Data flow:
     - `evaluate.py` never imports Harness², `sites` or any editable prompt. Harness overrides exist only inside runner subprocesses, and the judge prompt (codex, read-only sandbox, two orderings) is hard-coded.
   - How a candidate is measured:
     - Deterministic metrics are recomputed with baseline zi code: length deviation in characters for zh and words for en, taken from the task's `writing.content_language`; `language_matches`; and plan alignment against the task contract.
+    - AI tone (`novelforge.craft.ai_tone.scan_ai_tone`): `ai_tone` (out-of-band rules per chapter) and `ai_tone_hits` (raw hits over all rules), both lower-is-better, reported but not gated, because the pipeline itself repairs against the same detector.
     - Length is not a quality criterion. `length_dev` is reported but not gated, and the judge prompt (`JUDGE_VERSION` `zi-pairwise-v2`) shows no target or measured length; its seventh dimension is `language` only.
     - The runner's block counts are measured with the candidate's own prompts. `continuity_block` depends on the soft-check and extraction prompts, and `craft_block` on the flat-character prompts. When the candidate changes one of those files, that metric leaves the gate and is only reported. The report warns that checker strictness is then judged only indirectly, through the pairwise judge.
     - `state_degraded` (the settlement block failed) and `extraction_empty` (the final extraction returned no proposals, which leaves the hard validators nothing to check) are gated metrics too.
@@ -92,7 +93,7 @@ Data flow:
 - **Wiring.** Use one `ChannelSpec` for proposer and selector, or pass `selector_prop`. Otherwise `schedule._selector_for` builds a plain `Proposer` that needs OpenCode. Always `import tools.harness2_zi._h2` before `harness2`.
 - **Resume and cache identity.**
   - Harness² resumes a task from `summary.json`.
-  - `ZiAdapter.execute` reuses a rollout only when all of these match: the harness fingerprint, mode, chapters, task sha, output fingerprint, `base_tree_sha` (the live defaults of the 15 prompts) and `code_sha` (every `.py`/`.sql` under `novelforge/` plus `runner.py` and `sites.py`, uncommitted edits included). `artifacts_intact` checks the same identity, so the task-level resume from `summary.json` (which calls only `artifacts_intact`) also re-runs after any of them change.
+  - `ZiAdapter.execute` reuses a rollout only when all of these match: the harness fingerprint, mode, chapters, task sha, output fingerprint, `base_tree_sha` (the live defaults of the 16 prompts) and `code_sha` (every `.py`/`.sql` under `novelforge/` plus `runner.py` and `sites.py`, uncommitted edits included). `artifacts_intact` checks the same identity, so the task-level resume from `summary.json` (which calls only `artifacts_intact`) also re-runs after any of them change.
   - A rollout whose `run.json` shows a provider error after retries is never marked complete. `execute` raises (a dead rollout, kept out of the evidence), and the next run re-rolls it. Harness-caused failures, budget trips included, are cached as usual.
   - `optimize` keeps a per-task improver identity in `zi_optimize.json`, and its "skipped on resume" list checks that identity and `artifacts_intact` for each selected rollout.
   - The Proposer cache key is (label, mission, context). It does not include the model or effort, so `optimize` keys `audit/` by `<model>-<effort>`.

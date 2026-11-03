@@ -15,6 +15,7 @@ from typing import Optional
 
 from ..control_plane.llm.tiers import ModelTier
 from ..ids import new_id
+from ..text_metrics import chapter_window
 
 _OPEN_STATES = ("planted", "reinforced", "misled", "overdue")
 _MAP_THRESHOLD = 0.5      # ≥ 此值：映射为既有伏笔的 mention
@@ -36,6 +37,32 @@ _SETTLE_SYSTEM = """\
  "new_hooks":[{"label":"...","description":"...","entity":"..."}]}
 """
 
+# 英文项目的结算 prompt：JSON 键与 action 枚举同中文版（解析/写回不分语言）；
+# label/description 用作品语言写，否则账本里的中文条目会以中文混进英文起草 prompt。
+_SETTLE_SYSTEM_EN = """\
+You are NovelForge's foreshadowing settler. Read the chapter's final text against the "open foreshadowing" list and decide what happened to each item in this chapter:
+- mention: referred to or hinted at, but the plot did not really move it
+- advance: moved in a real way (a new clue surfaces / the truth comes closer / the related conflict escalates)
+- payoff: fully resolved (the truth is revealed / the promise is kept / the reversal lands)
+Do not output items that do not appear in this chapter. advance/payoff need evidence (copied verbatim from the final text, 5-30 words).
+List tags are for reference only: long/short/micro = the promise's span; reader-visible = a question the reader already knows, author-only = an undercurrent; parent promise = the outer promise (last opened, first closed: while an inner promise is still open, the outer one is usually not yet a payoff).
+Also, if this chapter plants a new foreshadowing item that is not on the list (an explicit unsolved mystery, prophecy or odd detail), put it in new_hooks (label at most 8 words, description at most 30 words, entity = the related character name, may be empty); otherwise use an empty array. Write label and description in the language of the text, and spell proper nouns exactly as they appear in the text.
+Output a JSON object (no other commentary):
+{"settlements":[{"id":"fs_xxx","action":"mention|advance|payoff","evidence":"verbatim text"}],
+ "new_hooks":[{"label":"...","description":"...","entity":"..."}]}
+"""
+
+
+def _settle_english(conn: sqlite3.Connection, chapter: int) -> bool:
+    """项目写作语言是否为英文；读不出 profile 时按中文（旧行为）。"""
+    try:
+        from ..writing_profiles import get_project_writing_profile
+        profile = get_project_writing_profile(conn, chapter=chapter)
+        language = str((profile or {}).get("content_language") or "")
+    except Exception:
+        return False
+    return language.lower().replace("_", "-").startswith("en")
+
 
 def settle_foreshadow(
     gateway, tier: str, conn: sqlite3.Connection, chapter: int, draft_text: str,
@@ -48,8 +75,9 @@ def settle_foreshadow(
     report = {"mentions": 0, "advances": 0, "payoffs": 0,
               "new_created": [], "rejected": [], "dropped_no_evidence": 0}
     open_rows = _evaluated_open_rows(conn, draft_text)
+    english = _settle_english(conn, chapter)
 
-    data = _call_settler(gateway, tier, open_rows, chapter, draft_text)
+    data = _call_settler(gateway, tier, open_rows, chapter, draft_text, english=english)
     if data is None:
         raise RuntimeError("伏笔结算输出不可解析")
 
@@ -76,11 +104,12 @@ def settle_foreshadow(
     for h in data.get("new_hooks") or []:
         if not isinstance(h, dict):
             continue
-        label = str(h.get("label") or "").strip()[:40]
-        desc = str(h.get("description") or "").strip()[:200]
+        # 英文标签/描述按词写，字符上限放宽，免得截在词中间
+        label = str(h.get("label") or "").strip()[:80 if english else 40]
+        desc = str(h.get("description") or "").strip()[:400 if english else 200]
         if not label:
             continue
-        best_id, best_sim = _best_match(label + " " + desc, open_rows)
+        best_id, best_sim = _best_match(label + " " + desc, open_rows, english=english)
         if best_sim >= _MAP_THRESHOLD and best_id:
             _apply_settlement(conn, best_id, "mention", chapter, "")
             report["mentions"] += 1
@@ -136,6 +165,25 @@ _LINE_TAGS = {"long": "长线", "short": "短线", "micro": "微线"}
 _VISIBILITY_TAGS = {"reader": "读者可见", "hidden": "仅作者知"}
 
 
+_LINE_TAGS_EN = {"long": "long", "short": "short", "micro": "micro"}
+_VISIBILITY_TAGS_EN = {"reader": "reader-visible", "hidden": "author-only"}
+
+
+def _fs_line_en(r: dict) -> str:
+    line = f"- id={r['id']} label={r['label']} description={r['description']}"
+    tags = [t for t in (_LINE_TAGS_EN.get(r.get("line_type") or ""),
+                        _VISIBILITY_TAGS_EN.get(r.get("visibility") or "")) if t]
+    if tags:
+        line += f" [{' · '.join(tags)}]"
+    if r.get("due_chapter"):
+        line += f" (due chapter {r['due_chapter']})"
+    if r.get("entity_name"):
+        line += f" (character: {r['entity_name']})"
+    if r.get("parent_label"):
+        line += f" (parent promise: {r['parent_label']})"
+    return line
+
+
 def _fs_line(r: dict) -> str:
     line = f"- id={r['id']} label={r['label']} 描述={r['description']}"
     tags = [t for t in (_LINE_TAGS.get(r.get("line_type") or ""),
@@ -165,28 +213,31 @@ def _parse_settle_json(text: str) -> Optional[dict]:
 
 
 def _call_settler(gateway, tier: str, open_rows: list[dict],
-                  chapter: int, draft_text: str) -> Optional[dict]:
+                  chapter: int, draft_text: str, *, english: bool = False) -> Optional[dict]:
     from ..control_plane.llm.provider import Message
     try:
         mt = ModelTier(tier)
     except ValueError:
         mt = ModelTier.FAST
-    fs_lines = "\n".join(_fs_line(r) for r in open_rows) or "（当前没有未解伏笔）"
-    # 头 2500 + 尾 3500 字采样：回收/钩子多在章尾。不加 stable 前缀——
+    # 整章窗口：常见章长原样给，超长才保留首尾（回收/钩子多在章尾）。不加 stable 前缀——
     # 结算 system prompt 独有，加了永远不会命中前缀缓存（同 dedup 仲裁的取舍）。
-    if len(draft_text) > 6000:
-        excerpt = draft_text[:2500] + "\n……（中略）……\n" + draft_text[-3500:]
+    excerpt = chapter_window(draft_text, english=english)
+    if english:
+        fs_lines = "\n".join(_fs_line_en(r) for r in open_rows) or "(no open foreshadowing)"
+        user = (f"## Open foreshadowing\n{fs_lines}\n\n"
+                f"## Chapter {chapter} final text\n{excerpt}")
+        system = _SETTLE_SYSTEM_EN
     else:
-        excerpt = draft_text
+        fs_lines = "\n".join(_fs_line(r) for r in open_rows) or "（当前没有未解伏笔）"
+        user = (f"## 未解伏笔列表\n{fs_lines}\n\n"
+                f"## 本章（第 {chapter} 章）终稿（节选）\n{excerpt}")
+        system = _SETTLE_SYSTEM
     # P2#14：FAST 默认、解析失败升 MID 抢救（结算不值得烧 STRONG）。
     result = gateway.generate_validated(
         mt,
-        [Message(role="user", content=(
-            f"## 未解伏笔列表\n{fs_lines}\n\n"
-            f"## 本章（第 {chapter} 章）终稿（节选）\n{excerpt}"
-        ))],
+        [Message(role="user", content=user)],
         parse=_parse_settle_json,
-        system=_SETTLE_SYSTEM,
+        system=system,
         max_tokens=2048,
         max_tier=ModelTier.MID,
     )
@@ -253,17 +304,23 @@ def _bigrams(s: str) -> set:
     return {s[i:i + 2] for i in range(len(s) - 1)} if len(s) > 1 else ({s} if s else set())
 
 
-def _similarity(a: str, b: str) -> float:
-    ba, bb = _bigrams(a), _bigrams(b)
+def _similarity(a: str, b: str, *, english: bool = False) -> float:
+    if english:
+        # 英文：字符 bigram 对不相关短语也有大量共同项（th/he/in/er），改用词级内容词 Jaccard
+        from .promise_ledger import _content_tokens, _stem
+        ba, bb = set(map(_stem, _content_tokens(a))), set(map(_stem, _content_tokens(b)))
+    else:
+        ba, bb = _bigrams(a), _bigrams(b)
     if not ba or not bb:
         return 0.0
     return len(ba & bb) / len(ba | bb)
 
 
-def _best_match(text: str, open_rows: list[dict]) -> tuple[Optional[str], float]:
+def _best_match(text: str, open_rows: list[dict], *,
+                english: bool = False) -> tuple[Optional[str], float]:
     best_id, best_sim = None, 0.0
     for r in open_rows:
-        sim = _similarity(text, f"{r['label']} {r['description']}")
+        sim = _similarity(text, f"{r['label']} {r['description']}", english=english)
         if sim > best_sim:
             best_id, best_sim = r["id"], sim
     return best_id, best_sim

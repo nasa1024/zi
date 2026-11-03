@@ -21,6 +21,8 @@ Flow: the generation layer proposes decision options (LLM with deterministic fal
 ### `context.py`
 `PlanContext` (fields `target_chapter`, `story_plan`, `current_volume`, `current_contract`, `lookahead`, `active_arcs`, `due_milestones`, `forbidden_reveals`; `has_locked_contract`, `selected_beats`, `to_dict()`, `render_for_planner(language)`, `render_contract_for_draft(language)`, `render_guardrails_for_draft(language)`) and `gather_plan_context(conn, chapter, *, lookahead_chapters=5)`.
 
+`PlanContext.render_contract_for_draft` renders the chapter's `hook_text` as an ending beat to land in the chapter's own POV, tense and voice (not a sentence to paste verbatim), in both languages. `PlanContext.pov` (not exported by `to_dict()`) is filled in `gather_plan_context` from `get_project_writing_profile(conn, chapter=chapter)` (any error means no note); for `first_person` the ending-beat line gets a note that the POV character narrates in first person.
+
 ### `generation.py`
 `generate_story_options`, `generate_volume_options`, `generate_chapter_route_options(conn, *, project_id, db_path, start_chapter, horizon=5, plan_context=None, history_context=None, hints=None)`, each returning `(list[DecisionOptionDraft], meta)`; `recommend_decision_option(decision, *, project_id, db_path, state_context=None, judge_both_orders=True) -> (option_id, meta)`.
 

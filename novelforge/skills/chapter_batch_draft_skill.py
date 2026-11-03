@@ -27,7 +27,7 @@ from ..control_plane.skill_base import DoDOutcome, SkillContext, SkillResult
 from ..control_plane.skill_contract import DoDCheck, IOSpec, SkillContract, SkillTrigger
 from ..text_metrics import count_content_units, language_matches
 from ..writing_profiles import compile_system_prompt, get_project_writing_profile
-from .chapter_draft_skill import _fmt_beats, _zh_length_line
+from .chapter_draft_skill import PROSE_RULES_EN, _fmt_beats
 
 _CONTRACT = SkillContract(
     name="chapter_batch_draft",
@@ -76,7 +76,8 @@ skip or add chapters. Each chapter must follow its own contract and beat sheet
 and continue naturally from the end of the previous chapter. Do not add
 commentary, summaries, code fences or proposals outside the markers. Do not
 imitate a named author or copy wording from a style reference.
-"""
+
+""" + PROSE_RULES_EN
 
 # 中文 / 英文章节标记（解析两种都认，容忍粗体/标题前缀与全角间隔号变体；
 # 中文模型常把章号写成中文数字：【第十二章·开始】）
@@ -108,7 +109,7 @@ def per_chapter_output_tokens(profile: dict, target_chars: int = 3000) -> int:
     """单章可见输出 token 预算（留 1024 余量）。
 
     中文按 ~1.6 token/字，取 ``max(draft_target_chars, chapter_word_range 上限)``——
-    模型可能写到 profile 允许的上限（中文默认 5000 字），这个长度
+    目标字数只是提示里的"约 N 字"，模型写到 profile 允许的上限（中文默认 5000 字）
     也必须放得下，否则 N 章共用的 maxOutputTokens 会把窗口尾章截断、整段作废重写；
     英文按 ``chapter_word_range`` 上限 × 1.8 token/词（与 ``chapter_draft_skill`` 一致）。
     """
@@ -231,7 +232,7 @@ def build_batch_prompt(
             lines.append(
                 f"### 第 {chapter} 章写作要求\n"
                 f"章节目标：{goal or '按情节发展'}\n"
-                f"{_zh_length_line(target_chars, word_range)}"
+                f"目标字数：约 {target_chars} 字"
             )
             lines.append(f"### 第 {chapter} 章 Beat Sheet\n{beats_str}")
         sections.append("\n\n".join(lines))

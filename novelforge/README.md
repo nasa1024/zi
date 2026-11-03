@@ -38,7 +38,9 @@ candidate dedup (`dedup`), and persistence (`db`).
 - `ids.py`: `new_id(prefix)`.
 - `text_metrics.py`: `count_words()`, `count_characters()`,
   `count_content_units(text, language)`, `language_matches(text, language)`,
-  `iter_words()`, `head_tail(text, budget, *, english)` (first 60% + elision
+  `iter_words()`, `tail_paragraphs(text, *, english, budget=None)` (end of a
+  text, about 1000 characters / 500 words, cut at paragraph boundaries),
+  `head_tail(text, budget, *, english)` (first 60% + elision
   marker + last 40%, result never longer than `budget`) and
   `chapter_window(text, *, english)` (`head_tail` with `CHAPTER_CHARS_EN=24000`
   / `CHAPTER_CHARS_ZH=12000`, used wherever a whole chapter is fed to a model:
@@ -115,6 +117,13 @@ candidate dedup (`dedup`), and persistence (`db`).
   append-only. Changing the content language after any drafted chapter raises
   `WritingProfileConflict("content_language_migration_required")`; changing POV
   or tense after chapters exist requires `confirm_high_risk`.
+- `profile_prompt_block` renders the full `prompt_rules`. English: language, POV and
+  tense are the hard constraints; it adds genre/tags, the profile description
+  (`Genre focus`), progress feedback, and the default chapter ending, which applies
+  only when the chapter contract gives no ending beat or hook. Chinese: Chinese
+  labels for 视角/节奏/文风/对白/进度反馈/默认章末 plus 题材/标签 (unknown enum
+  values verbatim). Neither block prints a cache-identity line; headings, the
+  profile id and the JSON-keys sentence stay.
 - Configuration precedence: dataclass defaults, then project
   `memory_settings` in `meta_kv`, then environment (`apply_runtime_env`), then
   per-request API fields. Invalid env or settings values are ignored, not

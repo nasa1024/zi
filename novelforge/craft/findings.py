@@ -49,10 +49,11 @@ def normalize_findings(raw: list, draft_text: str, source: str) -> list[dict]:
     return out
 
 
-def findings_to_issues_str(findings: list[dict]) -> str:
+def findings_to_issues_str(findings: list[dict], english: bool = False) -> str:
     """补丁/重写 prompt 的问题清单：issue + 原文证据 + 修改建议三行体。
 
     evidence 是锚点补丁 find 字段的天然锚点；兼容旧 issue 形（check/detail/span/desc）。
+    english：英文项目用英文标签（默认中文，输出不变）。
     """
     lines: list[str] = []
     for f in findings:
@@ -61,7 +62,7 @@ def findings_to_issues_str(findings: list[dict]) -> str:
         lines.append(f"- [{cat}] {issue}")
         ev = f.get("evidence") or f.get("span")
         if ev:
-            lines.append(f"  原文：「{ev}」")
+            lines.append(f"  Excerpt: \"{ev}\"" if english else f"  原文：「{ev}」")
         if f.get("fix"):
-            lines.append(f"  建议：{f['fix']}")
+            lines.append(f"  Fix: {f['fix']}" if english else f"  建议：{f['fix']}")
     return "\n".join(lines)

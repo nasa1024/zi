@@ -135,7 +135,7 @@ def test_spend_guards_and_adopt_preview_write_nothing(tmp_path, capsys):
     assert zi_run.main(["adopt-preview", "--candidate", str(cand)]) == 0
     out = capsys.readouterr().out
     assert f"=== {pid}" in out and "+End on the closing hook line." in out
-    assert "1 of 15 prompts differ" in out
+    assert "1 of 16 prompts differ" in out
     assert _files(cand) == before
 
     # 不合法的候选（多余文件 + 英文文件混入中文）在花钱之前就被拒绝

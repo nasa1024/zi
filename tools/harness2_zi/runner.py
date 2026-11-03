@@ -551,7 +551,7 @@ def fake_reply(pid: Optional[str], user: str, task: dict) -> str:
                 })
         return json.dumps(out, ensure_ascii=False)
     if module == "craft.patch_revise":
-        draft = _draft_from_user(user, ("草稿全文：\n",))
+        draft = _draft_from_user(user, ("草稿全文：\n", "Full draft:\n"))
         patches = [{"find": s, "replace": ""} for s in flaws.values() if s in draft]
         return json.dumps(patches, ensure_ascii=False)
     if module == "control_plane.orchestrator" and attr.startswith(("_REVISE", "_POLISH")):

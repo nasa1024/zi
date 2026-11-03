@@ -158,6 +158,60 @@ def chapter_window(text: str, *, english: bool) -> str:
     return head_tail(text, budget, english=english)
 
 
+# 上一章结尾原文的取量：中文约 1000 字、英文约 500 词，按段落边界取整。
+TAIL_UNITS_ZH = 1000
+TAIL_UNITS_EN = 500
+# 西文 . ! ? 只有后接空白或文末才算句末（小数 3.5、缩写 U.S.A 中间的点不算）
+_SENTENCE_END_RE = re.compile(
+    r"(?:[。！？…]|[.!?](?=[\"”’』」)）]*(?:\s|$)))[\"”’』」)）]*\s*"
+)
+
+
+def _sentence_tail(segment: str, units: int, *, english: bool) -> str:
+    """取 segment 末尾约 units 个内容单位，再对齐到句首（找不到句末则原样返回）。"""
+    if english:
+        words = list(_WORD_RE.finditer(segment))
+        cut = words[-units].start() if len(words) > units else 0
+    else:
+        cut = max(0, len(segment) - units)
+    rest = segment[cut:]
+    m = _SENTENCE_END_RE.search(rest)
+    return rest[m.end():] if m and m.end() < len(rest) else rest
+
+
+def tail_paragraphs(text: str, *, english: bool, budget: int | None = None) -> str:
+    """取正文末尾约 budget 个内容单位（中文字 / 英文词），从段落开头切入，不切断段落。
+
+    从最后一段往前累加整段，累计达到 budget 即停；最后一段本身就超过 budget 的
+    极端情况（整章不分段）退回到句子边界，保证结果以完整句开头。末尾几段很短、
+    再往前一段会超出预算时，用该段的句子对齐末尾补足预算，而不是只返回短结尾。
+    """
+    body = (text or "").strip()
+    if not body:
+        return ""
+    budget = budget or (TAIL_UNITS_EN if english else TAIL_UNITS_ZH)
+    language = "en" if english else "zh"
+    paragraphs = list(re.finditer(r"[^\n]+", body))
+    total = 0
+    start = len(body)
+    for match in reversed(paragraphs):
+        units = count_content_units(match.group(0), language)
+        if total and total + units > budget * 1.5:
+            # 整段放不下：只补该段的句子对齐末尾，凑满预算
+            part = _sentence_tail(match.group(0), budget - total, english=english)
+            start = match.end() - len(part)
+            break
+        total += units
+        start = match.start()
+        if total >= budget:
+            break
+    tail = body[start:]
+    if total > budget * 1.5:
+        # 单个超长段落：保留末尾 budget 个单位，再对齐到句首
+        tail = _sentence_tail(tail, budget, english=english)
+    return tail.strip()
+
+
 __all__ = [
     "count_words",
     "count_characters",
@@ -165,4 +219,5 @@ __all__ = [
     "chapter_window",
     "head_tail",
     "language_matches",
+    "tail_paragraphs",
 ]

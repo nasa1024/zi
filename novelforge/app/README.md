@@ -33,7 +33,7 @@ FastAPI application of NovelForge, served as `novelforge.app.main:app`. This pac
   - `get_autopilot_manager()` - double-checked-lock singleton.
 - `chapter_suggest.py`
   - `next_chapter_no(conn, project_id)` returns `(next_chapter, last_completed_chapter)`.
-  - `assemble_chapter_goal(conn, chapter)` returns `(goal, sources)` built from chapter cards, previous hook, volume synopsis, due foreshadow, and planned beats.
+  - `assemble_chapter_goal(conn, chapter)` returns `(goal, sources)` built from chapter cards, previous hook, volume synopsis, due foreshadow, and planned beats. The language comes from `get_project_writing_profile(conn, chapter=chapter)` (Chinese on error): English projects get English labels (overdue foreshadowing reads `overdue since chapter N`, upcoming `due in chapter N`) and key-form hook names (`new threat`, "within the first ~100 words"); Chinese output is unchanged. The planned previous-chapter hook line is omitted once `draft_index` already has the previous chapter (its real ending is in the recall pack).
 
 ## Invariants
 
