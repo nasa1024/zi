@@ -235,20 +235,30 @@ def apply_embedding_env(cfg: "NovelForgeConfig") -> None:
     if not provider:
         return
     provider = provider.strip().lower()
-    if provider not in {"hash", "openai"}:
+    if provider not in {"hash", "openai", "gemini"}:
         return
     cfg.memory.embedding_provider = provider
     model = os.environ.get("NOVELFORGE_EMBEDDING_MODEL")
     if model:
         cfg.memory.embedding_model = model
+    elif provider == "gemini" and cfg.memory.embedding_model == "text-embedding-3-small":
+        cfg.memory.embedding_model = "gemini-embedding-001"
     cfg.memory.embedding_base_url = (
-        os.environ.get("NOVELFORGE_EMBEDDING_BASE_URL") or cfg.provider.base_url
+        os.environ.get("NOVELFORGE_EMBEDDING_BASE_URL")
+        or ("https://generativelanguage.googleapis.com/v1beta/openai" if provider == "gemini" else cfg.provider.base_url)
     )
-    cfg.memory.embedding_api_key = (
-        os.environ.get("NOVELFORGE_EMBEDDING_API_KEY")
-        or os.environ.get("OPENAI_API_KEY")
-        or os.environ.get("DEEPSEEK_API_KEY")
-    )
+    if provider == "gemini":
+        cfg.memory.embedding_api_key = (
+            os.environ.get("NOVELFORGE_EMBEDDING_API_KEY")
+            or os.environ.get("GEMINI_API_KEY")
+            or os.environ.get("GOOGLE_API_KEY")
+        )
+    else:
+        cfg.memory.embedding_api_key = (
+            os.environ.get("NOVELFORGE_EMBEDDING_API_KEY")
+            or os.environ.get("OPENAI_API_KEY")
+            or os.environ.get("DEEPSEEK_API_KEY")
+        )
 
 
 def apply_memory_env(cfg: "NovelForgeConfig") -> None:
@@ -410,8 +420,8 @@ def memory_env_overrides() -> list[str]:
         if _env_bounded_int(env, minimum, maximum) is not None:
             overrides.append(field)
     provider = (os.environ.get("NOVELFORGE_EMBEDDING_PROVIDER") or "").strip().lower()
-    if provider in {"hash", "openai"}:
+    if provider in {"hash", "openai", "gemini"}:
         overrides.append("embedding_provider")
-        if os.environ.get("NOVELFORGE_EMBEDDING_MODEL"):
+        if os.environ.get("NOVELFORGE_EMBEDDING_MODEL") or provider == "gemini":
             overrides.append("embedding_model")
     return overrides

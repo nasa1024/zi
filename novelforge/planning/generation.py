@@ -17,13 +17,14 @@ from pydantic import BaseModel, ValidationError
 from ..control_plane.llm.provider import Message
 from ..control_plane.llm.runtime import LONG_OUTPUT_PLANNING_HORIZON, build_project_gateway
 from ..control_plane.llm.tiers import ModelTier
-from ..craft.hooks import hook_menu
+from ..craft.hooks import hook_menu, normalize_hook_type
 from ..db.connection import get_meta
 from ..writing_profiles import (
     compile_system_prompt,
     get_project_writing_profile,
     profile_prompt_block,
 )
+from .contract_fields import normalize_polarity, normalize_turning_point
 from .models import (
     ChapterPlanDraft,
     ChapterRoutePayload,
@@ -35,6 +36,254 @@ from .models import (
 
 
 T = TypeVar("T", bound=BaseModel)
+
+_ARC_TYPE_ALIASES: dict[str, str] = {
+    "main": "main", "main_arc": "main", "plot": "main", "primary": "main",
+    "主线": "main", "核心主线": "main",
+    "character": "character", "character_arc": "character", "growth": "character",
+    "人物": "character", "角色": "character", "人物弧": "character", "成长": "character", "内在成长": "character",
+    "mystery": "mystery", "悬疑": "mystery", "谜团": "mystery", "解密": "mystery",
+    "romance": "romance", "感情": "romance", "言情": "romance", "爱情": "romance", "情感": "romance",
+    "foreshadow": "foreshadow", "foreshadowing": "foreshadow", "伏笔": "foreshadow", "暗线": "foreshadow",
+    "world": "world", "worldbuilding": "world", "faction": "world",
+    "世界": "world", "世界观": "world", "势力": "world", "阵营": "world",
+    "other": "other", "sub": "other", "subplot": "other", "支线": "other", "其他": "other",
+}
+
+_BEAT_TYPE_ALIASES: dict[str, str] = {
+    "setup": "setup", "opening": "setup", "intro": "setup",
+    "开场": "setup", "铺垫": "setup", "承接": "setup", "起": "setup",
+    "turn": "turn", "turning_point": "turn", "reversal": "turn",
+    "转折": "turn", "反转": "turn", "推进": "turn", "转": "turn",
+    "payoff_beat": "payoff_beat", "payoff": "payoff_beat", "climax": "payoff_beat",
+    "爽点": "payoff_beat", "高潮": "payoff_beat", "爆发": "payoff_beat", "兑现": "payoff_beat",
+    "tension_point": "tension_point", "tension": "tension_point", "conflict": "tension_point",
+    "obstacle": "tension_point", "escalation": "tension_point",
+    "冲突": "tension_point", "受阻": "tension_point", "施压": "tension_point", "升级": "tension_point", "承": "tension_point",
+    "aftermath": "aftermath", "cooldown": "aftermath", "reaction": "aftermath",
+    "余韵": "aftermath", "反应": "aftermath", "收束": "aftermath",
+    "hook": "hook", "ending": "hook", "cliffhanger": "hook",
+    "钩子": "hook", "悬念": "hook", "章末钩子": "hook", "合": "hook",
+}
+
+
+def _coerce_str_list(value: Any) -> list[str]:
+    if value is None:
+        return []
+    if isinstance(value, str):
+        parts = [p.strip() for p in re.split(r"[；;\n]+", value) if p.strip()]
+        return parts if len(parts) > 1 else ([value.strip()] if value.strip() else [])
+    if isinstance(value, dict):
+        value = list(value.values())
+    if not isinstance(value, (list, tuple, set)):
+        text = str(value).strip()
+        return [text] if text else []
+    out: list[str] = []
+    for item in value:
+        if isinstance(item, dict):
+            item = (
+                item.get("text")
+                or item.get("summary")
+                or item.get("title")
+                or item.get("name")
+                or item.get("id")
+                or ""
+            )
+        text = str(item or "").strip()
+        if text:
+            out.append(text)
+    return out
+
+
+def _coerce_dict(value: Any, *, list_key: str = "items") -> dict[str, Any]:
+    if isinstance(value, dict):
+        return dict(value)
+    if isinstance(value, list):
+        items = _coerce_str_list(value)
+        return {list_key: items} if items else {}
+    if isinstance(value, str) and value.strip():
+        return {list_key: [value.strip()]}
+    return {}
+
+
+def _clamp_int(value: Any, low: int, high: int, default: int) -> int:
+    try:
+        return max(low, min(high, int(value)))
+    except (TypeError, ValueError):
+        return default
+
+
+def _normalize_story_option(raw: dict[str, Any]) -> dict[str, Any]:
+    data = dict(raw.get("plan") if isinstance(raw.get("plan"), dict) else raw)
+    data["constraints"] = _coerce_dict(data.get("constraints"), list_key="rules")
+    arcs_raw = data.get("arcs")
+    if isinstance(arcs_raw, list):
+        arcs: list[dict[str, Any]] = []
+        for arc in arcs_raw:
+            if not isinstance(arc, dict):
+                continue
+            item = dict(arc)
+            raw_type = str(item.get("arc_type") or "other").strip()
+            item["arc_type"] = _ARC_TYPE_ALIASES.get(
+                raw_type.lower(), _ARC_TYPE_ALIASES.get(raw_type, "other")
+            )
+            item["title"] = str(item.get("title") or item.get("name") or "核心弧线").strip()
+            item["summary"] = str(
+                item.get("summary") or item.get("objective") or item.get("description") or item["title"]
+            ).strip()
+            item["priority"] = _clamp_int(item.get("priority"), 1, 5, 3)
+            item["constraints"] = _coerce_dict(item.get("constraints"), list_key="rules")
+            start_ch = _clamp_int(item.get("start_chapter"), 1, 10000, 1)
+            end_ch = item.get("end_chapter")
+            try:
+                end_ch = max(start_ch, int(end_ch)) if end_ch is not None else None
+            except (TypeError, ValueError):
+                end_ch = None
+            item["start_chapter"] = start_ch
+            item["end_chapter"] = end_ch
+            ms_raw = item.get("milestones")
+            if isinstance(ms_raw, list):
+                milestones: list[dict[str, Any]] = []
+                for ms in ms_raw:
+                    if not isinstance(ms, dict):
+                        continue
+                    m = dict(ms)
+                    m["title"] = str(m.get("title") or m.get("name") or "阶段节点").strip()
+                    m["summary"] = str(
+                        m.get("summary") or m.get("description") or m.get("goal") or m["title"]
+                    ).strip()
+                    ts = _coerce_dict(m.get("target_state"), list_key="keywords")
+                    if "keywords" in ts:
+                        ts["keywords"] = _coerce_str_list(ts.get("keywords"))
+                    m["target_state"] = ts
+                    for ch_key in ("due_start_chapter", "due_end_chapter", "not_before_chapter"):
+                        val = m.get(ch_key)
+                        if val is not None:
+                            try:
+                                m[ch_key] = max(1, int(val))
+                            except (TypeError, ValueError):
+                                m[ch_key] = None
+                    if (
+                        m.get("due_start_chapter") is not None
+                        and m.get("due_end_chapter") is not None
+                        and m["due_end_chapter"] < m["due_start_chapter"]
+                    ):
+                        m["due_end_chapter"] = m["due_start_chapter"]
+                    milestones.append(m)
+                item["milestones"] = milestones
+            arcs.append(item)
+        data["arcs"] = arcs
+    return data
+
+
+def _normalize_volume_option(raw: dict[str, Any]) -> dict[str, Any]:
+    data = dict(raw)
+    if "key_results" in data:
+        data["key_results"] = _coerce_str_list(data.get("key_results"))
+    start_ch = _clamp_int(data.get("start_chapter"), 1, 10000, 1)
+    end_ch = _clamp_int(data.get("end_chapter"), start_ch, 10000, start_ch + 19)
+    data["start_chapter"] = start_ch
+    data["end_chapter"] = end_ch
+    return data
+
+
+def _normalize_route_option(raw: dict[str, Any]) -> dict[str, Any]:
+    data = dict(raw)
+    if not data.get("route_title") and data.get("title"):
+        data["route_title"] = str(data["title"]).strip()
+    if not data.get("route_summary") and data.get("summary"):
+        data["route_summary"] = str(data["summary"]).strip()
+    chapters_raw = data.get("chapters")
+    if not isinstance(chapters_raw, list) or not chapters_raw:
+        return data
+    first_no = 1
+    if isinstance(chapters_raw[0], dict):
+        first_no = _clamp_int(chapters_raw[0].get("chapter"), 1, 10000, 1)
+    chapters: list[dict[str, Any]] = []
+    for idx, ch_raw in enumerate(chapters_raw):
+        if not isinstance(ch_raw, dict):
+            continue
+        ch = dict(ch_raw)
+        ch["chapter"] = first_no + idx
+        goal = str(ch.get("goal") or ch.get("summary") or ch.get("title") or f"推进第{ch['chapter']}章目标").strip()
+        ch["goal"] = goal
+        for list_field in (
+            "arc_targets", "volume_kr_targets", "milestone_targets",
+            "must_advance", "must_resolve", "must_include_entities",
+            "must_not_reveal", "must_not_resolve", "forbidden_state_changes",
+            "success_criteria",
+        ):
+            if list_field in ch:
+                ch[list_field] = _coerce_str_list(ch.get(list_field))
+        ts = _coerce_dict(ch.get("target_state"), list_key="items")
+        ch["target_state"] = ts
+        if ts and not ch.get("success_criteria"):
+            ch["success_criteria"] = [goal]
+        ch["opening_hook_type"] = normalize_hook_type(ch.get("opening_hook_type"), "opening") or "other"
+        ch["hook_type"] = normalize_hook_type(ch.get("hook_type"), "ending") or "other"
+        if ch.get("expectation_score") is not None:
+            ch["expectation_score"] = _clamp_int(ch.get("expectation_score"), 1, 5, 3)
+        ch["polarity"] = normalize_polarity(ch.get("polarity"))
+        ch["turning_point"] = normalize_turning_point(ch.get("turning_point"))
+        if not isinstance(ch.get("promise_actions"), list):
+            ch["promise_actions"] = []
+
+        beats_raw = ch.get("beats")
+        beats: list[dict[str, Any]] = []
+        if isinstance(beats_raw, list):
+            for b_raw in beats_raw:
+                if isinstance(b_raw, str) and b_raw.strip():
+                    beats.append({"summary": b_raw.strip(), "beat_type": "turn", "constraint_level": "soft"})
+                elif isinstance(b_raw, dict):
+                    summary = str(b_raw.get("summary") or b_raw.get("text") or b_raw.get("goal") or "").strip()
+                    if not summary:
+                        continue
+                    bt_raw = str(b_raw.get("beat_type") or "turn").strip()
+                    bt = _BEAT_TYPE_ALIASES.get(bt_raw.lower(), _BEAT_TYPE_ALIASES.get(bt_raw, "turn"))
+                    cl_raw = str(b_raw.get("constraint_level") or "soft").strip().lower()
+                    cl = "hard" if cl_raw in ("hard", "硬", "硬性", "必选", "required") else "soft"
+                    beats.append({
+                        "seq": len(beats) + 1,
+                        "beat_type": bt,
+                        "summary": summary,
+                        "value_axis": str(b_raw.get("value_axis")).strip() if b_raw.get("value_axis") else None,
+                        "arc_id": str(b_raw.get("arc_id")).strip() if b_raw.get("arc_id") else None,
+                        "constraint_level": cl,
+                        "witnesses": _coerce_str_list(b_raw.get("witnesses")),
+                    })
+        hook_summary = str(ch.get("hook_text") or f"第{ch['chapter']}章末留钩子推动下章").strip()
+        if not beats:
+            beats = [
+                {"seq": 1, "beat_type": "setup", "summary": goal, "constraint_level": "hard"},
+                {"seq": 2, "beat_type": "hook", "summary": hook_summary, "constraint_level": "hard"},
+            ]
+        elif len(beats) == 1:
+            beats[0]["beat_type"] = "setup"
+            beats[0]["constraint_level"] = "hard"
+            beats.append({"seq": 2, "beat_type": "hook", "summary": hook_summary, "constraint_level": "hard"})
+        else:
+            beats[-1]["beat_type"] = "hook"
+            if not any(b.get("constraint_level") == "hard" for b in beats):
+                beats[0]["constraint_level"] = "hard"
+            for b_idx, b_item in enumerate(beats, 1):
+                b_item["seq"] = b_idx
+        ch["beats"] = beats
+        chapters.append(ch)
+    data["chapters"] = chapters
+    return data
+
+
+def _normalize_for_model(model: type[T], item: Any) -> Any:
+    if not isinstance(item, dict):
+        return item
+    payload = item.get("payload") if isinstance(item.get("payload"), dict) else item
+    if model is StoryPlanPayload:
+        return _normalize_story_option(payload)
+    if model is VolumePlanPayload:
+        return _normalize_volume_option(payload)
+    if model is ChapterRoutePayload:
+        return _normalize_route_option(payload)
+    return payload
 
 
 def _extract_json(text: str) -> Any:
@@ -65,13 +314,20 @@ def _parse_option_list(model: type[T]) -> Callable[[str], list[T] | None]:
     def parse(text: str) -> list[T] | None:
         raw = _extract_json(text)
         if isinstance(raw, dict):
-            raw = raw.get("options")
+            for key in ("options", "routes", "plans", "volumes", "items", "candidates", "data"):
+                if isinstance(raw.get(key), list):
+                    raw = raw[key]
+                    break
         if not isinstance(raw, list) or len(raw) < 2:
             return None
-        try:
-            return [model.model_validate(item.get("payload", item)) for item in raw[:5]]
-        except (ValidationError, TypeError, AttributeError):
-            return None
+        valid: list[T] = []
+        for item in raw[:5]:
+            try:
+                normalized = _normalize_for_model(model, item)
+                valid.append(model.model_validate(normalized))
+            except (ValidationError, TypeError, AttributeError, ValueError):
+                continue
+        return valid if len(valid) >= 2 else None
     return parse
 
 
@@ -441,9 +697,10 @@ _STORY_SYSTEM = """\
 只输出 JSON 数组。每项字段：
 title, premise, ending_direction, phase_summary, constraints, arcs。
 arcs 每项字段：arc_type, title, summary, objective, start_chapter, end_chapter,
-priority, constraints, milestones。
+priority, constraints, milestones。其中 arc_type 只能取 main/character/mystery/romance/foreshadow/world/other，priority 为 1-5 整数，constraints 为 JSON 对象。
 milestones 每项字段：title, summary, due_start_chapter, due_end_chapter,
-not_before_chapter, target_state。target_state 必须包含 keywords 数组，供程序检测提前兑现。
+not_before_chapter, target_state。target_state 必须是包含 keywords 字符串数组的 JSON 对象，供程序检测提前兑现。
+phase_summary 概括全书阶段推进脉络，不要把第 1 章的开篇场景钩子当成全书摘要重复。
 未来计划是作者意图，不得描述成已经发生的 canon。不要输出解释文字。"""
 
 _STORY_SYSTEM_EN = """\
@@ -545,7 +802,7 @@ def _fallback_story_plans(
             middle, end = 8 + index * 2, 20 + index * 4
             out.append(StoryPlanPayload.model_validate({
                 "title": title, "premise": premise, "ending_direction": ending,
-                "phase_summary": f"{opening} {phase}. The long arc resolves this conflict: {conflict}",
+                "phase_summary": f"{premise} {phase}. The long arc resolves this conflict: {conflict}",
                 "constraints": {
                     "preserve": ["the protagonist's core motive", "world-rule continuity"],
                     "interaction_note": "Future plans are not established canon.",
@@ -592,7 +849,7 @@ def _fallback_story_plans(
             "title": title,
             "premise": premise,
             "ending_direction": ending,
-            "phase_summary": f"{opening}；{phase}；最终解决：{conflict}",
+            "phase_summary": f"{premise}；{phase}；最终解决：{conflict}",
             "constraints": {
                 "preserve": ["主角核心动机", "力量体系连续性"],
                 "interaction_note": "未来计划不得作为已发生事实写入 canon",
@@ -728,7 +985,7 @@ def _fallback_volume_plans(
     plan: dict[str, Any], start: int, end: int, *, profile: dict | None = None,
 ) -> list[VolumePlanPayload]:
     if profile and str(profile.get("content_language") or "").startswith("en"):
-        base = plan.get("phase_summary") or plan.get("premise") or "The protagonist enters a new stage and meets stronger resistance."
+        base = plan.get("premise") or plan.get("phase_summary") or "The protagonist enters a new stage and meets stronger resistance."
         variants = [
             ("Arrival and Foothold", "establish the cast, rules, and one attainable promise", "earn a place in the next stage"),
             ("Pressure Rising", "bring the opposing force forward and let repeated choices create movement", "win the stage confrontation at a visible cost"),
@@ -741,7 +998,7 @@ def _fallback_volume_plans(
             key_results=["Establish the volume's central pressure", "Complete one profile-appropriate change", ending],
             start_chapter=start, end_chapter=end,
         ) for title, focus, ending in variants]
-    base = plan.get("phase_summary") or plan.get("premise") or "主角进入新阶段并面对更强阻力"
+    base = plan.get("premise") or plan.get("phase_summary") or "主角进入新阶段并面对更强阻力"
     variants = [
         ("启程与立足", "稳健建立人物、规则和首个可兑现目标", "完成立足并获得下一阶段资格"),
         ("冲突升温", "提前强化对手压力，以连续选择推动成长", "赢下阶段对抗但付出明确代价"),
@@ -762,6 +1019,8 @@ _ROUTE_SYSTEM = """\
 未来 5 章路线。只输出 JSON 数组；每项字段 route_title, route_summary, chapters。
 候选必须按推荐度从高到低排列。历史事实是已经发生的真相；未来计划只是作者意图，
 不得混淆二者，也不得为了迁就旧计划而否定已发生事实。
+相邻章节必须保持因果与时空连续：第 N 章的第一个 beat 必须直接承接第 N-1 章末尾的现场、
+悬念或余波推进，严禁将两段毫无关联的剧情硬塞进同一章，也严禁在第 2 章及后续章节重演第 1 章的开篇场景。
 chapters 每项字段 chapter,title,goal,arc_targets,volume_kr_targets,milestone_targets,
 must_advance,must_resolve,must_include_entities,must_not_reveal,must_not_resolve,
 forbidden_state_changes,target_state,success_criteria,hook_text,target_emotion,
@@ -773,8 +1032,8 @@ payoff_beat 的 witnesses 列出必须作出可见反应的在场角色。
 polarity 为本章转向（+ 趋近目标 / - 远离目标 / ± 得失参半），同向不得连续超过 3 章；
 turning_point 为 action 或 revelation；promise_actions 为
 [{"promise_id"或"label","action":"plant|remind|advance|payoff"}]，长线承诺须定期提醒。
-opening_hook_type 只能来自：__OPENING_HOOK_MENU__；
-hook_type 只能来自：__ENDING_HOOK_MENU__。
+opening_hook_type 只能来自：__OPENING_HOOK_MENU__（只填括号前的英文枚举键，如 conflict）；
+hook_type 只能来自：__ENDING_HOOK_MENU__（只填括号前的英文枚举键，如 cliffhanger）。
 success_criteria 必须能验证 target_state；禁止项要明确到可从正文举证。
 不得提前兑现 not_before 之后的里程碑。""".replace(
     "__OPENING_HOOK_MENU__", hook_menu("opening")

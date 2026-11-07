@@ -261,6 +261,12 @@ class AdaptationCharacter(_Lenient):
 class ChapterGoal(_Lenient):
     index: int = Field(ge=1)
     goal: Text300 = ""
+    beats: list[str] = Field(default_factory=list)
+
+    @field_validator("beats", mode="before")
+    @classmethod
+    def _beats(cls, value):
+        return _string_list(value, item_limit=120, max_items=6)
 
 
 def _lenient_items(model: type[BaseModel], value: Any, *, limit: int) -> list[dict]:
@@ -345,10 +351,28 @@ def normalize_adaptation(
     if chapters:
         indexes = [int(c.get("index") or 0) for c in chapters if int(c.get("index") or 0) >= 1]
         goals = {g["index"]: g["goal"] for g in value["chapter_goals"] if g["index"] in indexes}
+        beats_map = {
+            g["index"]: g["beats"]
+            for g in value["chapter_goals"]
+            if g["index"] in indexes and g.get("beats")
+        }
         by_index = {int(c.get("index") or 0): c for c in chapters}
         value["chapter_goals"] = [
-            {"index": i, "goal": goals.get(i) or function_goal(by_index[i], language)}
+            (
+                {"index": i, "goal": goals.get(i) or function_goal(by_index[i], language), "beats": beats_map[i]}
+                if i in beats_map
+                else {"index": i, "goal": goals.get(i) or function_goal(by_index[i], language)}
+            )
             for i in sorted(set(indexes))
+        ]
+    else:
+        value["chapter_goals"] = [
+            (
+                {"index": g["index"], "goal": g["goal"], "beats": g["beats"]}
+                if g.get("beats")
+                else {"index": g["index"], "goal": g["goal"]}
+            )
+            for g in value["chapter_goals"]
         ]
     return value
 
@@ -820,6 +844,42 @@ def _next_chapter(conn: sqlite3.Connection, project_id: str) -> int:
         return 1
 
 
+def _resolve_placeholders(text: Any, characters: list[dict], english: bool) -> str:
+    """将残留的【人物A】【地点A】【势力E】等脱敏占位符替换为新故事角色或通用叙事词。"""
+    s = str(text or "")
+    if not s or not _PLACEHOLDER.search(s):
+        return s
+    protagonist = next(
+        (str(c.get("name") or "").strip() for c in characters if c.get("slot") == "protagonist" and c.get("name")),
+        "",
+    )
+    others = [
+        str(c.get("name") or "").strip()
+        for c in characters
+        if c.get("slot") != "protagonist" and c.get("name")
+    ]
+
+    def _repl(match: re.Match) -> str:
+        token = match.group(0)
+        if token.startswith("【人物") or token.lower().startswith("[character"):
+            if token in ("【人物A】", "[Character A]", "[character a]"):
+                return protagonist or ("the protagonist" if english else "主角")
+            if token in ("【人物B】", "[Character B]", "[character b]") and others:
+                return others[0]
+            return "a key figure" if english else "相关人物"
+        if token.startswith("【地点") or token.lower().startswith("[place"):
+            return "the scene" if english else "该处"
+        if token.startswith("【势力") or token.lower().startswith("[faction"):
+            return "the opposing faction" if english else "各方势力"
+        if token.startswith("【功法") or token.lower().startswith("[ability"):
+            return "a core technique" if english else "核心手段"
+        if token.startswith("【物品") or token.lower().startswith("[item"):
+            return "a key item" if english else "关键信物"
+        return "the key element" if english else "关键事物"
+
+    return _PLACEHOLDER.sub(_repl, s)
+
+
 def apply_blueprint(
     conn: sqlite3.Connection, blueprint_id: str, *, project_id: str,
     adaptation_index: int | None, adaptation: dict | None, rights_confirmed: bool,
@@ -873,6 +933,13 @@ def apply_blueprint(
         report["start_chapter"] = start
         applied_at = _now()
         goals = {g["index"]: g["goal"] for g in chosen["chapter_goals"]}
+        beats_by_idx = {
+            g["index"]: g["beats"]
+            for g in chosen["chapter_goals"]
+            if g.get("beats")
+        }
+        chars = chosen["characters"]
+        analysis_en = _is_english(analysis_language)
         applied_doc = {
             "id": str(blueprint_id),
             "applied_at": applied_at,
@@ -883,19 +950,26 @@ def apply_blueprint(
             "setting_archetype": (
                 data.get("setting_archetype") if isinstance(data.get("setting_archetype"), dict) else {}
             ),
-            "characters": chosen["characters"],
+            "characters": chars,
             "chapters": [
                 {
                     "index": c["index"],
                     "chapter": start + c["index"] - 1,
-                    "goal": goals.get(c["index"]) or function_goal(c, analysis_language),
-                    "function": c["function"],
+                    "goal": _resolve_placeholders(
+                        goals.get(c["index"]) or function_goal(c, analysis_language),
+                        chars,
+                        analysis_en,
+                    ),
+                    "function": _resolve_placeholders(c["function"], chars, analysis_en),
                     "polarity": c["polarity"],
                     "turning_point": c["turning_point"],
                     "opening_hook_type": c["opening_hook_type"],
                     "hook_type": c["hook_type"],
                     "target_emotion": c["target_emotion"],
-                    "beats": c["beats"],
+                    "beats": [
+                        _resolve_placeholders(b, chars, analysis_en)
+                        for b in (beats_by_idx.get(c["index"]) or c["beats"])
+                    ],
                 }
                 for c in chapters
             ],
@@ -970,6 +1044,15 @@ def load_applied_blueprint(conn: sqlite3.Connection | None) -> dict | None:
         start = max(1, int(doc.get("start_chapter") or 1))
     except (TypeError, ValueError):
         start = 1
+    characters = []
+    for item in doc.get("characters") or []:
+        if isinstance(item, Mapping):
+            try:
+                characters.append(AdaptationCharacter.model_validate(dict(item)).model_dump())
+            except ValidationError:
+                continue
+    content_lang = str(doc.get("content_language") or "zh-CN")
+    is_en = _is_english(content_lang)
     chapters: list[dict] = []
     seen: set[int] = set()
     for position, item in enumerate(doc["chapters"], 1):
@@ -985,19 +1068,15 @@ def load_applied_blueprint(conn: sqlite3.Connection | None) -> dict | None:
         seen.add(chapter)
         base = normalize_chapter(item, index)
         base.pop("summary", None)
-        chapters.append({**base, "chapter": chapter, "goal": clip(item.get("goal"), 300)})
+        base["function"] = _resolve_placeholders(base.get("function"), characters, is_en)
+        base["beats"] = [_resolve_placeholders(b, characters, is_en) for b in base.get("beats") or []]
+        goal_str = _resolve_placeholders(clip(item.get("goal"), 300), characters, is_en)
+        chapters.append({**base, "chapter": chapter, "goal": goal_str})
     chapters.sort(key=lambda c: c["chapter"])
-    characters = []
-    for item in doc.get("characters") or []:
-        if isinstance(item, Mapping):
-            try:
-                characters.append(AdaptationCharacter.model_validate(dict(item)).model_dump())
-            except ValidationError:
-                continue
     return {
         "id": str(doc.get("id") or ""),
         "applied_at": str(doc.get("applied_at") or ""),
-        "content_language": str(doc.get("content_language") or "zh-CN"),
+        "content_language": content_lang,
         "start_chapter": start,
         "style_profile": _str_dict(doc.get("style_profile")),
         "metrics": _str_dict(doc.get("metrics")),

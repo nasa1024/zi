@@ -136,6 +136,12 @@ class ChapterDraftSkill:
         # v22：特性扩展动态提示（承诺提醒/转机要求/信息差机会），紧跟契约之后。
         craft_brief = ctx.workspace.get("craft_brief", "")
         if is_english:
+            continuity_note = (
+                "Continuity requirement: Open directly from the scene, time, and unresolved tension at "
+                "the end of the previous chapter, then transition smoothly into Beat 1. "
+                "Never jump abruptly into a disconnected scene or repeat Chapter 1's opening hook.\n"
+                if ctx.target_chapter > 1 else ""
+            )
             user_msg = (
                 f"{context_block}\n\n"
                 + (f"{contract_block}\n\n" if contract_block else "")
@@ -145,10 +151,16 @@ class ChapterDraftSkill:
                 + f"Chapter {ctx.target_chapter}\n"
                 + f"Target length: {target_range[0]}-{target_range[1]} words "
                   f"(aim for about {target_words})\n"
-                + f"Chapter goal: {chapter_goal or 'Advance the story according to the profile.'}\n\n"
-                + f"## Beat Sheet\n{beats_str}"
+                + f"Chapter goal: {chapter_goal or 'Advance the story according to the profile.'}\n"
+                + continuity_note
+                + f"\n## Beat Sheet\n{beats_str}"
             )
         else:
+            continuity_note = (
+                "衔接要求：开篇须直接承接上一章末尾的现场、时间与未解悬念，平滑过渡并展开第 1 个 Beat；"
+                "严禁跳过过渡直接切入脱节场景，也严禁重演第 1 章的开篇冲突。\n"
+                if ctx.target_chapter > 1 else ""
+            )
             user_msg = (
                 f"{context_block}\n\n"
                 + (f"{contract_block}\n\n" if contract_block else "")
@@ -157,7 +169,8 @@ class ChapterDraftSkill:
                 + f"## 本章任务\n"
                 f"第 {ctx.target_chapter} 章\n"
                 f"目标字数：约 {target_chars} 字\n"
-                f"章节目标：{chapter_goal or '按情节发展'}\n\n"
+                f"章节目标：{chapter_goal or '按情节发展'}\n"
+                f"{continuity_note}\n"
                 f"## Beat Sheet\n{beats_str}"
             )
 

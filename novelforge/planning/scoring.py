@@ -65,7 +65,9 @@ def _target_score(draft_text: str, target: str) -> tuple[float, EvidenceSpan | N
     span = find_evidence_span(draft_text, target)
     if span is None:
         return 0.0, None
-    return round(text_match_score(target, span.text), 4), span
+    span_score = text_match_score(target, span.text)
+    full_score = text_match_score(target, draft_text)
+    return round(max(span_score, min(1.0, full_score * 0.85)), 4), span
 
 
 def _milestone_keywords(milestone: dict[str, Any]) -> list[str]:
