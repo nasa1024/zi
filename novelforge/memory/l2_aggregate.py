@@ -159,12 +159,7 @@ def aggregate_chapter_scenes(
             )
             scene_id = _upsert_scene(conn, chapter, seq, scene_text, summary)
             if store is not None and scene_id:
-                metadata = store.upsert(scene_id, chapter, summary or scene_text)
-                conn.execute(
-                    "UPDATE l2_scenes SET embedding_model=?, embedding_dim=?,"
-                    " embedding_version=?, indexed_at=datetime('now') WHERE id=?",
-                    (metadata["model"], metadata["dim"], metadata["version"], scene_id),
-                )
+                store.upsert(scene_id, chapter, summary or scene_text)
             elif scene_id and invalidate_vectors and content_changed:
                 # 正文/摘要已变化但本轮未建向量，旧向量必须失效。
                 conn.execute("DELETE FROM scene_vec WHERE scene_id=?", (scene_id,))

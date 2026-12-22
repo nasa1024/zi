@@ -67,6 +67,7 @@ class MemoryConfig:
     vector_top_k: int = 8                # 向量召回返回的相似场景数
     rrf_k: int = 60                      # §06.4.3 RRF 融合常数 k=60
     embedding_dim: int = 256             # HashEmbedder 向量维度（hash provider 专用）
+    embedding_batch_size: int = 64       # 批量建向量时单次 embed() 调用的场景数上限
     # embedding 后端可插拔：默认离线 hash；可切第三方 /v1/embeddings（OpenAI/DeepSeek/vLLM…）
     embedding_provider: str = "hash"     # "hash" | "openai"
     embedding_model: str = "text-embedding-3-small"   # openai provider 的模型 id（维度由模型决定）
@@ -268,6 +269,9 @@ def apply_memory_env(cfg: "NovelForgeConfig") -> None:
     i = _env_bounded_int("NOVELFORGE_EMBEDDING_DIM", 1, 8192)
     if i is not None:
         cfg.memory.embedding_dim = i
+    i = _env_bounded_int("NOVELFORGE_EMBEDDING_BATCH_SIZE", 1, 2048)
+    if i is not None:
+        cfg.memory.embedding_batch_size = i
 
 
 def apply_runtime_env(cfg: "NovelForgeConfig") -> None:

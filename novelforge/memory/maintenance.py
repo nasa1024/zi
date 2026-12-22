@@ -226,19 +226,16 @@ def rebuild_memory(
         rows = conn.execute(
             "SELECT id, chapter, summary, scene_text FROM l2_scenes ORDER BY chapter, scene_seq"
         ).fetchall()
+        items = [
+            (row["id"], row["chapter"], row["summary"] or row["scene_text"])
+            for row in rows
+        ]
         indexed = 0
         try:
             conn.execute("SAVEPOINT rebuild_scene_vectors")
-            for row in rows:
-                metadata = store.upsert(
-                    row["id"], row["chapter"], row["summary"] or row["scene_text"]
-                )
-                conn.execute(
-                    "UPDATE l2_scenes SET embedding_model=?, embedding_dim=?,"
-                    " embedding_version=?, indexed_at=datetime('now') WHERE id=?",
-                    (metadata["model"], metadata["dim"], metadata["version"], row["id"]),
-                )
-                indexed += 1
+            indexed = store.upsert_batch(
+                items, batch_size=cfg.memory.embedding_batch_size
+            )
             conn.execute(
                 "DELETE FROM scene_vec WHERE scene_id NOT IN (SELECT id FROM l2_scenes)"
             )

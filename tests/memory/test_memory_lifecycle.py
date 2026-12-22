@@ -368,3 +368,213 @@ def test_memory_health_counts_only_current_vectors_and_reports_orphans(tmp_path)
         assert details["vector_coverage_pct"] == 0.0
     finally:
         conn.close()
+
+
+def test_rebuild_memory_batches_embeddings_and_avoids_duplicate_l2_updates(
+    tmp_path, monkeypatch,
+):
+    from novelforge.config import NovelForgeConfig
+    from novelforge.memory.maintenance import rebuild_memory
+    import novelforge.memory.maintenance as maintenance_mod
+
+    db = tmp_path / "batch_rebuild" / "novel.db"
+    db.parent.mkdir()
+    conn = init_db(db)
+    try:
+        for i in range(10):
+            conn.execute(
+                "INSERT INTO l2_scenes(id, chapter, scene_seq, scene_text, summary)"
+                " VALUES(?,?,?,?,?)",
+                (f"l2_{i}", i // 2 + 1, i % 2, f"正文 {i}", f"摘要 {i}"),
+            )
+        conn.execute(
+            "INSERT INTO scene_vec(scene_id, chapter, dim, vec_json, model, version)"
+            " VALUES('orphan_scene', 1, 3, '[1,0,0]', 'old', 'v0')"
+        )
+        conn.commit()
+
+        class BatchCountingEmbedder:
+            name = "batched"
+            version = "v1"
+            dim = 3
+
+            def __init__(self):
+                self.batch_sizes: list[int] = []
+
+            def embed(self, texts):
+                self.batch_sizes.append(len(texts))
+                return [[1.0, 0.0, 0.0] for _ in texts]
+
+        embedder = BatchCountingEmbedder()
+        monkeypatch.setattr(maintenance_mod, "build_embedder", lambda *a, **k: embedder)
+
+        sql_counts = {"vec_upserts": 0, "l2_updates": 0}
+
+        def _trace(sql: str) -> None:
+            upper = sql.lstrip().upper()
+            if upper.startswith("INSERT INTO SCENE_VEC"):
+                sql_counts["vec_upserts"] += 1
+            elif upper.startswith("UPDATE L2_SCENES"):
+                sql_counts["l2_updates"] += 1
+
+        cfg = NovelForgeConfig(db_path=str(db))
+        cfg.recall.enable_vector = True
+        cfg.memory.embedding_batch_size = 4
+
+        conn.set_trace_callback(_trace)
+        try:
+            result = rebuild_memory(
+                conn, cfg,
+                rebuild_l0=False, rebuild_l1=False, rebuild_l2=False,
+                rebuild_vectors=True,
+            )
+        finally:
+            conn.set_trace_callback(None)
+
+        assert result["vectors"]["indexed"] == 10
+        assert embedder.batch_sizes == [4, 4, 2]
+        assert sql_counts["vec_upserts"] == 10
+        assert sql_counts["l2_updates"] == 10
+        details = result["health"]["layers"]["l2"]["details"]
+        assert details["vectors"] == 10
+        assert details["stale_vectors"] == 0
+        assert details["orphan_vectors"] == 0
+        assert details["vector_coverage_pct"] == 100.0
+    finally:
+        conn.close()
+
+
+def test_rebuild_memory_rolls_back_first_chunk_when_second_chunk_fails(
+    tmp_path, monkeypatch,
+):
+    from novelforge.config import NovelForgeConfig
+    from novelforge.memory.maintenance import rebuild_memory
+    import novelforge.memory.maintenance as maintenance_mod
+
+    db = tmp_path / "batch_rollback" / "novel.db"
+    db.parent.mkdir()
+    conn = init_db(db)
+    try:
+        for i in range(6):
+            conn.execute(
+                "INSERT INTO l2_scenes(id, chapter, scene_seq, scene_text, summary)"
+                " VALUES(?,?,?,?,?)",
+                (f"l2_{i}", i + 1, 0, f"场景正文 {i}", f"场景摘要 {i}"),
+            )
+        conn.commit()
+
+        class GoodEmbedder:
+            name = "good"
+            version = "v1"
+            dim = 3
+
+            def embed(self, texts):
+                return [[1.0, 0.0, 0.0] for _ in texts]
+
+        cfg = NovelForgeConfig(db_path=str(db))
+        cfg.recall.enable_vector = True
+        cfg.memory.embedding_batch_size = 4
+
+        monkeypatch.setattr(maintenance_mod, "build_embedder", lambda *a, **k: GoodEmbedder())
+        first = rebuild_memory(
+            conn, cfg,
+            rebuild_l0=False, rebuild_l1=False, rebuild_l2=False,
+            rebuild_vectors=True,
+        )
+        assert first["vectors"]["indexed"] == 6
+
+        before_vecs = [
+            dict(r) for r in conn.execute(
+                "SELECT scene_id, vec_json, model, version FROM scene_vec ORDER BY scene_id"
+            ).fetchall()
+        ]
+        before_meta = [
+            dict(r) for r in conn.execute(
+                "SELECT id, embedding_model, embedding_dim, embedding_version, indexed_at"
+                " FROM l2_scenes ORDER BY id"
+            ).fetchall()
+        ]
+
+        class FailOnSecondChunkEmbedder:
+            name = "next-model"
+            version = "v2"
+            dim = 3
+
+            def __init__(self):
+                self.calls = 0
+
+            def embed(self, texts):
+                self.calls += 1
+                if self.calls == 2:
+                    raise RuntimeError("second chunk failed")
+                return [[0.0, 1.0, 0.0] for _ in texts]
+
+        flaky = FailOnSecondChunkEmbedder()
+        monkeypatch.setattr(maintenance_mod, "build_embedder", lambda *a, **k: flaky)
+
+        with pytest.raises(RuntimeError, match="second chunk failed"):
+            rebuild_memory(
+                conn, cfg,
+                rebuild_l0=False, rebuild_l1=False, rebuild_l2=False,
+                rebuild_vectors=True,
+            )
+
+        assert flaky.calls == 2
+        after_vecs = [
+            dict(r) for r in conn.execute(
+                "SELECT scene_id, vec_json, model, version FROM scene_vec ORDER BY scene_id"
+            ).fetchall()
+        ]
+        after_meta = [
+            dict(r) for r in conn.execute(
+                "SELECT id, embedding_model, embedding_dim, embedding_version, indexed_at"
+                " FROM l2_scenes ORDER BY id"
+            ).fetchall()
+        ]
+        assert after_vecs == before_vecs
+        assert after_meta == before_meta
+    finally:
+        conn.close()
+
+
+def test_aggregate_chapter_scenes_updates_l2_embedding_metadata_once_per_scene(tmp_path):
+    from novelforge.memory.embedding import HashEmbedder
+    from novelforge.memory.l2_aggregate import aggregate_chapter_scenes
+
+    db = tmp_path / "l2_dedup" / "novel.db"
+    db.parent.mkdir()
+    conn = init_db(db)
+    try:
+        draft = "第一幕：林枫踏入青云山门，与守山弟子交手。\n***\n第二幕：长老现身赐予玄铁令。"
+        assert _persist_draft(conn, draft, 1, "p", str(db))
+
+        meta_updates = 0
+
+        def _trace(sql: str) -> None:
+            nonlocal meta_updates
+            upper = sql.lstrip().upper()
+            if upper.startswith("UPDATE L2_SCENES SET EMBEDDING_MODEL="):
+                meta_updates += 1
+
+        conn.set_trace_callback(_trace)
+        try:
+            count = aggregate_chapter_scenes(
+                conn, None, 1, draft, embedder=HashEmbedder(dim=64),
+            )
+        finally:
+            conn.set_trace_callback(None)
+
+        assert count == 2
+        assert meta_updates == 2
+        rows = conn.execute(
+            "SELECT embedding_model, embedding_dim, embedding_version, indexed_at"
+            " FROM l2_scenes ORDER BY scene_seq"
+        ).fetchall()
+        assert len(rows) == 2
+        for r in rows:
+            assert r["embedding_model"] == "hash"
+            assert r["embedding_dim"] == 64
+            assert r["embedding_version"] == "v1"
+            assert r["indexed_at"]
+    finally:
+        conn.close()
