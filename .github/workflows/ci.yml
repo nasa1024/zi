@@ -15,11 +15,12 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v5
+      - uses: actions/setup-python@v5
         with:
-          enable-cache: true
-      - run: uv sync --locked --all-groups --python 3.13
-      - run: uv run pytest -q
+          python-version: "3.13"
+          cache: pip
+      - run: pip install -r requirements.txt pytest httpx
+      - run: python -m pytest -q
 
   frontend:
     name: Frontend checks

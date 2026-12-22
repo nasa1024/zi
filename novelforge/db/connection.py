@@ -168,9 +168,15 @@ def index_draft_fts(
     draft_id: str,
     chapter: int,
     text: str,
+    *,
+    tokenizer_context: tuple[str, tuple[str, ...]] | None = None,
 ) -> int:
     """把一章最新 L0 正文写入 drafts_fts；调用方控制事务。"""
-    language, terms = project_tokenizer_context(conn)
+    language, terms = (
+        project_tokenizer_context(conn)
+        if tokenizer_context is None
+        else tokenizer_context
+    )
     # Recall 只应看到当前修订，换稿时移除同章旧版本索引，避免过期内容混入。
     conn.execute("DELETE FROM drafts_fts WHERE chapter_no=?", (chapter,))
     count = 0
@@ -199,6 +205,7 @@ def rebuild_drafts_fts(conn: sqlite3.Connection) -> dict[str, int]:
     """从每章最新 L0 文件全量重建 drafts_fts。"""
     from .l0 import load_draft_text_by_id
 
+    tokenizer_context = project_tokenizer_context(conn)
     conn.execute("DELETE FROM drafts_fts")
     try:
         conn.execute("UPDATE draft_index SET fts_indexed_at=NULL")
@@ -217,7 +224,13 @@ def rebuild_drafts_fts(conn: sqlite3.Connection) -> dict[str, int]:
         if text is None:
             missing += 1
             continue
-        chunks += index_draft_fts(conn, row["id"], row["chapter"], text)
+        chunks += index_draft_fts(
+            conn,
+            row["id"],
+            row["chapter"],
+            text,
+            tokenizer_context=tokenizer_context,
+        )
         drafts += 1
     conn.commit()
     return {"drafts": drafts, "chunks": chunks, "missing_files": missing}
