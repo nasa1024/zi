@@ -116,6 +116,102 @@ class TestSceneVectorStore:
         store = SceneVectorStore(conn, emb)
         assert store.search("任意查询", as_of=99, limit=5) == []
 
+    def test_upsert_batch_chunks_and_updates_scene_metadata(self, conn):
+        class RecordingEmbedder:
+            name = "rec"
+            version = "v2"
+            dim = 4
+
+            def __init__(self):
+                self.batch_sizes: list[int] = []
+
+            def embed(self, texts: list[str]) -> list[list[float]]:
+                self.batch_sizes.append(len(texts))
+                return [[float(i + 1), 0.5, 0.25, 0.125] for i, _ in enumerate(texts)]
+
+        emb = RecordingEmbedder()
+        store = SceneVectorStore(conn, emb)
+        items = []
+        for i in range(10):
+            sid = f"l2_batch_{i}"
+            chapter = i // 2 + 1
+            text = f"批量场景内容 {i}"
+            _seed_scene(conn, sid, chapter, i % 2, text)
+            items.append((sid, chapter, text))
+
+        count = store.upsert_batch(items, batch_size=4)
+        conn.commit()
+
+        assert count == 10
+        assert emb.batch_sizes == [4, 4, 2]
+        assert conn.execute("SELECT COUNT(*) FROM scene_vec").fetchone()[0] == 10
+        vec_rows = conn.execute(
+            "SELECT scene_id, content_hash FROM scene_vec ORDER BY scene_id"
+        ).fetchall()
+        assert {r["scene_id"]: r["content_hash"] for r in vec_rows} == {
+            sid: scene_content_hash(text) for sid, _, text in items
+        }
+        meta_rows = conn.execute(
+            "SELECT embedding_model, embedding_dim, embedding_version, indexed_at"
+            " FROM l2_scenes"
+        ).fetchall()
+        assert len(meta_rows) == 10
+        for r in meta_rows:
+            assert r["embedding_model"] == "rec"
+            assert r["embedding_dim"] == 4
+            assert r["embedding_version"] == "v2"
+            assert r["indexed_at"]
+
+    def test_upsert_batch_empty_input_is_noop(self, conn):
+        class NeverCallEmbedder:
+            name = "never"
+            version = "v1"
+            dim = 4
+
+            def embed(self, texts: list[str]) -> list[list[float]]:
+                raise AssertionError("embed() should not be called for empty input")
+
+        store = SceneVectorStore(conn, NeverCallEmbedder())
+        assert store.upsert_batch([], batch_size=4) == 0
+
+    @pytest.mark.parametrize("bad_size", [0, -1, True])
+    def test_upsert_batch_rejects_invalid_batch_size(self, conn, bad_size):
+        store = SceneVectorStore(conn, HashEmbedder(dim=16))
+        with pytest.raises(ValueError, match="batch_size"):
+            store.upsert_batch([("l2_a", 1, "文本")], batch_size=bad_size)
+
+    def test_upsert_batch_rejects_mismatched_vector_count(self, conn):
+        class ShortEmbedder:
+            name = "short"
+            version = "v1"
+            dim = 3
+
+            def embed(self, texts: list[str]) -> list[list[float]]:
+                return [[1.0, 0.0, 0.0]]  # fewer than len(texts)
+
+        _seed_scene(conn, "l2_1", 1, 0, "场景1")
+        _seed_scene(conn, "l2_2", 1, 1, "场景2")
+        store = SceneVectorStore(conn, ShortEmbedder())
+        with pytest.raises(ValueError, match="数量不匹配"):
+            store.upsert_batch([("l2_1", 1, "场景1"), ("l2_2", 1, "场景2")], batch_size=4)
+        assert conn.execute("SELECT COUNT(*) FROM scene_vec").fetchone()[0] == 0
+
+    def test_upsert_batch_rejects_empty_vector(self, conn):
+        class EmptyVecEmbedder:
+            name = "empty"
+            version = "v1"
+            dim = 3
+
+            def embed(self, texts: list[str]) -> list[list[float]]:
+                return [[1.0, 0.0, 0.0], []]
+
+        _seed_scene(conn, "l2_1", 1, 0, "场景1")
+        _seed_scene(conn, "l2_2", 1, 1, "场景2")
+        store = SceneVectorStore(conn, EmptyVecEmbedder())
+        with pytest.raises(ValueError, match="空向量"):
+            store.upsert_batch([("l2_1", 1, "场景1"), ("l2_2", 1, "场景2")], batch_size=4)
+        assert conn.execute("SELECT COUNT(*) FROM scene_vec").fetchone()[0] == 0
+
     def test_upsert_stores_deterministic_content_hash(self, conn):
         emb = HashEmbedder(dim=64)
         store = SceneVectorStore(conn, emb)

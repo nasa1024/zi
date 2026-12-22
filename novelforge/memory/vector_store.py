@@ -9,12 +9,28 @@ scene_vec 表契约与调用方签名保持不变。
 """
 from __future__ import annotations
 
+from collections.abc import Iterable
 import hashlib
 import json
 import sqlite3
 from typing import Sequence
 
 from .embedding import Embedder, cosine
+
+_UPSERT_SCENE_VEC_SQL = (
+    "INSERT INTO scene_vec(scene_id, chapter, dim, vec_json, model, version, content_hash)"
+    " VALUES(?,?,?,?,?,?,?)"
+    " ON CONFLICT(scene_id) DO UPDATE SET"
+    "   chapter=excluded.chapter, dim=excluded.dim, vec_json=excluded.vec_json,"
+    "   model=excluded.model, version=excluded.version,"
+    "   content_hash=excluded.content_hash,"
+    "   created_at=datetime('now')"
+)
+
+_UPDATE_SCENE_META_SQL = (
+    "UPDATE l2_scenes SET embedding_model=?, embedding_dim=?,"
+    " embedding_version=?, indexed_at=datetime('now') WHERE id=?"
+)
 
 
 def scene_content_hash(text: str) -> str:
@@ -69,22 +85,50 @@ class SceneVectorStore:
                 content_hash,
             ))
             scene_params.append((model, dim, version, scene_id))
-        self._conn.executemany(
-            "INSERT INTO scene_vec(scene_id, chapter, dim, vec_json, model, version, content_hash)"
-            " VALUES(?,?,?,?,?,?,?)"
-            " ON CONFLICT(scene_id) DO UPDATE SET"
-            "   chapter=excluded.chapter, dim=excluded.dim, vec_json=excluded.vec_json,"
-            "   model=excluded.model, version=excluded.version,"
-            "   content_hash=excluded.content_hash,"
-            "   created_at=datetime('now')",
-            vec_params,
-        )
-        self._conn.executemany(
-            "UPDATE l2_scenes SET embedding_model=?, embedding_dim=?,"
-            " embedding_version=?, indexed_at=datetime('now') WHERE id=?",
-            scene_params,
-        )
+        self._conn.executemany(_UPSERT_SCENE_VEC_SQL, vec_params)
+        self._conn.executemany(_UPDATE_SCENE_META_SQL, scene_params)
         return len(items)
+
+    def upsert_batch(
+        self,
+        items: Iterable[tuple[str, int, str]],
+        *,
+        batch_size: int = 64,
+    ) -> int:
+        """分批为多个场景写入/更新 embedding 与元数据（在调用方事务内执行）。
+
+        Parameters
+        ----------
+        items:
+            ``(scene_id, chapter, text)`` 三元组序列。
+        batch_size:
+            每批传给 ``embedder.embed()`` 的最大条数，须为正整数。
+
+        Returns
+        -------
+        实际写入的场景总数。
+        """
+        if isinstance(batch_size, bool) or batch_size <= 0:
+            raise ValueError("batch_size 必须为正整数")
+        records = list(items)
+        if not records:
+            return 0
+
+        indexed = 0
+        for start in range(0, len(records), batch_size):
+            chunk = records[start : start + batch_size]
+            texts = [text for _, _, text in chunk]
+            vecs = self._emb.embed(texts)
+            if len(vecs) != len(chunk):
+                raise ValueError(
+                    f"embedding 返回数量不匹配：期望 {len(chunk)}，实际 {len(vecs)}"
+                )
+            precomputed = [
+                (scene_id, chapter, scene_content_hash(text), vec)
+                for (scene_id, chapter, text), vec in zip(chunk, vecs)
+            ]
+            indexed += self.upsert_precomputed_batch(precomputed)
+        return indexed
 
     def search(self, query: str, as_of: int, limit: int = 8) -> list[tuple[str, float]]:
         """返回 [(scene_id, cosine_score), ...]，按分数降序，最多 limit 条。
