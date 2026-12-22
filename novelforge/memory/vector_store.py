@@ -9,10 +9,17 @@ scene_vec 表契约与调用方签名保持不变。
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import sqlite3
+from typing import Sequence
 
 from .embedding import Embedder, cosine
+
+
+def scene_content_hash(text: str) -> str:
+    """计算场景文本的确定性 SHA-256 内容哈希，用于增量跳过未变更场景。"""
+    return hashlib.sha256((text or "").encode("utf-8")).hexdigest()
 
 
 class SceneVectorStore:
@@ -28,22 +35,56 @@ class SceneVectorStore:
         dim = len(vec)
         if dim <= 0:
             raise ValueError("embedding 返回空向量")
-        self._conn.execute(
-            "INSERT INTO scene_vec(scene_id, chapter, dim, vec_json, model, version)"
-            " VALUES(?,?,?,?,?,?)"
+        content_hash = scene_content_hash(text)
+        self.upsert_precomputed_batch([(scene_id, chapter, content_hash, vec)])
+        return {
+            "dim": dim,
+            "model": self._emb.name,
+            "version": self._emb.version,
+            "content_hash": content_hash,
+        }
+
+    def upsert_precomputed_batch(
+        self,
+        items: Sequence[tuple[str, int, str, Sequence[float]]],
+    ) -> int:
+        """批量落库已算好的场景向量与元数据（单连接、单线程，无重复 UPDATE）。"""
+        if not items:
+            return 0
+        vec_params: list[tuple[object, ...]] = []
+        scene_params: list[tuple[object, ...]] = []
+        model = self._emb.name
+        version = self._emb.version
+        for scene_id, chapter, content_hash, vec in items:
+            dim = len(vec)
+            if dim <= 0:
+                raise ValueError("embedding 返回空向量")
+            vec_params.append((
+                scene_id,
+                chapter,
+                dim,
+                json.dumps(list(vec)),
+                model,
+                version,
+                content_hash,
+            ))
+            scene_params.append((model, dim, version, scene_id))
+        self._conn.executemany(
+            "INSERT INTO scene_vec(scene_id, chapter, dim, vec_json, model, version, content_hash)"
+            " VALUES(?,?,?,?,?,?,?)"
             " ON CONFLICT(scene_id) DO UPDATE SET"
             "   chapter=excluded.chapter, dim=excluded.dim, vec_json=excluded.vec_json,"
             "   model=excluded.model, version=excluded.version,"
+            "   content_hash=excluded.content_hash,"
             "   created_at=datetime('now')",
-            (scene_id, chapter, dim, json.dumps(vec),
-             self._emb.name, self._emb.version),
+            vec_params,
         )
-        self._conn.execute(
+        self._conn.executemany(
             "UPDATE l2_scenes SET embedding_model=?, embedding_dim=?,"
             " embedding_version=?, indexed_at=datetime('now') WHERE id=?",
-            (self._emb.name, dim, self._emb.version, scene_id),
+            scene_params,
         )
-        return {"dim": dim, "model": self._emb.name, "version": self._emb.version}
+        return len(items)
 
     def search(self, query: str, as_of: int, limit: int = 8) -> list[tuple[str, float]]:
         """返回 [(scene_id, cosine_score), ...]，按分数降序，最多 limit 条。

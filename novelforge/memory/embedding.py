@@ -11,6 +11,7 @@ from __future__ import annotations
 import hashlib
 import math
 import re
+import threading
 from typing import Protocol, runtime_checkable
 
 # CJK 汉字区间 + ASCII 词
@@ -127,15 +128,18 @@ class OpenAIEmbedder:
         self._client = client         # 测试可注入；否则首次 embed 时惰性构造
         self._base_url = base_url
         self._api_key = api_key
+        self._lock = threading.Lock()
 
     def _ensure_client(self):
         """惰性构造 openai client：构造 embedder 不触发 import，仅实际 embed 才需要。"""
         if self._client is None:
-            try:
-                from openai import OpenAI
-            except ImportError as e:  # pragma: no cover
-                raise ImportError("openai 包未安装。运行: pip install openai>=1.0") from e
-            self._client = OpenAI(api_key=self._api_key or "placeholder", base_url=self._base_url)
+            with self._lock:
+                if self._client is None:
+                    try:
+                        from openai import OpenAI
+                    except ImportError as e:  # pragma: no cover
+                        raise ImportError("openai 包未安装。运行: pip install openai>=1.0") from e
+                    self._client = OpenAI(api_key=self._api_key or "placeholder", base_url=self._base_url)
         return self._client
 
     @property
@@ -148,7 +152,9 @@ class OpenAIEmbedder:
         resp = self._ensure_client().embeddings.create(model=self.model, input=list(texts))
         vecs = [list(d.embedding) for d in resp.data]
         if vecs and not self._dim:
-            self._dim = len(vecs[0])
+            with self._lock:
+                if not self._dim:
+                    self._dim = len(vecs[0])
         return vecs
 
 

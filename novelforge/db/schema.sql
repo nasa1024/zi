@@ -591,13 +591,14 @@ CREATE INDEX IF NOT EXISTS idx_l2_chapter ON l2_scenes(chapter, scene_seq);
 -- scene_vec：L2 场景摘要的向量召回回退存储（v15，§06.4.3）。
 -- sqlite-vec(vec0) 为可选快路；未装时用本表 + 暴力余弦。embedding 以 JSON 数组存。
 CREATE TABLE IF NOT EXISTS scene_vec (
-    scene_id    TEXT PRIMARY KEY,           -- = l2_scenes.id
-    chapter     INTEGER NOT NULL,
-    dim         INTEGER NOT NULL,
-    vec_json    TEXT NOT NULL,
-    model       TEXT,
-    version     TEXT,
-    created_at  TEXT NOT NULL DEFAULT (datetime('now'))
+    scene_id     TEXT PRIMARY KEY,          -- = l2_scenes.id
+    chapter      INTEGER NOT NULL,
+    dim          INTEGER NOT NULL,
+    vec_json     TEXT NOT NULL,
+    model        TEXT,
+    version      TEXT,
+    content_hash TEXT,
+    created_at   TEXT NOT NULL DEFAULT (datetime('now'))
 );
 CREATE INDEX IF NOT EXISTS idx_scene_vec_chapter ON scene_vec(chapter);
 

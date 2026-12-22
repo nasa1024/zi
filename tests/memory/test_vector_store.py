@@ -8,7 +8,7 @@ import pytest
 
 from novelforge.db.connection import connect, init_db_from_conn
 from novelforge.memory.embedding import HashEmbedder
-from novelforge.memory.vector_store import SceneVectorStore
+from novelforge.memory.vector_store import SceneVectorStore, scene_content_hash
 
 
 @pytest.fixture
@@ -115,3 +115,44 @@ class TestSceneVectorStore:
         emb = HashEmbedder(dim=64)
         store = SceneVectorStore(conn, emb)
         assert store.search("任意查询", as_of=99, limit=5) == []
+
+    def test_upsert_stores_deterministic_content_hash(self, conn):
+        emb = HashEmbedder(dim=64)
+        store = SceneVectorStore(conn, emb)
+        _seed_scene(conn, "l2_h", 1, 0, "叶凡突破仙台境界")
+        meta = store.upsert("l2_h", 1, "叶凡突破仙台境界")
+        expected = scene_content_hash("叶凡突破仙台境界")
+        assert meta["content_hash"] == expected
+        row = conn.execute(
+            "SELECT content_hash FROM scene_vec WHERE scene_id='l2_h'"
+        ).fetchone()
+        assert row["content_hash"] == expected
+
+    def test_upsert_precomputed_batch_writes_vectors_and_scene_metadata(self, conn):
+        emb = HashEmbedder(dim=4)
+        store = SceneVectorStore(conn, emb)
+        _seed_scene(conn, "l2_1", 1, 0, "第一场")
+        _seed_scene(conn, "l2_2", 1, 1, "第二场")
+        written = store.upsert_precomputed_batch([
+            ("l2_1", 1, scene_content_hash("第一场"), [1.0, 0.0, 0.0, 0.0]),
+            ("l2_2", 1, scene_content_hash("第二场"), [0.0, 1.0, 0.0, 0.0]),
+        ])
+        assert written == 2
+        rows = conn.execute(
+            "SELECT s.id, s.embedding_model, s.embedding_dim, s.embedding_version, s.indexed_at,"
+            " v.content_hash, v.dim FROM l2_scenes s JOIN scene_vec v ON v.scene_id=s.id"
+            " ORDER BY s.scene_seq"
+        ).fetchall()
+        assert len(rows) == 2
+        assert rows[0]["content_hash"] == scene_content_hash("第一场")
+        assert rows[1]["content_hash"] == scene_content_hash("第二场")
+        assert all(
+            r["embedding_model"] == "hash"
+            and r["embedding_version"] == "v1"
+            and r["embedding_dim"] == 4
+            and r["indexed_at"]
+            for r in rows
+        )
+
+        with pytest.raises(ValueError, match="空向量"):
+            store.upsert_precomputed_batch([("l2_1", 1, "h", [])])
