@@ -11,7 +11,8 @@ import json
 import re
 import sqlite3
 from dataclasses import dataclass
-from typing import Any, Iterable, Sequence
+from typing import Any
+from collections.abc import Iterable, Sequence
 
 from ..ids import new_id
 from .context import PlanContext

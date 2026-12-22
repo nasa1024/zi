@@ -29,14 +29,14 @@ _AS_OF = (
 def get_world_state(
     as_of_chapter: int,
     conn: sqlite3.Connection,
-    branch_id: Optional[str] = None,
+    branch_id: str | None = None,
 ) -> WorldState:
     """Factory: return a WorldState snapshot lazily backed by *_log tables."""
     return WorldState(as_of=as_of_chapter, conn=conn, branch_id=branch_id)
 
 
 def replay_power(
-    conn: sqlite3.Connection, N: int, branch_id: Optional[str] = None
+    conn: sqlite3.Connection, N: int, branch_id: str | None = None
 ) -> dict:
     """Returns {entity_id: rank_order} — latest power state as of chapter N."""
     branch_sql, branch_params = build_branch_filter(conn, branch_id)
@@ -56,7 +56,7 @@ def replay_power(
 
 
 def replay_knowledge(
-    conn: sqlite3.Connection, N: int, branch_id: Optional[str] = None
+    conn: sqlite3.Connection, N: int, branch_id: str | None = None
 ) -> dict:
     """Returns {knower_entity_id: {secret_key: knowledge_state}} as of chapter N."""
     branch_sql, branch_params = build_branch_filter(conn, branch_id)
@@ -76,7 +76,7 @@ def replay_knowledge(
 
 
 def replay_items(
-    conn: sqlite3.Connection, N: int, branch_id: Optional[str] = None
+    conn: sqlite3.Connection, N: int, branch_id: str | None = None
 ) -> dict:
     """Returns {(owner_entity_id, item_entity_id): quantity} — folded ownership as of N."""
     branch_sql, branch_params = build_branch_filter(conn, branch_id)
@@ -107,7 +107,7 @@ def replay_items(
 
 
 def replay_numeric(
-    conn: sqlite3.Connection, N: int, branch_id: Optional[str] = None
+    conn: sqlite3.Connection, N: int, branch_id: str | None = None
 ) -> dict:
     """Returns {(entity_id, metric_key): {value, unit}} — latest numeric as of N."""
     branch_sql, branch_params = build_branch_filter(conn, branch_id)
@@ -127,7 +127,7 @@ def replay_numeric(
 
 
 def replay_gimmick(
-    conn: sqlite3.Connection, N: int, branch_id: Optional[str] = None
+    conn: sqlite3.Connection, N: int, branch_id: str | None = None
 ) -> dict:
     """Returns {gimmick_name: {id, cooldown, last_use}} as of chapter N."""
     branch_sql, branch_params = build_branch_filter(conn, branch_id)
@@ -160,7 +160,7 @@ def replay_gimmick(
 
 
 def branch_world_snapshot(
-    conn: sqlite3.Connection, as_of_chapter: int, branch_id: Optional[str],
+    conn: sqlite3.Connection, as_of_chapter: int, branch_id: str | None,
 ) -> dict:
     """POST-v15 P1#3：分支沙盒投影的 JSON 可序列化快照。
 
@@ -211,7 +211,7 @@ def branch_world_snapshot(
 def load_timeline(
     conn: sqlite3.Connection,
     N: int | None = None,
-    branch_id: Optional[str] = None,
+    branch_id: str | None = None,
 ) -> list:
     """All canon timeline_events, optionally filtered to chapter <= N."""
     branch_sql, branch_params = build_branch_filter(conn, branch_id)

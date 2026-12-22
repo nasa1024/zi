@@ -22,7 +22,7 @@ from .gateway import LLMGateway
 
 def build_configured_gateway(
     cfg: NovelForgeConfig,
-    ledger: Optional[BudgetLedger] = None,
+    ledger: BudgetLedger | None = None,
 ) -> LLMGateway:
     """Construct a gateway from an already-resolved config.
 
@@ -33,7 +33,7 @@ def build_configured_gateway(
     return llm_factory.build_gateway(cfg, ledger)
 
 
-def resolve_provider_env() -> tuple[Optional[str], Optional[str]]:
+def resolve_provider_env() -> tuple[str | None, str | None]:
     """Resolve ``(provider, api_key)`` from the process env without cross-wiring.
 
     An explicit ``NOVELFORGE_PROVIDER`` is only ever paired with its own key.
@@ -86,7 +86,7 @@ def _apply_tier_model_env(cfg: NovelForgeConfig) -> None:
 
 
 def apply_provider_env(
-    cfg: NovelForgeConfig, *, api_key: Optional[str] = None,
+    cfg: NovelForgeConfig, *, api_key: str | None = None,
 ) -> None:
     """Inject provider, credential, endpoint and tier models from the env.
 
@@ -165,7 +165,7 @@ def build_project_gateway(
     db_path: str,
     conn: sqlite3.Connection | None = None,
     *,
-    ledger: Optional[BudgetLedger] = None,
+    ledger: BudgetLedger | None = None,
     allow_missing: bool = False,
 ) -> LLMGateway | None:
     """Return the one effective gateway for a project.

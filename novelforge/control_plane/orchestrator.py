@@ -7,7 +7,7 @@ from __future__ import annotations
 import json
 import sqlite3
 from dataclasses import dataclass, field
-from typing import Optional
+from typing import Any
 
 from ..config import NovelForgeConfig
 from ..contracts import FactCandidate, RunContext, normalize_proposal_fact_type
@@ -61,16 +61,16 @@ class ChapterOutcome:
     fact_ids_committed: list[str] = field(default_factory=list)
     candidates_queued: list[str] = field(default_factory=list)
     issues: list[dict] = field(default_factory=list)
-    gate: Optional[GateOutcome] = None
-    error: Optional[str] = None
+    gate: GateOutcome | None = None
+    error: str | None = None
     usage_tokens: int = 0
     usage_usd: float = 0.0
     cache_read_tokens: int = 0
-    quality_score: Optional[float] = None
-    quality_dimensions: Optional[dict] = None  # {hook,pacing,character,prose: 0-10}
+    quality_score: float | None = None
+    quality_dimensions: dict | None = None  # {hook,pacing,character,prose: 0-10}
     state_degraded: bool = False   # P1#11: 结算块失败但正文已落袋（连载继续，留修复入口）
-    alignment_report: Optional[dict] = None
-    recommended_plan_action: Optional[str] = None
+    alignment_report: dict | None = None
+    recommended_plan_action: str | None = None
 
     def summary(self) -> str:
         if not self.ok:
@@ -152,8 +152,8 @@ def validate_final_candidate(
     draft_text: str,
     *,
     plan_context=None,
-    proposals: Optional[list[dict]] = None,
-    registry: Optional[SkillRegistry] = None,
+    proposals: list[dict] | None = None,
+    registry: SkillRegistry | None = None,
     score_quality: bool = True,
     judge_tier: str = "mid",
 ) -> dict:
@@ -260,8 +260,8 @@ class Orchestrator:
     def __init__(
         self,
         gateway: LLMGateway,
-        registry: Optional[SkillRegistry] = None,
-        cfg: Optional[NovelForgeConfig] = None,
+        registry: SkillRegistry | None = None,
+        cfg: NovelForgeConfig | None = None,
     ) -> None:
         self._gw = gateway
         self._reg = registry or get_registry()
@@ -286,13 +286,13 @@ class Orchestrator:
         conn: sqlite3.Connection,
         *,
         chapter_goal: str = "",
-        entity_ids: Optional[list[str]] = None,
-        keyword_query: Optional[str] = None,
-        interaction_mode: Optional[str] = None,
+        entity_ids: list[str] | None = None,
+        keyword_query: str | None = None,
+        interaction_mode: str | None = None,
         progress_cb=None,  # Optional[Callable[[str, str, dict], None]]
-        predrafted_text: Optional[str] = None,
-        predrafted_beats: Optional[list[dict]] = None,
-        batch_id: Optional[str] = None,
+        predrafted_text: str | None = None,
+        predrafted_beats: list[dict] | None = None,
+        batch_id: str | None = None,
     ) -> ChapterOutcome:
         """生成并提交一章。
 
@@ -665,7 +665,7 @@ class Orchestrator:
                 hard_blocks = [i for i in all_issues if i.get("severity") == "block"]
 
             # ── 5b. 质量评分 + 软问题润色（M5-⑦，enabled=False 时零额外调用）──
-            quality_score: Optional[float] = None
+            quality_score: float | None = None
             qcfg = getattr(cfg, "quality", None)
             if qcfg is not None and qcfg.enabled and workspace.get("draft_text"):
                 quality_score = self._quality_pass(
@@ -891,7 +891,7 @@ class Orchestrator:
     def _settle_chapter(
         self, skill_ctx: SkillContext, conn: sqlite3.Connection, chapter: int,
         draft_text: str, proposals: list[dict], pacing: PacingController,
-        *, draft_id: Optional[str] = None, progress_cb=None,
+        *, draft_id: str | None = None, progress_cb=None,
         interaction_mode: str = "guided",
     ) -> dict:
         """P1#11（inkos state-degraded）：结算块降级保护——正文已落袋，结算
@@ -1080,7 +1080,7 @@ class Orchestrator:
     def _quality_pass(
         self, ctx: SkillContext, cfg, hard_blocks: list[dict],
         all_issues: list[dict], progress_cb=None,
-    ) -> Optional[float]:
+    ) -> float | None:
         """M5-⑦：质量评分；未过质量门或 craft warn 堆积时做一轮润色，取更优版本。
 
         v22/F4：是否"低质量"统一由 craft.quality_gate.evaluate_quality 判定（默认
@@ -1107,7 +1107,7 @@ class Orchestrator:
         judge_tier = getattr(cfg.candidates, "judge_tier", "mid")
         chapter_goal = ctx.workspace.get("chapter_goal", "")
 
-        def _score(text: str) -> Optional[dict]:
+        def _score(text: str) -> dict | None:
             return score_chapter_detailed(
                 self._gw,
                 judge_tier,
@@ -1120,7 +1120,7 @@ class Orchestrator:
             )
 
         # 多候选模式下评委已给胜者打过分（总分、无维度）
-        score: Optional[float] = None
+        score: float | None = None
         dims: dict = {}
         report = ctx.workspace.get("candidate_report") or {}
         w = report.get("winner")
@@ -1334,8 +1334,8 @@ def gather_recall_pack(
     conn: sqlite3.Connection,
     chapter: int,
     *,
-    entity_ids: Optional[list[str]] = None,
-    keyword_query: Optional[str] = None,
+    entity_ids: list[str] | None = None,
+    keyword_query: str | None = None,
     chapter_goal: str = "",
 ):
     """as_of(chapter-1) 的召回包。单章流程与多章连写（v22/F6）共用，保证两者
@@ -1483,7 +1483,7 @@ def _apply_dedup(
     return keep
 
 
-def _resolve_entity(ref: str, conn: sqlite3.Connection) -> Optional[str]:
+def _resolve_entity(ref: str, conn: sqlite3.Connection) -> str | None:
     row = conn.execute(
         "SELECT id FROM entities WHERE id=? OR canonical_name=? LIMIT 1", (ref, ref)
     ).fetchone()
@@ -1496,9 +1496,9 @@ def _begin_pipeline_run(
     project_id: str,
     run_id: str,
     *,
-    writing_profile: Optional[dict] = None,
-    model_id: Optional[str] = None,
-    batch_id: Optional[str] = None,
+    writing_profile: dict | None = None,
+    model_id: str | None = None,
+    batch_id: str | None = None,
 ) -> None:
     """在 pipeline_run 表插入 'running' 行（F6 状态机开始）。
 
@@ -1538,11 +1538,11 @@ def _begin_pipeline_run(
 
 
 def _complete_pipeline_run(
-    conn: sqlite3.Connection, run_id: str, draft_id: Optional[str],
-    detail: Optional[dict] = None,
-    quality_score: Optional[float] = None,
-    tokens_spent: Optional[int] = None,
-    usd_spent: Optional[float] = None,
+    conn: sqlite3.Connection, run_id: str, draft_id: str | None,
+    detail: dict | None = None,
+    quality_score: float | None = None,
+    tokens_spent: int | None = None,
+    usd_spent: float | None = None,
 ) -> None:
     """将 pipeline_run 行更新为 'completed'（F6 状态机结束）。detail=候选择优报告等明细。"""
     try:
@@ -1563,7 +1563,7 @@ def _fail_pipeline_run(
     conn: sqlite3.Connection,
     run_id: str,
     reason: str,
-    detail: Optional[dict] = None,
+    detail: dict | None = None,
 ) -> None:
     """Close a run rejected before draft durability using the legacy state enum."""
     try:
@@ -1638,7 +1638,7 @@ def _record_patch_stats(workspace: dict, kind: str, result, n_patches: int) -> N
     s["failed"] += result.failed
 
 
-def _volume_progress(conn: sqlite3.Connection, chapter: int) -> Optional[float]:
+def _volume_progress(conn: sqlite3.Connection, chapter: int) -> float | None:
     """章节在所属卷中的进度 [0,1]；无卷信息或卷未闭区间时返回 None。"""
     try:
         row = conn.execute(
@@ -1749,7 +1749,7 @@ def _is_volume_end(conn: sqlite3.Connection, chapter: int) -> bool:
         return False
 
 
-def _load_chapter_text(conn: sqlite3.Connection, chapter: int) -> Optional[str]:
+def _load_chapter_text(conn: sqlite3.Connection, chapter: int) -> str | None:
     """从 draft_index 最新修订的 L0 文件读回该章正文（读不到返回 None）。"""
     from ..db.l0 import load_latest_draft_text
 
@@ -1879,7 +1879,7 @@ def _update_global_synopsis(
     conn: sqlite3.Connection,
     gateway,
     *,
-    as_of_chapter: Optional[int] = None,
+    as_of_chapter: int | None = None,
 ) -> None:
     """M2-② 第三层：把各卷滚动摘要 + 近期章摘要压成 ≤400 字全书梗概，存 meta_kv。"""
     from .llm.provider import Message
@@ -1951,8 +1951,8 @@ def _persist_draft(
     db_path: str = "novel.db",
     *,
     expected_base_revision_id: Any = _NO_BASE_REVISION_CHECK,
-    writing_profile: Optional[dict] = None,
-) -> Optional[str]:
+    writing_profile: dict | None = None,
+) -> str | None:
     """原子写入 L0 草稿文件并在 draft_index 登记（F7）。
 
     流程：

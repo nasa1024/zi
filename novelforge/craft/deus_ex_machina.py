@@ -38,7 +38,8 @@ import re
 import sqlite3
 from collections.abc import Mapping
 from dataclasses import dataclass, field
-from typing import Any, Iterable, Optional
+from typing import Any, Optional
+from collections.abc import Iterable
 
 from ..contracts import canonical_fact_type
 
@@ -206,16 +207,16 @@ class _Entity:
     name: str
     names: tuple[str, ...]
     entity_type: str = ""            # 空 = 由提案派生、类型未知
-    entity_id: Optional[str] = None
-    first_appear_chapter: Optional[int] = None
+    entity_id: str | None = None
+    first_appear_chapter: int | None = None
 
 
 @dataclass
 class _Gimmick:
     name: str
     names: tuple[str, ...]
-    gimmick_id: Optional[str] = None
-    valid_from: Optional[int] = None
+    gimmick_id: str | None = None
+    valid_from: int | None = None
     cost: Any = None
     defining_fact_ids: tuple[str, ...] = ()
     proposed_rule: bool = False      # 本章有 gimmick_rule 提案
@@ -232,7 +233,7 @@ class _Gimmick:
 class _Use:
     """一条 gimmick_use 提案：是否付了代价、evidence 在正文中的位置（定位不到为 None）。"""
     paid_cost: bool
-    span: Optional[tuple[int, int]]
+    span: tuple[int, int] | None
 
 
 Region = tuple[int, int]
@@ -289,7 +290,7 @@ def craft_checks(ctx: Any) -> list[dict]:
 class _Guard:
     def __init__(
         self,
-        conn: Optional[sqlite3.Connection],
+        conn: sqlite3.Connection | None,
         chapter: int,
         draft: str,
         english: bool,
@@ -340,9 +341,9 @@ class _Guard:
         return self._mentions[name]
 
     def first_mention(
-        self, names: Iterable[str], regions: Optional[list[Region]] = None,
-    ) -> Optional[Region]:
-        best: Optional[Region] = None
+        self, names: Iterable[str], regions: list[Region] | None = None,
+    ) -> Region | None:
+        best: Region | None = None
         for name in names:
             for pos in self.mentions(name):
                 if regions is not None and not _in_regions(pos, regions):
@@ -352,7 +353,7 @@ class _Guard:
                 break
         return best
 
-    def span(self, loc: Optional[Region]) -> str:
+    def span(self, loc: Region | None) -> str:
         if loc is None:
             return ""
         return _sentence(self.draft, loc[0], loc[1], self.english)
@@ -367,7 +368,7 @@ class _Guard:
             ))
         return out
 
-    def usage(self, gimmick: _Gimmick) -> tuple[bool, Optional[Region]]:
+    def usage(self, gimmick: _Gimmick) -> tuple[bool, Region | None]:
         """本章是否"用"了该金手指：gimmick_use 提案，或"名字 + 未被否定的使用动词"同句。"""
         uses = self.uses(gimmick)
         if uses:
@@ -379,7 +380,7 @@ class _Guard:
                     return True, (pos, pos + len(name))
         return False, None
 
-    def climax_use(self, gimmick: _Gimmick, regions: list[Region]) -> tuple[Optional[Region], bool]:
+    def climax_use(self, gimmick: _Gimmick, regions: list[Region]) -> tuple[Region | None, bool]:
         """高潮段里的该金手指：(位置, True)=动用；(位置, False)=仅提及；(None, False)=不在高潮段。
 
         动用：gimmick_use 提案的 evidence 落在高潮段；或高潮段里"名字 + 未被否定的使用动词"
@@ -408,7 +409,7 @@ class _Guard:
 
     # ― 判定 ―
 
-    def entity_new(self, entity: _Entity) -> Optional[bool]:
+    def entity_new(self, entity: _Entity) -> bool | None:
         """True=本章首次出现；False=此前已出现；None=无法判断（静默）。"""
         first = entity.first_appear_chapter
         if first is not None and first < self.chapter:
@@ -424,7 +425,7 @@ class _Guard:
             return None
         return True
 
-    def gimmick_undemonstrated(self, gimmick: _Gimmick) -> Optional[bool]:
+    def gimmick_undemonstrated(self, gimmick: _Gimmick) -> bool | None:
         """True=此前从未展示/使用；False=有展示；None=无法判断（静默）。"""
         if gimmick.gimmick_id and self.history.gimmick_used_before(gimmick.gimmick_id):
             return False
@@ -503,7 +504,7 @@ class _Guard:
     # ― c) 代价未付 ―
 
     def check_unpaid_cost(self) -> list[dict]:
-        hits: list[tuple[int, str, Optional[Region], list[str]]] = []
+        hits: list[tuple[int, str, Region | None, list[str]]] = []
         for gimmick in self.gimmicks:
             if not _non_empty(gimmick.cost):
                 continue
@@ -527,7 +528,7 @@ class _Guard:
 
     def check_late_newcomer(
         self, progress: float, threshold: float, flagged: set[str],
-        hook_start: Optional[int] = None,
+        hook_start: int | None = None,
     ) -> list[dict]:
         """``hook_start``：章末钩子段起点。首次出现在钩子段里的新人/新设定是给下一卷/下一章
         埋的钩子（"山顶上，一道黑影缓缓现身"），连载正是这样收尾，不报。"""
@@ -559,9 +560,9 @@ class _Guard:
 
     # ― e) 新增能力 vs 旧能力新用法 ―
 
-    def check_ability_ratio(self, span: tuple[int, Optional[int]]) -> list[dict]:
+    def check_ability_ratio(self, span: tuple[int, int | None]) -> list[dict]:
         start = span[0]
-        chapter_new: list[tuple[int, str, Optional[Region]]] = []
+        chapter_new: list[tuple[int, str, Region | None]] = []
         earlier_new = 0
         old: list[_Gimmick] = []
         for gimmick in self.gimmicks:
@@ -657,14 +658,14 @@ def _build_entities(entity_rows, alias_rows, proposals, gimmick_names) -> list[_
 # ── 历史证据（只读 SQL；任何 sqlite 错误都退化为"无证据/无法判断"）────────────
 
 class _History:
-    def __init__(self, conn: Optional[sqlite3.Connection], chapter: int, english: bool) -> None:
+    def __init__(self, conn: sqlite3.Connection | None, chapter: int, english: bool) -> None:
         self.conn = conn
         self.chapter = chapter
         self.english = english
-        self._text_available: Optional[bool] = None
-        self._text_cache: dict[str, Optional[bool]] = {}
+        self._text_available: bool | None = None
+        self._text_cache: dict[str, bool | None] = {}
         self._lookups = 0
-        self._bigram_index: Optional[bool] = None
+        self._bigram_index: bool | None = None
 
     def _exists(self, sql: str, params: tuple) -> bool:
         if self.conn is None:
@@ -716,7 +717,7 @@ class _History:
             self._bigram_index = fallback
         return self._bigram_index
 
-    def text_mentions(self, names: Iterable[str]) -> Optional[bool]:
+    def text_mentions(self, names: Iterable[str]) -> bool | None:
         """早前章节正文是否出现过任一名字：True / False / None（无法判断）。"""
         if self.conn is None or self.chapter <= 1:
             return None
@@ -730,7 +731,7 @@ class _History:
             unknown = unknown or found is None
         return None if unknown else False
 
-    def _scan_text(self, name: str) -> Optional[bool]:
+    def _scan_text(self, name: str) -> bool | None:
         compact = name.replace(" ", "")
         if not self.english and len(compact) > 2 and self.bigram_index():
             # 回退分词把正文存成"单字+bigram"重叠串（玄天老祖 → 玄玄天天天老老老祖祖），
@@ -762,7 +763,7 @@ class _History:
             return None
         return row is not None
 
-    def entity_seen(self, entity_id: Optional[str], names: tuple[str, ...]) -> bool:
+    def entity_seen(self, entity_id: str | None, names: tuple[str, ...]) -> bool:
         if not names or self.chapter <= 1:
             return False
         ph = ",".join("?" * len(names))
@@ -862,7 +863,7 @@ def _load_gimmicks(conn) -> list[tuple]:
 
 # ── 卷进度（与 Orchestrator._volume_progress 同口径；craft 不导入 orchestrator）──
 
-def _volume_span(conn, chapter: int, plan_context: Any) -> Optional[tuple[int, Optional[int]]]:
+def _volume_span(conn, chapter: int, plan_context: Any) -> tuple[int, int | None] | None:
     """本章所属卷的 (start, end)；end=None 表示该卷仍在写（无进度，只做 e）。"""
     if conn is not None:
         try:
@@ -893,7 +894,7 @@ def _volume_span(conn, chapter: int, plan_context: Any) -> Optional[tuple[int, O
     return None
 
 
-def _volume_progress(span: tuple[int, Optional[int]], chapter: int) -> Optional[float]:
+def _volume_progress(span: tuple[int, int | None], chapter: int) -> float | None:
     start, end = span
     if end is None or end <= start:
         return None
@@ -1001,7 +1002,7 @@ def _resolving_regions(length: int, beats: list[Mapping], tail_ratio: float) -> 
     return merged
 
 
-def _hook_start(length: int, beats: list[Mapping], tail_ratio: float) -> Optional[int]:
+def _hook_start(length: int, beats: list[Mapping], tail_ratio: float) -> int | None:
     """最后一个 beat 是 hook 时，章末钩子段的起点（与 _resolving_regions 去掉的段同口径）。"""
     n = len(beats)
     if n < 2 or beats[-1].get("beat_type") != "hook":
@@ -1046,7 +1047,7 @@ def _proposal_entity_names(proposals: list[Mapping]) -> list[str]:
     return [name for name in names if name not in non_resolvers]
 
 
-def _locate_evidence(draft: str, proposal: Mapping) -> Optional[Region]:
+def _locate_evidence(draft: str, proposal: Mapping) -> Region | None:
     refs = proposal.get("evidence_refs")
     for ref in refs if isinstance(refs, list) else []:
         quote = str(ref.get("quote") or "").strip() if isinstance(ref, Mapping) else ""
@@ -1292,7 +1293,7 @@ def _contains_keyword(text: str, keyword: str) -> bool:
 
 # ── 通用小工具 ──────────────────────────────────────────────────────────────
 
-def _as_int(value: Any) -> Optional[int]:
+def _as_int(value: Any) -> int | None:
     if value is None or isinstance(value, bool):
         return None
     try:

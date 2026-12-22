@@ -32,7 +32,7 @@ def check_payoff_binding(
     chapter: int,
     conn,
     *,
-    language: Optional[str] = None,
+    language: str | None = None,
 ) -> list[PayoffIssue]:
     """校验所有 payoff_beat 是否有对应的 World State 变化提案（打脸类改查在场者）。"""
     issues: list[PayoffIssue] = []
@@ -96,7 +96,7 @@ _PROPOSAL_FACETS: dict[str, list[str]] = {
 _CJK_RE = re.compile(r"[\u3400-\u9fff]")
 
 
-def _face_slap_detail(index: int, beat: dict, language: Optional[str]) -> str:
+def _face_slap_detail(index: int, beat: dict, language: str | None) -> str:
     text = f"{beat.get('summary') or ''}{beat.get('value_axis') or ''}"
     english = (
         str(language).lower().replace("_", "-").startswith("en") if language
@@ -114,7 +114,7 @@ def _face_slap_detail(index: int, beat: dict, language: Optional[str]) -> str:
     )
 
 
-def _infer_payoff_type(value_axis: str, summary: str) -> Optional[str]:
+def _infer_payoff_type(value_axis: str, summary: str) -> str | None:
     text = (value_axis + " " + summary).lower()
     for ptype, kws in _PAYOFF_KEYWORDS.items():
         if any(k in text for k in kws):

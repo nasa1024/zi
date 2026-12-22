@@ -38,7 +38,8 @@ from __future__ import annotations
 import importlib
 import logging
 from types import ModuleType
-from typing import Any, Callable
+from typing import Any
+from collections.abc import Callable
 
 logger = logging.getLogger(__name__)
 

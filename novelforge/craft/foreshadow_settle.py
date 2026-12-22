@@ -153,7 +153,7 @@ def _fs_line(r: dict) -> str:
 
 # ── LLM 调用与解析 ────────────────────────────────────────────────────────────
 
-def _parse_settle_json(text: str) -> Optional[dict]:
+def _parse_settle_json(text: str) -> dict | None:
     m = re.search(r"\{.*\}", text, re.DOTALL)
     if not m:
         return None
@@ -165,7 +165,7 @@ def _parse_settle_json(text: str) -> Optional[dict]:
 
 
 def _call_settler(gateway, tier: str, open_rows: list[dict],
-                  chapter: int, draft_text: str) -> Optional[dict]:
+                  chapter: int, draft_text: str) -> dict | None:
     from ..control_plane.llm.provider import Message
     try:
         mt = ModelTier(tier)
@@ -260,7 +260,7 @@ def _similarity(a: str, b: str) -> float:
     return len(ba & bb) / len(ba | bb)
 
 
-def _best_match(text: str, open_rows: list[dict]) -> tuple[Optional[str], float]:
+def _best_match(text: str, open_rows: list[dict]) -> tuple[str | None, float]:
     best_id, best_sim = None, 0.0
     for r in open_rows:
         sim = _similarity(text, f"{r['label']} {r['description']}")

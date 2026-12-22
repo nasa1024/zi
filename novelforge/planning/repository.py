@@ -4,7 +4,8 @@ from __future__ import annotations
 import json
 import sqlite3
 from dataclasses import dataclass, field
-from typing import Any, Iterable
+from typing import Any
+from collections.abc import Iterable
 
 from ..craft.volume_kr import normalize_key_results
 from ..ids import new_id

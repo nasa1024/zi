@@ -22,7 +22,8 @@ import logging
 import re
 import sqlite3
 from dataclasses import dataclass, field
-from typing import Any, Callable, Optional
+from typing import Any, Optional
+from collections.abc import Callable
 
 from ..craft.extensions import build_draft_briefs
 from ..craft.pacing import PacingController
@@ -56,7 +57,7 @@ ProgressCallback = Callable[[dict], None]
 
 @dataclass
 class BatchOutcome:
-    batch_id: Optional[str]                 # 首个 draft_batches 行（顺序模式为 None）
+    batch_id: str | None                 # 首个 draft_batches 行（顺序模式为 None）
     mode: str                               # "batch" | "sequential"
     requested: list[int]
     accepted: list[ChapterOutcome] = field(default_factory=list)
@@ -65,9 +66,9 @@ class BatchOutcome:
     discarded: list[dict] = field(default_factory=list)  # {chapter, batch_id, reason}
     regenerations: int = 0
     status: str = "completed"               # completed | partial | failed | canceled
-    error: Optional[str] = None
+    error: str | None = None
     # circuit_broken | exception | regenerations | chapter_failed（顺序模式）
-    error_kind: Optional[str] = None
+    error_kind: str | None = None
     batch_ids: list[str] = field(default_factory=list)
     chapter_batch: dict[int, str] = field(default_factory=dict)   # chapter -> draft batch id
     batch_tokens: int = 0                   # 全部连写调用（含补规划）消耗
@@ -117,7 +118,7 @@ class BatchOutcome:
         }
 
 
-def chapter_summary(outcome: ChapterOutcome, *, batch_id: Optional[str] = None) -> dict:
+def chapter_summary(outcome: ChapterOutcome, *, batch_id: str | None = None) -> dict:
     blocks = [i for i in (outcome.issues or []) if i.get("severity") == "block"]
     return {
         "chapter": outcome.chapter,
@@ -180,7 +181,7 @@ def _db(conn: sqlite3.Connection, sql: str, params: tuple) -> None:
 
 
 def _insert_batch(conn, batch_id: str, window: list[int], *, origin: str,
-                  model_id: Optional[str], detail: dict) -> None:
+                  model_id: str | None, detail: dict) -> None:
     _db(conn,
         "INSERT INTO draft_batches(id, start_chapter, end_chapter, status, origin,"
         " model_id, detail_json) VALUES(?, ?, ?, 'running', ?, ?, ?)",
@@ -189,7 +190,7 @@ def _insert_batch(conn, batch_id: str, window: list[int], *, origin: str,
 
 
 def _insert_batch_chapter(conn, batch_id: str, chapter: int, seq: int, text: str,
-                          status: str, reason: Optional[str]) -> None:
+                          status: str, reason: str | None) -> None:
     _db(conn,
         "INSERT OR REPLACE INTO draft_batch_chapters(id, batch_id, chapter, seq,"
         " draft_text, status, reason) VALUES(?, ?, ?, ?, ?, ?, ?)",
@@ -197,7 +198,7 @@ def _insert_batch_chapter(conn, batch_id: str, chapter: int, seq: int, text: str
 
 
 def _mark_batch_chapter(conn, batch_id: str, chapter: int, status: str, *,
-                        run_id: Optional[str] = None, reason: Optional[str] = None) -> None:
+                        run_id: str | None = None, reason: str | None = None) -> None:
     _db(conn,
         "UPDATE draft_batch_chapters SET status=?, run_id=COALESCE(?, run_id),"
         " reason=COALESCE(?, reason), updated_at=datetime('now')"
@@ -225,7 +226,7 @@ class _WindowDraft:
     usd: float
 
 
-def _resolve_goal(conn, chapter: int, chapter_goals: Optional[dict]) -> str:
+def _resolve_goal(conn, chapter: int, chapter_goals: dict | None) -> str:
     if chapter_goals:
         goal = chapter_goals.get(str(chapter)) or chapter_goals.get(chapter)
         if goal:
@@ -426,13 +427,13 @@ def run_batch(
     start_chapter: int,
     count: int,
     make_orchestrator: OrchestratorFactory,
-    chapter_goals: Optional[dict] = None,
+    chapter_goals: dict | None = None,
     origin: str = "api",
-    progress_cb: Optional[ProgressCallback] = None,
-    cancel_cb: Optional[Callable[[], bool]] = None,
-    interaction_mode: Optional[str] = None,
-    chapter_cb: Optional[Callable[[int, ChapterOutcome], None]] = None,
-    batch_size: Optional[int] = None,
+    progress_cb: ProgressCallback | None = None,
+    cancel_cb: Callable[[], bool] | None = None,
+    interaction_mode: str | None = None,
+    chapter_cb: Callable[[int, ChapterOutcome], None] | None = None,
+    batch_size: int | None = None,
 ) -> BatchOutcome:
     """连续写 ``start_chapter .. start_chapter+count-1``。
 
@@ -501,7 +502,7 @@ def run_batch(
     return out
 
 
-def _record(out: BatchOutcome, outcome: ChapterOutcome, batch_id: Optional[str]) -> None:
+def _record(out: BatchOutcome, outcome: ChapterOutcome, batch_id: str | None) -> None:
     out.outcomes.append(outcome)
     (out.accepted if outcome.ok else out.rejected).append(outcome)
     if batch_id:
@@ -514,7 +515,7 @@ def _run_sequential(conn, out: BatchOutcome, make_orchestrator, chapter_goals,
     """非长输出模型：逐章调用 generate_chapter（依旧"一次写多章"，只是每章一次调用）。"""
     emit({"event": "batch_start", "batch_id": None, "mode": "sequential",
           "chapters": list(out.requested), "capacity": out.capacity})
-    orch: Optional[Orchestrator] = first_orch
+    orch: Orchestrator | None = first_orch
     for chapter in out.requested:
         if canceled():
             out.status = "canceled"
@@ -543,7 +544,7 @@ def _run_sequential(conn, out: BatchOutcome, make_orchestrator, chapter_goals,
             return
 
 
-def _notify(chapter_cb, chapter: int, outcome: ChapterOutcome) -> Optional[str]:
+def _notify(chapter_cb, chapter: int, outcome: ChapterOutcome) -> str | None:
     """调用方逐章回调；异常不得让 draft_batches 行停在 running → 转为致命停止。"""
     if chapter_cb is None:
         return None
@@ -555,14 +556,14 @@ def _notify(chapter_cb, chapter: int, outcome: ChapterOutcome) -> Optional[str]:
     return None
 
 
-def _draft_rowid(conn) -> Optional[int]:
+def _draft_rowid(conn) -> int | None:
     try:
         return int(conn.execute("SELECT COALESCE(MAX(rowid), 0) FROM draft_index").fetchone()[0])
     except sqlite3.Error:
         return None
 
 
-def _persisted_since(conn, chapter: int, mark: Optional[int]) -> bool:
+def _persisted_since(conn, chapter: int, mark: int | None) -> bool:
     """``mark``（处理本章前的 draft_index 最大 rowid）之后本章是否已有新修订落库。"""
     if mark is None:
         return False
@@ -670,8 +671,8 @@ def _run_windows(conn, out: BatchOutcome, make_orchestrator, chapter_goals,
 
         # 逐章校验提交（严格按序；每章全新 gateway/ledger）
         window_accepted: list[ChapterOutcome] = []
-        stop: Optional[str] = None          # canceled | fatal | chapter_failed | unresolved_blocks
-        stop_chapter: Optional[int] = None
+        stop: str | None = None          # canceled | fatal | chapter_failed | unresolved_blocks
+        stop_chapter: int | None = None
         for chapter in usable:
             if canceled():
                 stop = "canceled"

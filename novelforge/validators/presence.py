@@ -29,7 +29,7 @@ _TITLE_MATCH_THRESHOLD = 0.6
 
 
 def validate_event_visibility(
-    claims: list, world: "WorldState", conn: sqlite3.Connection,
+    claims: list, world: WorldState, conn: sqlite3.Connection,
 ) -> list[Issue]:
     """Check that knowledge claims have a presence basis (P2#12 prototype)."""
     issues: list[Issue] = []
@@ -98,7 +98,7 @@ def refine_knowledge_claims(claims: list, conn: sqlite3.Connection) -> list[Clai
 
 # ── helpers ───────────────────────────────────────────────────────────────────
 
-def _resolve_entity(ref: Optional[str], conn: sqlite3.Connection) -> Optional[str]:
+def _resolve_entity(ref: str | None, conn: sqlite3.Connection) -> str | None:
     if not ref:
         return None
     if conn.execute("SELECT 1 FROM entities WHERE id=?", (ref,)).fetchone():
@@ -162,7 +162,7 @@ def _roster_preview(participants: list[str], conn: sqlite3.Connection) -> str:
     return "、".join(shown)
 
 
-def _canonical_key(raw: str, keys: list[str]) -> Optional[str]:
+def _canonical_key(raw: str, keys: list[str]) -> str | None:
     if not raw:
         return None
     if raw in keys:
