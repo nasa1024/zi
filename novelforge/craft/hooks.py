@@ -40,7 +40,7 @@ def _enum_for(kind: str) -> dict[str, tuple[str, list[str]]]:
     return OPENING_HOOK_TYPES if kind == "opening" else ENDING_HOOK_TYPES
 
 
-def normalize_hook_type(raw: Optional[str], kind: str) -> str:
+def normalize_hook_type(raw: str | None, kind: str) -> str:
     """归一钩子类型：精确 key → 中文名/关键词包含 → 'other'。kind: opening|ending。"""
     if not raw or not isinstance(raw, str):
         return "other"
@@ -54,7 +54,7 @@ def normalize_hook_type(raw: Optional[str], kind: str) -> str:
     return "other"
 
 
-def hook_label(key: Optional[str]) -> str:
+def hook_label(key: str | None) -> str:
     """枚举 key → 中文名（用于 prompt/前端展示）；other/未知原样返回。"""
     if not key:
         return "other"

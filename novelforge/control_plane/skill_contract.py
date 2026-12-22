@@ -5,13 +5,13 @@ Contract 是纯数据描述，不包含执行逻辑。
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from enum import Enum
+from enum import StrEnum
 from typing import Optional
 
 from .llm.tiers import ModelTier
 
 
-class SkillTrigger(str, Enum):
+class SkillTrigger(StrEnum):
     CHAPTER_START = "chapter_start"
     CHAPTER_DRAFT = "chapter_draft"
     CONTINUITY_CHECK = "continuity_check"
@@ -47,5 +47,5 @@ class SkillContract:
     read_scopes: list[str] = field(default_factory=list)   # DB 表或逻辑域
     write_scopes: list[str] = field(default_factory=list)
     cache_prefix_keys: list[str] = field(default_factory=list)
-    description: Optional[str] = None
+    description: str | None = None
     timeout_seconds: int = 120

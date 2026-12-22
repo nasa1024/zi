@@ -15,7 +15,7 @@ from .types import Claim, ClaimType, Issue
 
 
 def validate_item_inventory(
-    claims: list, world: "WorldState", conn: sqlite3.Connection
+    claims: list, world: WorldState, conn: sqlite3.Connection
 ) -> list[Issue]:
     """Check item ownership consistency per §04.3.6."""
     issues = []

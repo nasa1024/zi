@@ -6,7 +6,8 @@ from __future__ import annotations
 
 import time
 from dataclasses import dataclass
-from typing import Callable, Optional
+from typing import Optional
+from collections.abc import Callable
 
 from .tiers import ModelTier
 from .provider import CacheHint, LLMProvider, Message, Response, Tool
@@ -41,7 +42,7 @@ class LLMGateway:
         provider: LLMProvider,
         ledger: BudgetLedger,
         *,
-        model_map: Optional[dict[str, str]] = None,
+        model_map: dict[str, str] | None = None,
         max_retries: int = 3,
     ) -> None:
         self._provider = provider
@@ -55,11 +56,11 @@ class LLMGateway:
         tier: ModelTier,
         messages: list[Message],
         *,
-        system: Optional[str] = None,
-        tools: Optional[list[Tool]] = None,
+        system: str | None = None,
+        tools: list[Tool] | None = None,
         max_tokens: int = 4096,
         temperature: float = 1.0,
-        cache_hint: Optional[CacheHint] = None,
+        cache_hint: CacheHint | None = None,
     ) -> Response:
         model = self._model_map[tier.value]
         # 粗估输入 token 数（4 bytes/token）
@@ -100,11 +101,11 @@ class LLMGateway:
         messages: list[Message],
         *,
         parse: Callable[[str], object],
-        system: Optional[str] = None,
-        tools: Optional[list[Tool]] = None,
+        system: str | None = None,
+        tools: list[Tool] | None = None,
         max_tokens: int = 4096,
         temperature: float = 1.0,
-        cache_hint: Optional[CacheHint] = None,
+        cache_hint: CacheHint | None = None,
         max_tier: ModelTier = ModelTier.STRONG,
         attempts_per_tier: int = 1,
     ) -> ValidatedResult:
@@ -120,7 +121,7 @@ class LLMGateway:
         """
         start = _TIER_ORDER.index(tier)
         end = _TIER_ORDER.index(max_tier)
-        last_resp: Optional[Response] = None
+        last_resp: Response | None = None
         used = tier
         attempts = max(1, attempts_per_tier)
         for t in _TIER_ORDER[start:end + 1]:

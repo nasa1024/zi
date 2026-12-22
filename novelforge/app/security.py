@@ -15,12 +15,12 @@ from typing import Optional
 _BYPASS_PATHS = frozenset({"/health", "/docs", "/openapi.json", "/redoc"})
 
 
-def get_required_api_key() -> Optional[str]:
+def get_required_api_key() -> str | None:
     """返回 NOVELFORGE_API_KEY（若已配置）。None 表示不强制认证（开发模式）。"""
     return os.environ.get("NOVELFORGE_API_KEY") or None
 
 
-def check_api_key(authorization: Optional[str], x_api_key: Optional[str]) -> bool:
+def check_api_key(authorization: str | None, x_api_key: str | None) -> bool:
     """校验请求携带的 API key。
 
     接受两种格式：
@@ -33,7 +33,7 @@ def check_api_key(authorization: Optional[str], x_api_key: Optional[str]) -> boo
     if required is None:
         return True  # 开发模式，不强制认证
 
-    provided: Optional[str] = None
+    provided: str | None = None
     if authorization and authorization.lower().startswith("bearer "):
         provided = authorization[7:].strip()
     elif x_api_key:

@@ -85,10 +85,10 @@ class LLMProvider(Protocol):
         *,
         model: str,
         max_tokens: int = 4096,
-        system: Optional[str] = None,
-        tools: Optional[list[Tool]] = None,
+        system: str | None = None,
+        tools: list[Tool] | None = None,
         temperature: float = 1.0,
-        cache_hint: Optional[CacheHint] = None,
+        cache_hint: CacheHint | None = None,
     ) -> Response: ...
 
     def capabilities(self, model: str) -> CapabilitySet: ...

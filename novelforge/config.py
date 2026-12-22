@@ -29,13 +29,13 @@ class BudgetConfig:
 @dataclass
 class ProviderConfig:
     provider: str = "anthropic"  # "gemini" | "anthropic" | "deepseek" | "openai_compat" | "fake"
-    api_key: Optional[str] = None
-    base_url: Optional[str] = None        # openai_compat / gemini 代理端点
+    api_key: str | None = None
+    base_url: str | None = None        # openai_compat / gemini 代理端点
     fast_model: str = "claude-haiku-4-5-20251001"
     mid_model: str = "claude-sonnet-4-6"
     strong_model: str = "claude-opus-4-8"
     max_retries: int = 3
-    safety_threshold: Optional[str] = None   # gemini 专用：安全过滤阈值（None=服务端默认）
+    safety_threshold: str | None = None   # gemini 专用：安全过滤阈值（None=服务端默认）
 
 
 @dataclass
@@ -70,8 +70,8 @@ class MemoryConfig:
     # embedding 后端可插拔：默认离线 hash；可切第三方 /v1/embeddings（OpenAI/DeepSeek/vLLM…）
     embedding_provider: str = "hash"     # "hash" | "openai"
     embedding_model: str = "text-embedding-3-small"   # openai provider 的模型 id（维度由模型决定）
-    embedding_base_url: Optional[str] = None          # openai 兼容端点（None=官方）
-    embedding_api_key: Optional[str] = None           # 不填则回退环境变量
+    embedding_base_url: str | None = None          # openai 兼容端点（None=官方）
+    embedding_api_key: str | None = None           # 不填则回退环境变量
     embedding_batch_size: int = 64                    # 批量 embedding 单次请求上限
     embedding_max_workers: int = 4                    # 并发 embedding worker 上限（防 429）
 
@@ -193,7 +193,7 @@ class NovelForgeConfig:
 # 下列 helper 把"记忆管线 / 向量召回 / 第三方 embedding"相关 env 注入 cfg，
 # 默认全部不设 → 行为不变。LLM provider/key 的 env 仍在各 API 站点单独处理。
 
-def _env_bool(name: str) -> Optional[bool]:
+def _env_bool(name: str) -> bool | None:
     v = os.environ.get(name)
     if v is None:
         return None
@@ -205,7 +205,7 @@ def _env_bool(name: str) -> Optional[bool]:
     return None
 
 
-def _env_int(name: str) -> Optional[int]:
+def _env_int(name: str) -> int | None:
     v = os.environ.get(name)
     if v is None:
         return None
@@ -215,14 +215,14 @@ def _env_int(name: str) -> Optional[int]:
         return None
 
 
-def _env_bounded_int(name: str, minimum: int, maximum: int) -> Optional[int]:
+def _env_bounded_int(name: str, minimum: int, maximum: int) -> int | None:
     value = _env_int(name)
     if value is None or not minimum <= value <= maximum:
         return None
     return value
 
 
-def apply_embedding_env(cfg: "NovelForgeConfig") -> None:
+def apply_embedding_env(cfg: NovelForgeConfig) -> None:
     """第三方 embedding 后端 env → cfg.memory（不设 PROVIDER 则保持默认离线 hash）。"""
     provider = os.environ.get("NOVELFORGE_EMBEDDING_PROVIDER")
     if not provider:
@@ -244,7 +244,7 @@ def apply_embedding_env(cfg: "NovelForgeConfig") -> None:
     )
 
 
-def apply_memory_env(cfg: "NovelForgeConfig") -> None:
+def apply_memory_env(cfg: NovelForgeConfig) -> None:
     """L2/L3/向量召回开关 + 调参 env → cfg（不设则保持当前项目设置）。"""
     b = _env_bool("NOVELFORGE_ENABLE_L2")
     if b is not None:
@@ -278,7 +278,7 @@ def apply_memory_env(cfg: "NovelForgeConfig") -> None:
         cfg.memory.embedding_max_workers = i
 
 
-def apply_runtime_env(cfg: "NovelForgeConfig") -> None:
+def apply_runtime_env(cfg: NovelForgeConfig) -> None:
     """集中应用记忆/向量/embedding 的 env 覆盖。pipeline 与 autopilot 路径共用。"""
     apply_embedding_env(cfg)
     apply_memory_env(cfg)
@@ -362,7 +362,7 @@ def save_project_memory_settings(
 
 
 def apply_project_memory_settings(
-    cfg: "NovelForgeConfig", conn: sqlite3.Connection
+    cfg: NovelForgeConfig, conn: sqlite3.Connection
 ) -> dict[str, object]:
     """把项目设置注入 cfg；调用后再 apply_runtime_env，使运维 env 拥有最高优先级。"""
     settings = load_project_memory_settings(conn)
@@ -377,7 +377,7 @@ def apply_project_memory_settings(
     return settings
 
 
-def effective_memory_settings(cfg: "NovelForgeConfig") -> dict[str, object]:
+def effective_memory_settings(cfg: NovelForgeConfig) -> dict[str, object]:
     return {
         "enable_l2": cfg.memory.enable_l2,
         "enable_vector": cfg.recall.enable_vector,
