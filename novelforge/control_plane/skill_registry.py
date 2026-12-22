@@ -1,7 +1,6 @@
 """SkillRegistry：注册 + 按名调用 skill（§07.4）。"""
-from __future__ import annotations
 
-from typing import Optional
+from __future__ import annotations
 
 from .skill_base import Skill, SkillContext, SkillResult
 
@@ -20,7 +19,8 @@ class SkillRegistry:
         skill = self._registry.get(name)
         if skill is None:
             return SkillResult(
-                skill_name=name, ok=False,
+                skill_name=name,
+                ok=False,
                 error=f"skill '{name}' not registered",
             )
         return skill.run(ctx)

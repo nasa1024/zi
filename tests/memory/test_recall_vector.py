@@ -3,6 +3,7 @@
 向量召回为"增强、非主路、可关闭"：默认 enable_vector=False → similar_scenes 恒空，
 旧行为不变。开启时与词法排名 RRF 融合（k=60，只用排名）。:memory:，无网络。
 """
+
 from __future__ import annotations
 
 import pytest
@@ -27,8 +28,7 @@ def conn():
 
 def _seed_scene(conn, emb, scene_id, chapter, seq, text):
     conn.execute(
-        "INSERT INTO l2_scenes(id, chapter, scene_seq, scene_text, summary)"
-        " VALUES(?,?,?,?,?)",
+        "INSERT INTO l2_scenes(id, chapter, scene_seq, scene_text, summary) VALUES(?,?,?,?,?)",
         (scene_id, chapter, seq, text, text),
     )
     SceneVectorStore(conn, emb).upsert(scene_id, chapter, text)
@@ -36,6 +36,7 @@ def _seed_scene(conn, emb, scene_id, chapter, seq, text):
 
 
 # ── rrf_fuse ─────────────────────────────────────────────────────────────────
+
 
 class TestRRF:
     def test_empty(self):
@@ -59,6 +60,7 @@ class TestRRF:
 
 
 # ── search_similar_scenes ────────────────────────────────────────────────────
+
 
 class TestSimilarScenes:
     def test_returns_relevant_first(self, conn):
@@ -84,6 +86,7 @@ class TestSimilarScenes:
 
 # ── gather_hard_context 集成 ──────────────────────────────────────────────────
 
+
 class TestGatherIntegration:
     def test_disabled_by_default(self, conn):
         """不传 embedder / enable_vector=False → similar_scenes 恒空（旧行为）。"""
@@ -94,24 +97,33 @@ class TestGatherIntegration:
         emb = HashEmbedder(dim=512)
         _seed_scene(conn, emb, "l2_fire", 1, 0, "叶凡施展焚天火焰焚烧妖兽群")
         pack = gather_hard_context(
-            [], as_of=9, conn=conn,
-            embedder=emb, enable_vector=True, scene_query="焚天火焰焚烧妖兽",
+            [],
+            as_of=9,
+            conn=conn,
+            embedder=emb,
+            enable_vector=True,
+            scene_query="焚天火焰焚烧妖兽",
         )
         assert pack.similar_scenes
         assert pack.similar_scenes[0]["scene_id"] == "l2_fire"
 
     def test_enabled_but_no_query_stays_empty(self, conn):
         emb = HashEmbedder(dim=128)
-        pack = gather_hard_context([], as_of=9, conn=conn,
-                                   embedder=emb, enable_vector=True, scene_query=None)
+        pack = gather_hard_context(
+            [], as_of=9, conn=conn, embedder=emb, enable_vector=True, scene_query=None
+        )
         assert pack.similar_scenes == []
 
     def test_dynamic_context_renders_similar_scenes(self, conn):
         emb = HashEmbedder(dim=512)
         _seed_scene(conn, emb, "l2_fire", 1, 0, "叶凡施展焚天火焰焚烧妖兽群")
         pack = gather_hard_context(
-            [], as_of=9, conn=conn,
-            embedder=emb, enable_vector=True, scene_query="焚天火焰",
+            [],
+            as_of=9,
+            conn=conn,
+            embedder=emb,
+            enable_vector=True,
+            scene_query="焚天火焰",
         )
         rendered = pack.to_dynamic_context_str()
-        assert "相似" in rendered      # 相似桥段通道出现在动态层
+        assert "相似" in rendered  # 相似桥段通道出现在动态层

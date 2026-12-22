@@ -2,6 +2,7 @@
 
 设计：docs/superpowers/specs/2026-06-13-p2-visibility-validator-design.md
 """
+
 import json
 
 import pytest
@@ -22,7 +23,8 @@ def _seed_entity(conn, name="叶凡") -> str:
     eid = new_id("ent")
     conn.execute(
         "INSERT INTO entities(id, canonical_name, entity_type, status) VALUES(?,?,?,?)",
-        (eid, name, "character", "active"))
+        (eid, name, "character", "active"),
+    )
     conn.commit()
     return eid
 
@@ -31,11 +33,13 @@ def _seed_event(conn, title, chapter, participants=None):
     conn.execute(
         "INSERT INTO timeline_events(id, title, chapter, story_time_start,"
         " story_time_end) VALUES(?,?,?,0,1)",
-        (new_id("tl"), title, chapter))
+        (new_id("tl"), title, chapter),
+    )
     if participants is not None:
         conn.execute(
             "UPDATE timeline_events SET participants=? WHERE title=?",
-            (json.dumps(participants, ensure_ascii=False), title))
+            (json.dumps(participants, ensure_ascii=False), title),
+        )
     conn.commit()
 
 
@@ -44,20 +48,26 @@ def _add_edge(conn, knower_id, secret_key, chapter, public_from=None):
         "INSERT INTO knowledge_edges(id, knower_entity_id, secret_key,"
         " knowledge_state, learned_chapter, public_from_chapter)"
         " VALUES(?,?,?,'knows',?,?)",
-        (new_id("ke"), knower_id, secret_key, chapter, public_from))
+        (new_id("ke"), knower_id, secret_key, chapter, public_from),
+    )
     conn.commit()
 
 
 def _claim(chapter, subject, info_key):
     return Claim(
-        claim_id=new_id("clm"), chapter=chapter, ctype=ClaimType.KNOWLEDGE,
-        subject_entity=subject, span=f"{subject}知道了{info_key}",
-        payload={"info_key": info_key, "act": "reference"})
+        claim_id=new_id("clm"),
+        chapter=chapter,
+        ctype=ClaimType.KNOWLEDGE,
+        subject_entity=subject,
+        span=f"{subject}知道了{info_key}",
+        payload={"info_key": info_key, "act": "reference"},
+    )
 
 
 class TestEventVisibility:
     def _run(self, conn, claims, as_of=9):
         from novelforge.validators.presence import validate_event_visibility
+
         world = WorldState(as_of=as_of, conn=conn)
         return validate_event_visibility(claims, world, conn)
 
@@ -130,6 +140,7 @@ class TestRefineKnowledgeClaims:
 
     def test_resolves_name_and_key(self, mem_conn):
         from novelforge.validators.presence import refine_knowledge_claims
+
         eid = _seed_entity(mem_conn, "叶凡")
         other = _seed_entity(mem_conn, "萧炎")
         _add_edge(mem_conn, other, "血衣门密谋", 3)
@@ -141,11 +152,13 @@ class TestRefineKnowledgeClaims:
     def test_unknown_key_dropped(self, mem_conn):
         """info_key 不在账本里 → 无法确定性判定，不送 LEAK 检查。"""
         from novelforge.validators.presence import refine_knowledge_claims
+
         _seed_entity(mem_conn, "叶凡")
         assert refine_knowledge_claims([_claim(10, "叶凡", "惊天秘密")], mem_conn) == []
 
     def test_unknown_subject_dropped(self, mem_conn):
         from novelforge.validators.presence import refine_knowledge_claims
+
         other = _seed_entity(mem_conn, "萧炎")
         _add_edge(mem_conn, other, "血衣门密谋", 3)
         assert refine_knowledge_claims([_claim(10, "路人甲", "血衣门密谋")], mem_conn) == []
@@ -153,6 +166,7 @@ class TestRefineKnowledgeClaims:
     def test_fuzzy_key_canonicalized(self, mem_conn):
         """近似 key（"血衣门的密谋"）归一到账本 key（"血衣门密谋"）。"""
         from novelforge.validators.presence import refine_knowledge_claims
+
         _seed_entity(mem_conn, "叶凡")
         other = _seed_entity(mem_conn, "萧炎")
         _add_edge(mem_conn, other, "血衣门密谋", 3)
@@ -162,6 +176,12 @@ class TestRefineKnowledgeClaims:
 
     def test_non_knowledge_claims_untouched(self, mem_conn):
         from novelforge.validators.presence import refine_knowledge_claims
-        c = Claim(claim_id=new_id("clm"), chapter=1, ctype=ClaimType.POWER_LEVEL,
-                  span="筑基", payload={"rank_label": "筑基"})
+
+        c = Claim(
+            claim_id=new_id("clm"),
+            chapter=1,
+            ctype=ClaimType.POWER_LEVEL,
+            span="筑基",
+            payload={"rank_label": "筑基"},
+        )
         assert refine_knowledge_claims([c], mem_conn) == []

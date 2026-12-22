@@ -12,19 +12,19 @@
 生效区间未关闭的 canon fact → 该条提案 risk_tier 升 high、op 转 'retcon'
 （并入即改写主线既定事实，必须人审）。
 """
+
 from __future__ import annotations
 
 import json
 import sqlite3
-from typing import Optional
 
 from ..ids import new_id
 
 
 def _branch_row(conn: sqlite3.Connection, branch_id: str):
     return conn.execute(
-        "SELECT id, branch_name, fork_chapter, base_branch_id, status"
-        " FROM branches WHERE id=?", (branch_id,),
+        "SELECT id, branch_name, fork_chapter, base_branch_id, status FROM branches WHERE id=?",
+        (branch_id,),
     ).fetchone()
 
 
@@ -48,8 +48,11 @@ def _find_mainline_conflict(conn: sqlite3.Connection, fact_row) -> dict | None:
     ).fetchone()
     if row is None:
         return None
-    return {"fact_id": row["id"], "object": row["object"],
-            "valid_from_chapter": row["valid_from_chapter"]}
+    return {
+        "fact_id": row["id"],
+        "object": row["object"],
+        "valid_from_chapter": row["valid_from_chapter"],
+    }
 
 
 def _fact_to_proposal(fact_row, branch_id: str, conflict: dict | None) -> dict:
@@ -89,16 +92,18 @@ def preview_branch_merge(conn: sqlite3.Connection, branch_id: str) -> dict:
         conflict = _find_mainline_conflict(conn, f)
         if conflict:
             conflict_count += 1
-        items.append({
-            "fact_id": f["id"],
-            "fact_type": f["fact_type"],
-            "subject": f["subject"],
-            "predicate": f["predicate"],
-            "object": f["object"],
-            "valid_from_chapter": f["valid_from_chapter"],
-            "risk_tier": f["risk_tier"],
-            "conflict": conflict,
-        })
+        items.append(
+            {
+                "fact_id": f["id"],
+                "fact_type": f["fact_type"],
+                "subject": f["subject"],
+                "predicate": f["predicate"],
+                "object": f["object"],
+                "valid_from_chapter": f["valid_from_chapter"],
+                "risk_tier": f["risk_tier"],
+                "conflict": conflict,
+            }
+        )
     return {
         "found": True,
         "branch_id": branch_id,
@@ -112,7 +117,10 @@ def preview_branch_merge(conn: sqlite3.Connection, branch_id: str) -> dict:
 
 
 def merge_branch_to_mainline(
-    conn: sqlite3.Connection, branch_id: str, *, actor: str = "branch_merge",
+    conn: sqlite3.Connection,
+    branch_id: str,
+    *,
+    actor: str = "branch_merge",
 ) -> dict:
     """把分支 canon facts 转为主线 staging 提案 + 入审队列，分支标记 merged。
 
@@ -141,12 +149,20 @@ def merge_branch_to_mainline(
             "(candidate_id, op, entity_id, fact_type, proposal_json,"
             " status, risk_tier, source_chapter, target_fact_id)"
             " VALUES(?,?,?,?,?,'pending_review',?,?,?)",
-            (cid, prop["op"], f["entity_id"], f["fact_type"],
-             json.dumps(prop, ensure_ascii=False), risk,
-             f["valid_from_chapter"], prop.get("target_fact_id")),
+            (
+                cid,
+                prop["op"],
+                f["entity_id"],
+                f["fact_type"],
+                json.dumps(prop, ensure_ascii=False),
+                risk,
+                f["valid_from_chapter"],
+                prop.get("target_fact_id"),
+            ),
         )
-        reason = (f"分支并线 {br['branch_name']}"
-                  + ("（与主线既定事实冲突，retcon）" if conflict else ""))
+        reason = f"分支并线 {br['branch_name']}" + (
+            "（与主线既定事实冲突，retcon）" if conflict else ""
+        )
         conn.execute(
             "INSERT INTO review_queue(id, candidate_id, priority, risk_tier, reason, status)"
             " VALUES(?,?,?,?,?,'pending')",

@@ -2,6 +2,7 @@
 
 :memory: SQLite，纯 Python，无 numpy/网络。
 """
+
 from __future__ import annotations
 
 import pytest
@@ -21,8 +22,7 @@ def conn():
 
 def _seed_scene(conn, scene_id: str, chapter: int, seq: int, text: str):
     conn.execute(
-        "INSERT INTO l2_scenes(id, chapter, scene_seq, scene_text, summary)"
-        " VALUES(?,?,?,?,?)",
+        "INSERT INTO l2_scenes(id, chapter, scene_seq, scene_text, summary) VALUES(?,?,?,?,?)",
         (scene_id, chapter, seq, text, text),
     )
     conn.commit()
@@ -34,7 +34,9 @@ class TestSceneVectorStore:
         store = SceneVectorStore(conn, emb)
         _seed_scene(conn, "l2_a", 1, 0, "叶凡突破仙台境界")
         store.upsert("l2_a", 1, "叶凡突破仙台境界")
-        row = conn.execute("SELECT scene_id, chapter, dim, model, version FROM scene_vec").fetchone()
+        row = conn.execute(
+            "SELECT scene_id, chapter, dim, model, version FROM scene_vec"
+        ).fetchone()
         assert row["scene_id"] == "l2_a"
         assert row["chapter"] == 1
         assert row["dim"] == 128
@@ -59,8 +61,8 @@ class TestSceneVectorStore:
         store.upsert("l2_city", 2, "周末都市白领在咖啡馆闲聊")
 
         hits = store.search("叶凡用火焰焚天之力", as_of=99, limit=2)
-        assert hits[0][0] == "l2_fire"      # (scene_id, score)
-        assert hits[0][1] >= hits[-1][1]    # 分数降序
+        assert hits[0][0] == "l2_fire"  # (scene_id, score)
+        assert hits[0][1] >= hits[-1][1]  # 分数降序
 
     def test_search_respects_as_of(self, conn):
         """只召回 chapter<=as_of 的场景（防剧透，与硬召回一致语义）。"""
@@ -82,9 +84,7 @@ class TestSceneVectorStore:
         store = SceneVectorStore(conn, emb)
         _seed_scene(conn, "l2_a", 1, 0, "青云山门")
         store.upsert("l2_a", 1, "青云山门")
-        conn.execute(
-            "UPDATE scene_vec SET model='other-model', version='v9' WHERE scene_id='l2_a'"
-        )
+        conn.execute("UPDATE scene_vec SET model='other-model', version='v9' WHERE scene_id='l2_a'")
         conn.commit()
         assert store.search("青云山门", as_of=1, limit=5) == []
 
@@ -152,8 +152,7 @@ class TestSceneVectorStore:
             sid: scene_content_hash(text) for sid, _, text in items
         }
         meta_rows = conn.execute(
-            "SELECT embedding_model, embedding_dim, embedding_version, indexed_at"
-            " FROM l2_scenes"
+            "SELECT embedding_model, embedding_dim, embedding_version, indexed_at FROM l2_scenes"
         ).fetchall()
         assert len(meta_rows) == 10
         for r in meta_rows:
@@ -219,9 +218,7 @@ class TestSceneVectorStore:
         meta = store.upsert("l2_h", 1, "叶凡突破仙台境界")
         expected = scene_content_hash("叶凡突破仙台境界")
         assert meta["content_hash"] == expected
-        row = conn.execute(
-            "SELECT content_hash FROM scene_vec WHERE scene_id='l2_h'"
-        ).fetchone()
+        row = conn.execute("SELECT content_hash FROM scene_vec WHERE scene_id='l2_h'").fetchone()
         assert row["content_hash"] == expected
 
     def test_upsert_precomputed_batch_writes_vectors_and_scene_metadata(self, conn):
@@ -229,10 +226,12 @@ class TestSceneVectorStore:
         store = SceneVectorStore(conn, emb)
         _seed_scene(conn, "l2_1", 1, 0, "第一场")
         _seed_scene(conn, "l2_2", 1, 1, "第二场")
-        written = store.upsert_precomputed_batch([
-            ("l2_1", 1, scene_content_hash("第一场"), [1.0, 0.0, 0.0, 0.0]),
-            ("l2_2", 1, scene_content_hash("第二场"), [0.0, 1.0, 0.0, 0.0]),
-        ])
+        written = store.upsert_precomputed_batch(
+            [
+                ("l2_1", 1, scene_content_hash("第一场"), [1.0, 0.0, 0.0, 0.0]),
+                ("l2_2", 1, scene_content_hash("第二场"), [0.0, 1.0, 0.0, 0.0]),
+            ]
+        )
         assert written == 2
         rows = conn.execute(
             "SELECT s.id, s.embedding_model, s.embedding_dim, s.embedding_version, s.indexed_at,"

@@ -1,12 +1,13 @@
 """Unit tests for validate_knowledge_edges.
 3 cases: known info OK, unknown info leaks, public info OK.
 """
-import sqlite3
+
 import pytest
+
 from novelforge.db.connection import connect, init_db_from_conn
-from novelforge.validators.types import Claim, ClaimType, WorldState
-from novelforge.validators.knowledge import validate_knowledge_edges
 from novelforge.ids import new_id
+from novelforge.validators.knowledge import validate_knowledge_edges
+from novelforge.validators.types import Claim, ClaimType, WorldState
 
 
 @pytest.fixture
@@ -26,8 +27,9 @@ def _seed_entity(conn, name: str = "叶凡") -> str:
     return eid
 
 
-def _add_knowledge(conn, knower_id: str, secret_key: str, chapter: int,
-                   public_from_chapter=None, state="knows"):
+def _add_knowledge(
+    conn, knower_id: str, secret_key: str, chapter: int, public_from_chapter=None, state="knows"
+):
     conn.execute(
         "INSERT INTO knowledge_edges(id, knower_entity_id, secret_key, knowledge_state, "
         "learned_chapter, public_from_chapter) VALUES(?,?,?,?,?,?)",
@@ -36,7 +38,9 @@ def _add_knowledge(conn, knower_id: str, secret_key: str, chapter: int,
     conn.commit()
 
 
-def _make_knowledge_claim(chapter: int, subject: str, info_key: str, act: str = "reference") -> Claim:
+def _make_knowledge_claim(
+    chapter: int, subject: str, info_key: str, act: str = "reference"
+) -> Claim:
     return Claim(
         claim_id=new_id("clm"),
         chapter=chapter,

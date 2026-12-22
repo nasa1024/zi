@@ -1,4 +1,5 @@
 """P0 writing-profile catalog, persistence, versioning and compatibility."""
+
 from __future__ import annotations
 
 import json
@@ -16,8 +17,10 @@ def client(tmp_path, monkeypatch):
     monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
     monkeypatch.delenv("NOVELFORGE_API_KEY", raising=False)
     import novelforge.app.deps as deps_mod
+
     deps_mod._registry = None
     from novelforge.app.main import app
+
     with TestClient(app) as value:
         yield value
     deps_mod._registry = None
@@ -52,22 +55,19 @@ def _english_payload(**overrides):
 
 
 def test_backend_catalog_is_filtered_and_versioned(client):
-    profiles = client.get(
-        "/v1/catalogs/writing-profiles?language=en-US&format=web_serial"
-    )
+    profiles = client.get("/v1/catalogs/writing-profiles?language=en-US&format=web_serial")
     assert profiles.status_code == 200
     body = profiles.json()
     assert body["catalog_version"] == "1.0.0"
     assert len(body["items"]) == 8
     assert {item["id"] for item in body["items"]} >= {
-        "en_progression_serial_v1", "en_cozy_fantasy_v1",
+        "en_progression_serial_v1",
+        "en_cozy_fantasy_v1",
         "en_mystery_thriller_v1",
     }
     assert all(item["language"] == "en-US" for item in body["items"])
 
-    genres = client.get(
-        "/v1/catalogs/genres?language=en-US&market=global_english"
-    ).json()["items"]
+    genres = client.get("/v1/catalogs/genres?language=en-US&market=global_english").json()["items"]
     assert "fantasy" in {item["id"] for item in genres}
     assert "xuanhuan" not in {item["id"] for item in genres}
 
@@ -114,11 +114,14 @@ def test_english_create_roundtrips_profile_and_append_only_snapshot(client):
 def test_profile_patch_versions_future_generation_and_guards_history(client):
     project = client.post("/v1/projects", json=_english_payload()).json()
     pid = project["project_id"]
-    patched = client.patch(f"/v1/{pid}/writing-profile", json={
-        "writing_profile_id": "en_cozy_fantasy_v1",
-        "story_tags": ["cozy"],
-        "change_reason": "Shift the reader promise before drafting",
-    })
+    patched = client.patch(
+        f"/v1/{pid}/writing-profile",
+        json={
+            "writing_profile_id": "en_cozy_fantasy_v1",
+            "story_tags": ["cozy"],
+            "change_reason": "Shift the reader promise before drafting",
+        },
+    )
     assert patched.status_code == 200, patched.text
     body = patched.json()
     assert body["current"]["writing_profile_id"] == "en_cozy_fantasy_v1"
@@ -135,24 +138,33 @@ def test_profile_patch_versions_future_generation_and_guards_history(client):
     finally:
         conn.close()
 
-    language_change = client.patch(f"/v1/{pid}/writing-profile", json={
-        "content_language": "zh-CN",
-        "target_market": "cn_web",
-        "writing_profile_id": "cn_web_novel_v1",
-    })
+    language_change = client.patch(
+        f"/v1/{pid}/writing-profile",
+        json={
+            "content_language": "zh-CN",
+            "target_market": "cn_web",
+            "writing_profile_id": "cn_web_novel_v1",
+        },
+    )
     assert language_change.status_code == 409
     assert language_change.json()["error"]["code"] == "content_language_migration_required"
 
-    high_risk = client.patch(f"/v1/{pid}/writing-profile", json={
-        "writing_profile_overrides": {"pov": "first_person"},
-    })
+    high_risk = client.patch(
+        f"/v1/{pid}/writing-profile",
+        json={
+            "writing_profile_overrides": {"pov": "first_person"},
+        },
+    )
     assert high_risk.status_code == 409
     assert high_risk.json()["error"]["code"] == "high_risk_confirmation_required"
 
-    confirmed = client.patch(f"/v1/{pid}/writing-profile", json={
-        "writing_profile_overrides": {"pov": "first_person"},
-        "confirm_high_risk": True,
-    })
+    confirmed = client.patch(
+        f"/v1/{pid}/writing-profile",
+        json={
+            "writing_profile_overrides": {"pov": "first_person"},
+            "confirm_high_risk": True,
+        },
+    )
     assert confirmed.status_code == 200, confirmed.text
     assert confirmed.json()["current"]["effective_from_chapter"] == 2
 
@@ -187,7 +199,8 @@ def test_profile_resolution_honors_scheduled_effective_chapter(client):
 
 
 def test_stored_profile_snapshot_is_independent_of_current_catalog(
-    client, monkeypatch,
+    client,
+    monkeypatch,
 ):
     import novelforge.writing_profiles as profiles
 
@@ -213,17 +226,23 @@ def test_newer_revision_supersedes_an_older_later_schedule(client):
 
     project = client.post("/v1/projects", json=_english_payload()).json()
     pid = project["project_id"]
-    first = client.patch(f"/v1/{pid}/writing-profile", json={
-        "writing_profile_id": "en_cozy_fantasy_v1",
-        "story_tags": ["cozy"],
-        "effective_from_chapter": 20,
-    })
+    first = client.patch(
+        f"/v1/{pid}/writing-profile",
+        json={
+            "writing_profile_id": "en_cozy_fantasy_v1",
+            "story_tags": ["cozy"],
+            "effective_from_chapter": 20,
+        },
+    )
     assert first.status_code == 200, first.text
-    second = client.patch(f"/v1/{pid}/writing-profile", json={
-        "writing_profile_id": "en_mystery_thriller_v1",
-        "story_tags": ["mystery"],
-        "effective_from_chapter": 10,
-    })
+    second = client.patch(
+        f"/v1/{pid}/writing-profile",
+        json={
+            "writing_profile_id": "en_mystery_thriller_v1",
+            "story_tags": ["mystery"],
+            "effective_from_chapter": 10,
+        },
+    )
     assert second.status_code == 200, second.text
 
     conn = _connect(project["db_path"])
@@ -246,12 +265,11 @@ def test_profile_update_rolls_back_when_history_cannot_be_written(client):
         conn.commit()
         with pytest.raises(sqlite3.OperationalError, match="writing_profile_versions"):
             update_project_writing_profile(
-                conn, {"story_tags": ["cozy"]},
+                conn,
+                {"story_tags": ["cozy"]},
             )
         assert get_meta(conn, "writing_profile_version") == "1"
-        assert json.loads(get_meta(conn, "story_tags_json")) == [
-            "progression_fantasy"
-        ]
+        assert json.loads(get_meta(conn, "story_tags_json")) == ["progression_fantasy"]
     finally:
         conn.close()
 
@@ -259,7 +277,8 @@ def test_profile_update_rolls_back_when_history_cannot_be_written(client):
 def test_empty_profile_patch_does_not_create_a_revision(client):
     project = client.post("/v1/projects", json=_english_payload()).json()
     response = client.patch(
-        f"/v1/{project['project_id']}/writing-profile", json={},
+        f"/v1/{project['project_id']}/writing-profile",
+        json={},
     )
 
     assert response.status_code == 200, response.text
@@ -315,9 +334,12 @@ def test_profile_reads_do_not_mask_a_broken_history_schema(client):
 
 
 def test_invalid_profile_language_is_rejected_before_project_creation(client, tmp_path):
-    response = client.post("/v1/projects", json=_english_payload(
-        writing_profile_id="cn_web_novel_v1",
-    ))
+    response = client.post(
+        "/v1/projects",
+        json=_english_payload(
+            writing_profile_id="cn_web_novel_v1",
+        ),
+    )
     assert response.status_code == 422
     registry = tmp_path / "projects.json"
     if registry.exists():
@@ -325,15 +347,18 @@ def test_invalid_profile_language_is_rejected_before_project_creation(client, tm
 
 
 def test_english_suggest_fallback_is_english_and_not_persisted_as_setting(client):
-    response = client.post("/v1/projects/setup/suggest", json={
-        "content_language": "en-US",
-        "target_market": "global_english",
-        "publication_format": "web_serial",
-        "primary_genre": "fantasy",
-        "writing_profile_id": "en_progression_serial_v1",
-        "genre": "fantasy",
-        "n": 1,
-    })
+    response = client.post(
+        "/v1/projects/setup/suggest",
+        json={
+            "content_language": "en-US",
+            "target_market": "global_english",
+            "publication_format": "web_serial",
+            "primary_genre": "fantasy",
+            "writing_profile_id": "en_progression_serial_v1",
+            "genre": "fantasy",
+            "n": 1,
+        },
+    )
     assert response.status_code == 200, response.text
     body = response.json()
     if body["degraded"]:
@@ -343,8 +368,6 @@ def test_english_suggest_fallback_is_english_and_not_persisted_as_setting(client
         assert created.status_code == 201
         conn = _connect(created.json()["db_path"])
         try:
-            assert conn.execute(
-                "SELECT 1 FROM meta_kv WHERE key='premise'"
-            ).fetchone() is None
+            assert conn.execute("SELECT 1 FROM meta_kv WHERE key='premise'").fetchone() is None
         finally:
             conn.close()

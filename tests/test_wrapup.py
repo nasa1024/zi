@@ -2,6 +2,7 @@
 
 全部 FakeProvider，无网络。
 """
+
 from __future__ import annotations
 
 import pytest
@@ -9,13 +10,14 @@ from fastapi.testclient import TestClient
 
 from novelforge.control_plane.llm.anthropic_provider import _apply_user_prefix_cache
 
-
 # ── fixtures ──────────────────────────────────────────────────────────────────
+
 
 @pytest.fixture
 def tmp_data(tmp_path, monkeypatch):
     monkeypatch.setenv("NOVELFORGE_DATA", str(tmp_path))
     import novelforge.app.deps as deps_mod
+
     deps_mod._registry = None
     yield tmp_path
     deps_mod._registry = None
@@ -24,6 +26,7 @@ def tmp_data(tmp_path, monkeypatch):
 @pytest.fixture
 def client(tmp_data):
     from novelforge.app.main import app
+
     with TestClient(app) as c:
         yield c
 
@@ -37,6 +40,7 @@ def project(client):
 
 def _open_conn(project_id):
     from novelforge.app.deps import get_registry
+
     return get_registry().open_conn(project_id)
 
 
@@ -67,15 +71,14 @@ def _build_orch(project):
             return "修订稿正文。" * 150
         if "章正文：" in user:
             return "本章摘要。"
-        if "卷《" in user:           # 全局梗概调用
+        if "卷《" in user:  # 全局梗概调用
             return "全书至此：陆天入门修行。"
         if "各章摘要" in user:
             return "本卷至今：初入山门。"
         return "[]"
 
     fake = FakeProvider(factory=factory)
-    gw = LLMGateway(fake, BudgetLedger(max_tokens=10_000_000, max_usd=100.0,
-                                       max_revise_rounds=100))
+    gw = LLMGateway(fake, BudgetLedger(max_tokens=10_000_000, max_usd=100.0, max_revise_rounds=100))
     reg = SkillRegistry()
     register_default_skills(reg)
     cfg = NovelForgeConfig(project_id=project)
@@ -85,6 +88,7 @@ def _build_orch(project):
 
 def _seed_entity(project):
     from novelforge.ids import new_id
+
     conn = _open_conn(project)
     conn.execute(
         "INSERT INTO entities(id, canonical_name, entity_type) VALUES(?,?,?)",
@@ -95,6 +99,7 @@ def _seed_entity(project):
 
 
 # ── ① planner 前缀化 + CacheHint 传递 ─────────────────────────────────────────
+
 
 class TestPlannerPrefix:
     def test_planner_shares_stable_prefix_and_passes_cache_hint(self, client, project):
@@ -107,10 +112,8 @@ class TestPlannerPrefix:
         finally:
             conn.close()
 
-        planner_calls = [c for c in fake.calls
-                         if c["system"] and "策划助手" in c["system"]]
-        draft_calls = [c for c in fake.calls
-                       if c["system"] and "创作助手" in c["system"]]
+        planner_calls = [c for c in fake.calls if c["system"] and "策划助手" in c["system"]]
+        draft_calls = [c for c in fake.calls if c["system"] and "创作助手" in c["system"]]
         assert planner_calls and draft_calls
 
         planner_user = str(planner_calls[0]["messages"][-1].content)
@@ -125,8 +128,7 @@ class TestPlannerPrefix:
         assert "陆天" in planner_user[:stable_len]
         # draft / 软检查也带 cache_hint，且前缀长度一致
         assert draft_calls[0]["cache_hint"].user_prefix_chars == stable_len
-        soft_calls = [c for c in fake.calls
-                      if c["system"] and "一致性审稿员" in c["system"]]
+        soft_calls = [c for c in fake.calls if c["system"] and "一致性审稿员" in c["system"]]
         assert soft_calls and soft_calls[0]["cache_hint"].user_prefix_chars == stable_len
 
 
@@ -160,6 +162,7 @@ class TestApplyUserPrefixCache:
 
 # ── ② 全局梗概 ────────────────────────────────────────────────────────────────
 
+
 class TestGlobalSynopsis:
     def test_update_writes_meta_kv_and_recall_consumes(self, client, project):
         from novelforge.control_plane.orchestrator import _update_global_synopsis
@@ -174,9 +177,7 @@ class TestGlobalSynopsis:
             )
             conn.commit()
             _update_global_synopsis(conn, orch._gw)
-            row = conn.execute(
-                "SELECT value FROM meta_kv WHERE key='global_synopsis'"
-            ).fetchone()
+            row = conn.execute("SELECT value FROM meta_kv WHERE key='global_synopsis'").fetchone()
             assert row["value"] == "全书至此：陆天入门修行。"
 
             pack = gather_hard_context([], 5, conn)
@@ -199,28 +200,23 @@ class TestGlobalSynopsis:
             conn.commit()
             # 第 9 章：不触发
             _persist_chapter_summary(conn, orch._gw, 9, "第九章正文" * 100)
-            row = conn.execute(
-                "SELECT value FROM meta_kv WHERE key='global_synopsis'"
-            ).fetchone()
+            row = conn.execute("SELECT value FROM meta_kv WHERE key='global_synopsis'").fetchone()
             assert row is None
             # 第 10 章：触发
             _persist_chapter_summary(conn, orch._gw, 10, "第十章正文" * 100)
-            row = conn.execute(
-                "SELECT value FROM meta_kv WHERE key='global_synopsis'"
-            ).fetchone()
+            row = conn.execute("SELECT value FROM meta_kv WHERE key='global_synopsis'").fetchone()
             assert row is not None and row["value"]
         finally:
             conn.close()
 
     def test_empty_inputs_noop(self, client, project):
         from novelforge.control_plane.orchestrator import _update_global_synopsis
+
         orch, _ = _build_orch(project)
         conn = _open_conn(project)
         try:
-            _update_global_synopsis(conn, orch._gw)   # 无卷摘要无章摘要
-            row = conn.execute(
-                "SELECT value FROM meta_kv WHERE key='global_synopsis'"
-            ).fetchone()
+            _update_global_synopsis(conn, orch._gw)  # 无卷摘要无章摘要
+            row = conn.execute("SELECT value FROM meta_kv WHERE key='global_synopsis'").fetchone()
         finally:
             conn.close()
         assert row is None

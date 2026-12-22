@@ -1,4 +1,5 @@
 """Regression tests for tokenizer term caching and hoisted FTS rebuild context."""
+
 from __future__ import annotations
 
 import json
@@ -44,7 +45,8 @@ def isolated_tokenizer_state(monkeypatch):
 
 
 def test_cut_and_tokenize_register_each_jieba_term_at_most_once(
-    isolated_tokenizer_state, monkeypatch,
+    isolated_tokenizer_state,
+    monkeypatch,
 ):
     if not tok_mod._HAS_JIEBA:
         pytest.skip("jieba is not installed")
@@ -77,7 +79,8 @@ def test_cut_and_tokenize_register_each_jieba_term_at_most_once(
 
 
 def test_add_user_terms_deduplicates_jieba_registration_and_updates_fallback(
-    isolated_tokenizer_state, monkeypatch,
+    isolated_tokenizer_state,
+    monkeypatch,
 ):
     if tok_mod._HAS_JIEBA:
         added: list[str] = []
@@ -109,7 +112,8 @@ def test_add_user_terms_deduplicates_jieba_registration_and_updates_fallback(
 
 
 def test_fallback_cut_caches_matcher_matches_overlaps_and_avoids_double_normalization(
-    isolated_tokenizer_state, monkeypatch,
+    isolated_tokenizer_state,
+    monkeypatch,
 ):
     monkeypatch.setattr(tok_mod, "_HAS_JIEBA", False)
 
@@ -151,7 +155,8 @@ def test_fallback_cut_caches_matcher_matches_overlaps_and_avoids_double_normaliz
 
 
 def test_english_projects_remain_isolated_from_jieba(
-    isolated_tokenizer_state, monkeypatch,
+    isolated_tokenizer_state,
+    monkeypatch,
 ):
     if not tok_mod._HAS_JIEBA:
         pytest.skip("jieba is not installed")
@@ -161,8 +166,12 @@ def test_english_projects_remain_isolated_from_jieba(
 
     zh_version_before = tok_mod.tokenizer_version("zh-CN")
     tok_mod.add_user_terms(["Starfall", "Moon-Blade"], "en-US")
-    toks = tok_mod.cut("Mara drew her Moon-Blade at Starfall.", "en-US", user_terms=("Starfall", "Moon-Blade"))
-    fts = tok_mod.tokenize("Mara drew her Moon-Blade at Starfall.", "en-US", user_terms=("Starfall", "Moon-Blade"))
+    toks = tok_mod.cut(
+        "Mara drew her Moon-Blade at Starfall.", "en-US", user_terms=("Starfall", "Moon-Blade")
+    )
+    fts = tok_mod.tokenize(
+        "Mara drew her Moon-Blade at Starfall.", "en-US", user_terms=("Starfall", "Moon-Blade")
+    )
 
     assert added == []
     assert tok_mod._REGISTERED_JIEBA_TERMS == set()
@@ -172,7 +181,9 @@ def test_english_projects_remain_isolated_from_jieba(
 
 
 def test_rebuild_drafts_fts_hoists_project_tokenizer_context_and_avoids_per_chunk_add_word(
-    isolated_tokenizer_state, tmp_path: Path, monkeypatch,
+    isolated_tokenizer_state,
+    tmp_path: Path,
+    monkeypatch,
 ):
     db_path = tmp_path / "novel.db"
     l0_dir = tmp_path / "l0"
@@ -185,8 +196,7 @@ def test_rebuild_drafts_fts_hoists_project_tokenizer_context_and_avoids_per_chun
             )
         for ch in range(1, 6):
             text = "\n\n".join(
-                f"第{ch}章第{p}段：星海剑修{p % 10}在玄霜谷修炼。"
-                for p in range(1, 5)
+                f"第{ch}章第{p}段：星海剑修{p % 10}在玄霜谷修炼。" for p in range(1, 5)
             )
             rel = f"ch{ch:04d}_r00.txt"
             _, sha = atomic_write_l0(l0_dir, rel, text)
@@ -237,7 +247,8 @@ def test_rebuild_drafts_fts_hoists_project_tokenizer_context_and_avoids_per_chun
 
 
 def test_rebuild_facts_fts_does_not_repeat_jieba_add_word_across_fields(
-    isolated_tokenizer_state, monkeypatch,
+    isolated_tokenizer_state,
+    monkeypatch,
 ):
     if not tok_mod._HAS_JIEBA:
         pytest.skip("jieba is not installed")
@@ -284,7 +295,8 @@ def test_rebuild_facts_fts_does_not_repeat_jieba_add_word_across_fields(
 
 
 def test_caches_remain_bounded_under_many_term_snapshots(
-    isolated_tokenizer_state, monkeypatch,
+    isolated_tokenizer_state,
+    monkeypatch,
 ):
     monkeypatch.setattr(tok_mod, "_HAS_JIEBA", False)
     for i in range(tok_mod._TERM_CACHE_MAXSIZE + 40):

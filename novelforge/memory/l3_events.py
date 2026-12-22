@@ -9,13 +9,14 @@
 5. 产出 BibleChangeProposal 形状的 dict（op=add），由调用方写 staging（proposed，
    走人审兜底，绝不直接 commit——原则 2）。
 """
+
 from __future__ import annotations
 
 import json
 import re
 import sqlite3
-from typing import Any, Optional
 from collections.abc import Mapping
+from typing import Any
 
 from ..text_metrics import language_matches
 
@@ -35,24 +36,77 @@ _TYPE_TO_FACT = {
 }
 
 # 确定性信号词（召回优先，§06.3.3：发现由词表兜底，归一化交 LLM）
-_WORLD_RULE_MARKERS = ("法则", "规则", "天道", "铁律", "定律", "戒律", "禁制",
-                       "灵气复苏", "大道", "本源", "世界规则")
-_FORESHADOW_MARKERS = ("伏笔", "预言", "谶语", "预兆", "征兆", "暗示", "隐约",
-                       "日后", "多年后", "三百年后", "命中注定", "冥冥之中")
-_CONSTRAINT_MARKERS = ("禁忌", "绝不得", "不得外传", "严禁", "禁止", "不可泄露",
-                       "戒律", "绝不能", "违者")
+_WORLD_RULE_MARKERS = (
+    "法则",
+    "规则",
+    "天道",
+    "铁律",
+    "定律",
+    "戒律",
+    "禁制",
+    "灵气复苏",
+    "大道",
+    "本源",
+    "世界规则",
+)
+_FORESHADOW_MARKERS = (
+    "伏笔",
+    "预言",
+    "谶语",
+    "预兆",
+    "征兆",
+    "暗示",
+    "隐约",
+    "日后",
+    "多年后",
+    "三百年后",
+    "命中注定",
+    "冥冥之中",
+)
+_CONSTRAINT_MARKERS = (
+    "禁忌",
+    "绝不得",
+    "不得外传",
+    "严禁",
+    "禁止",
+    "不可泄露",
+    "戒律",
+    "绝不能",
+    "违者",
+)
 
 _WORLD_RULE_MARKERS_EN = (
-    "world rule", "law of magic", "law of the world", "immutable law",
-    "magic always", "magic never", "the rule is", "it is impossible for",
+    "world rule",
+    "law of magic",
+    "law of the world",
+    "immutable law",
+    "magic always",
+    "magic never",
+    "the rule is",
+    "it is impossible for",
 )
 _FORESHADOW_MARKERS_EN = (
-    "prophecy", "prophesied", "omen", "foretold", "foretell", "destined",
-    "one day", "someday", "years from now", "a sign of what was to come",
+    "prophecy",
+    "prophesied",
+    "omen",
+    "foretold",
+    "foretell",
+    "destined",
+    "one day",
+    "someday",
+    "years from now",
+    "a sign of what was to come",
 )
 _CONSTRAINT_MARKERS_EN = (
-    "forbidden", "must never", "may never", "cannot be revealed", "must not be revealed",
-    "under no circumstances", "prohibited", "taboo", "on pain of death",
+    "forbidden",
+    "must never",
+    "may never",
+    "cannot be revealed",
+    "must not be revealed",
+    "under no circumstances",
+    "prohibited",
+    "taboo",
+    "on pain of death",
 )
 
 # 书名号/引号内专名（新实体候选）
@@ -107,7 +161,7 @@ def scan_canon_signals(
             needle = m.casefold() if casefold else m
             if needle in haystack:
                 start = haystack.find(needle)
-                sigs.append({"type": typ, "anchor": text[start:start + len(m)]})
+                sigs.append({"type": typ, "anchor": text[start : start + len(m)]})
                 break
 
     if english:
@@ -152,10 +206,14 @@ def extract_canon_events(
         writing_profile=profile,
     )
     if not signals:
-        return []          # 零信号零 LLM 成本
+        return []  # 零信号零 LLM 成本
 
     atoms = _llm_normalize(
-        gateway, tier, draft_text, signals, writing_profile=profile,
+        gateway,
+        tier,
+        draft_text,
+        signals,
+        writing_profile=profile,
     )
     if not atoms:
         return []
@@ -169,13 +227,14 @@ def extract_canon_events(
             continue
         key = (prop["fact_type"], (prop.get("entity") or "").strip())
         if key in existing or key in seen:
-            continue       # 与出稿期候选 / 本批内去重
+            continue  # 与出稿期候选 / 本批内去重
         seen.add(key)
         proposals.append(prop)
     return proposals
 
 
 # ── 私有 ──────────────────────────────────────────────────────────────────────
+
 
 def _llm_normalize(
     gateway,
@@ -196,7 +255,8 @@ def _llm_normalize(
     hint = (", " if english else "、").join(sorted({s["type"] for s in signals}))
     user_content = (
         f"Detected possible canon signal classes: {hint}. Chapter source:\n\n{draft_text[:8000]}"
-        if english else f"本章疑似含 canon 信号（{hint}）。正文：\n\n{draft_text[:6000]}"
+        if english
+        else f"本章疑似含 canon 信号（{hint}）。正文：\n\n{draft_text[:6000]}"
     )
     system = compile_system_prompt(
         _L3_SYSTEM,
@@ -224,7 +284,7 @@ def _parse_atoms(text: str) -> list[dict]:
     raw = fence.group(1) if fence else None
     if raw is None:
         i, j = text.find("["), text.rfind("]")
-        raw = text[i:j + 1] if (i != -1 and j > i) else None
+        raw = text[i : j + 1] if (i != -1 and j > i) else None
     if raw is None:
         return []
     try:
@@ -250,36 +310,38 @@ def _to_proposal(
     evidence = (atom.get("evidence") or "").strip()
     if not statement or not evidence:
         return None
-    if evidence not in draft_text:           # §06.3.1 证据后验校验
+    if evidence not in draft_text:  # §06.3.1 证据后验校验
         return None
     profile = _normalize_explicit_profile(writing_profile)
     language = str(profile.get("content_language") or "zh-CN")
     english = language.lower().replace("_", "-").startswith("en")
     if english and not language_matches(statement, language):
         return None
-    entity = (atom.get("name") or None)
-    return normalize_proposal_fact_type({
-        "op": "add",
-        "fact_type": _TYPE_TO_FACT[typ],
-        "entity": entity,
-        "new": {"statement": statement, "canon_kind": typ},
-        "reason": (
-            f"L3 event-driven canonical extraction ({typ})"
-            if english else f"L3 事件驱动抽取（{typ}）"
-        ),
-        "evidence_refs": [{"chapter": chapter, "quote": evidence}],
-        "valid_from_chapter": chapter,
-        "risk_tier": "medium",               # canon 级 → 人审兜底
-        "source": "l3",
-    })
+    entity = atom.get("name") or None
+    return normalize_proposal_fact_type(
+        {
+            "op": "add",
+            "fact_type": _TYPE_TO_FACT[typ],
+            "entity": entity,
+            "new": {"statement": statement, "canon_kind": typ},
+            "reason": (
+                f"L3 event-driven canonical extraction ({typ})"
+                if english
+                else f"L3 事件驱动抽取（{typ}）"
+            ),
+            "evidence_refs": [{"chapter": chapter, "quote": evidence}],
+            "valid_from_chapter": chapter,
+            "risk_tier": "medium",  # canon 级 → 人审兜底
+            "source": "l3",
+        }
+    )
 
 
 def _existing_keys(conn: sqlite3.Connection, chapter: int) -> set:
     """本章已有候选的 (fact_type, entity_name) 集，用于去重。"""
     keys: set = set()
     rows = conn.execute(
-        "SELECT fact_type, entity_id, proposal_json FROM fact_candidates"
-        " WHERE source_chapter=?",
+        "SELECT fact_type, entity_id, proposal_json FROM fact_candidates WHERE source_chapter=?",
         (chapter,),
     ).fetchall()
     for r in rows:

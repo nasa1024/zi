@@ -1,10 +1,10 @@
 """Migration v20 -> v21: project writing profiles and language isolation."""
+
 from __future__ import annotations
 
 import sqlite3
 
 from . import column_exists, register, table_exists
-
 
 _PROFILE_TABLE = """
 CREATE TABLE IF NOT EXISTS writing_profile_versions (
@@ -66,7 +66,9 @@ def migrate_v21(conn: sqlite3.Connection) -> None:
             "INTEGER NOT NULL DEFAULT 0 CHECK(rights_confirmed IN (0,1))",
         )
         _add_column(
-            conn, "style_anchors", "profile_tags",
+            conn,
+            "style_anchors",
+            "profile_tags",
             "TEXT NOT NULL DEFAULT '[]' CHECK(json_valid(profile_tags))",
         )
         conn.execute(

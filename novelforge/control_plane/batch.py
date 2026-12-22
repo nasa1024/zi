@@ -15,15 +15,16 @@
 未处理/被丢弃的正文只留在 ``draft_batch_chapters``，从不进入 ``draft_index``，
 因此 ``next_chapter_no`` 与 autopilot 断点续写保持正确。
 """
+
 from __future__ import annotations
 
 import json
 import logging
 import re
 import sqlite3
-from dataclasses import dataclass, field
-from typing import Any, Optional
 from collections.abc import Callable
+from dataclasses import dataclass, field
+from typing import Any
 
 from ..craft.extensions import build_draft_briefs
 from ..craft.pacing import PacingController
@@ -57,21 +58,21 @@ ProgressCallback = Callable[[dict], None]
 
 @dataclass
 class BatchOutcome:
-    batch_id: str | None                 # 首个 draft_batches 行（顺序模式为 None）
-    mode: str                               # "batch" | "sequential"
+    batch_id: str | None  # 首个 draft_batches 行（顺序模式为 None）
+    mode: str  # "batch" | "sequential"
     requested: list[int]
     accepted: list[ChapterOutcome] = field(default_factory=list)
     rejected: list[ChapterOutcome] = field(default_factory=list)
-    outcomes: list[ChapterOutcome] = field(default_factory=list)   # 处理顺序（含失败章）
+    outcomes: list[ChapterOutcome] = field(default_factory=list)  # 处理顺序（含失败章）
     discarded: list[dict] = field(default_factory=list)  # {chapter, batch_id, reason}
     regenerations: int = 0
-    status: str = "completed"               # completed | partial | failed | canceled
+    status: str = "completed"  # completed | partial | failed | canceled
     error: str | None = None
     # circuit_broken | exception | regenerations | chapter_failed（顺序模式）
     error_kind: str | None = None
     batch_ids: list[str] = field(default_factory=list)
-    chapter_batch: dict[int, str] = field(default_factory=dict)   # chapter -> draft batch id
-    batch_tokens: int = 0                   # 全部连写调用（含补规划）消耗
+    chapter_batch: dict[int, str] = field(default_factory=dict)  # chapter -> draft batch id
+    batch_tokens: int = 0  # 全部连写调用（含补规划）消耗
     batch_usd: float = 0.0
     capacity: int = 1
     # batch_* 中未能摊入任何接受章的部分（整窗无接受章时）；usage_* 总成本含此项
@@ -137,6 +138,7 @@ def chapter_summary(outcome: ChapterOutcome, *, batch_id: str | None = None) -> 
 
 # ── 资格判定 ──────────────────────────────────────────────────────────────────
 
+
 def batch_capacity(gateway: Any, cfg: Any, profile: dict) -> int:
     """一次连写调用最多起草的章数；1 = 走单章流程。
 
@@ -152,7 +154,8 @@ def batch_capacity(gateway: Any, cfg: Any, profile: dict) -> int:
     if getattr(bcfg, "require_long_output", True) and not getattr(caps, "long_output", False):
         return 1
     per_chapter = per_chapter_output_tokens(
-        profile, int(getattr(cfg, "draft_target_chars", 3000) or 3000),
+        profile,
+        int(getattr(cfg, "draft_target_chars", 3000) or 3000),
     )
     try:
         by_tokens = int(caps.max_tokens_out) // max(1, per_chapter)
@@ -168,6 +171,7 @@ def batch_threshold(cfg: Any) -> int:
 
 # ── draft_batches 持久化（老库缺表时静默降级为纯内存）─────────────────────────
 
+
 def _db(conn: sqlite3.Connection, sql: str, params: tuple) -> None:
     try:
         conn.execute(sql, params)
@@ -180,42 +184,65 @@ def _db(conn: sqlite3.Connection, sql: str, params: tuple) -> None:
             pass
 
 
-def _insert_batch(conn, batch_id: str, window: list[int], *, origin: str,
-                  model_id: str | None, detail: dict) -> None:
-    _db(conn,
+def _insert_batch(
+    conn, batch_id: str, window: list[int], *, origin: str, model_id: str | None, detail: dict
+) -> None:
+    _db(
+        conn,
         "INSERT INTO draft_batches(id, start_chapter, end_chapter, status, origin,"
         " model_id, detail_json) VALUES(?, ?, ?, 'running', ?, ?, ?)",
-        (batch_id, window[0], window[-1], origin, model_id,
-         json.dumps(detail, ensure_ascii=False)))
+        (batch_id, window[0], window[-1], origin, model_id, json.dumps(detail, ensure_ascii=False)),
+    )
 
 
-def _insert_batch_chapter(conn, batch_id: str, chapter: int, seq: int, text: str,
-                          status: str, reason: str | None) -> None:
-    _db(conn,
+def _insert_batch_chapter(
+    conn, batch_id: str, chapter: int, seq: int, text: str, status: str, reason: str | None
+) -> None:
+    _db(
+        conn,
         "INSERT OR REPLACE INTO draft_batch_chapters(id, batch_id, chapter, seq,"
         " draft_text, status, reason) VALUES(?, ?, ?, ?, ?, ?, ?)",
-        (new_id("bch"), batch_id, chapter, seq, text, status, reason))
+        (new_id("bch"), batch_id, chapter, seq, text, status, reason),
+    )
 
 
-def _mark_batch_chapter(conn, batch_id: str, chapter: int, status: str, *,
-                        run_id: str | None = None, reason: str | None = None) -> None:
-    _db(conn,
+def _mark_batch_chapter(
+    conn,
+    batch_id: str,
+    chapter: int,
+    status: str,
+    *,
+    run_id: str | None = None,
+    reason: str | None = None,
+) -> None:
+    _db(
+        conn,
         "UPDATE draft_batch_chapters SET status=?, run_id=COALESCE(?, run_id),"
         " reason=COALESCE(?, reason), updated_at=datetime('now')"
         " WHERE batch_id=? AND chapter=?",
-        (status, run_id, reason, batch_id, chapter))
+        (status, run_id, reason, batch_id, chapter),
+    )
 
 
-def _finalize_batch(conn, batch_id: str, status: str, *, tokens: int, usd: float,
-                    detail: dict) -> None:
-    _db(conn,
+def _finalize_batch(
+    conn, batch_id: str, status: str, *, tokens: int, usd: float, detail: dict
+) -> None:
+    _db(
+        conn,
         "UPDATE draft_batches SET status=?, tokens_spent=?, usd_spent=?, detail_json=?,"
         " updated_at=datetime('now') WHERE id=?",
-        (status, int(tokens), round(float(usd), 6),
-         json.dumps(detail, ensure_ascii=False), batch_id))
+        (
+            status,
+            int(tokens),
+            round(float(usd), 6),
+            json.dumps(detail, ensure_ascii=False),
+            batch_id,
+        ),
+    )
 
 
 # ── 起草一个窗口 ─────────────────────────────────────────────────────────────
+
 
 @dataclass
 class _WindowDraft:
@@ -233,13 +260,15 @@ def _resolve_goal(conn, chapter: int, chapter_goals: dict | None) -> str:
             return str(goal)
     try:
         from ..app.chapter_suggest import assemble_chapter_goal
+
         return assemble_chapter_goal(conn, chapter)[0]
     except Exception:
         return ""
 
 
-def _skill_ctx(orch: Orchestrator, conn, chapter: int, workspace: dict, profile: dict,
-               *, as_of_chapter: int) -> SkillContext:
+def _skill_ctx(
+    orch: Orchestrator, conn, chapter: int, workspace: dict, profile: dict, *, as_of_chapter: int
+) -> SkillContext:
     cfg = orch.config
     quality_rules = profile.get("quality_rules") or {}
     target_range = quality_rules.get("chapter_word_range") or [1500, 2500]
@@ -274,8 +303,11 @@ def _brief_key(line: str) -> str:
 
 
 def _brief_lines(brief: str) -> set[str]:
-    return {_brief_key(line) for line in str(brief or "").splitlines()
-            if line.strip() and not line.lstrip().startswith("#")}
+    return {
+        _brief_key(line)
+        for line in str(brief or "").splitlines()
+        if line.strip() and not line.lstrip().startswith("#")
+    }
 
 
 def _fresh_brief(brief: str, seen: set[str]) -> str:
@@ -285,7 +317,7 @@ def _fresh_brief(brief: str, seen: set[str]) -> str:
     for block in str(brief or "").split("\n\n"):
         lines = [line for line in block.splitlines() if line.strip()]
         head = lines[:1] if lines and lines[0].lstrip().startswith("#") else []
-        body = lines[len(head):]
+        body = lines[len(head) :]
         fresh = [line for line in body if _brief_key(line) not in seen]
         seen.update(_brief_key(line) for line in body)
         if fresh:
@@ -293,8 +325,9 @@ def _fresh_brief(brief: str, seen: set[str]) -> str:
     return "\n\n".join(blocks)
 
 
-def _draft_window(conn, window: list[int], goals: dict[int, str], *,
-                  orch: Orchestrator, profile: dict) -> _WindowDraft:
+def _draft_window(
+    conn, window: list[int], goals: dict[int, str], *, orch: Orchestrator, profile: dict
+) -> _WindowDraft:
     """为窗口内各章准备契约/节拍并发起一次连写调用（起始章上下文 as_of(start-1)）。"""
     cfg = orch.config
     ledger = orch.gateway.ledger
@@ -306,8 +339,9 @@ def _draft_window(conn, window: list[int], goals: dict[int, str], *,
     recall_pack = gather_recall_pack(cfg, conn, start, chapter_goal=goals[start])
     start_plan = gather_plan_context(conn, start, lookahead_chapters=5)
     pacing = PacingController()
-    pacing_state = pacing.get_state(   # 与 generate_chapter 的 RECALL 段同口径（F3 阈值）
-        conn, max_low_streak=getattr(getattr(cfg, "polarity", None), "max_low_streak", None),
+    pacing_state = pacing.get_state(  # 与 generate_chapter 的 RECALL 段同口径（F3 阈值）
+        conn,
+        max_low_streak=getattr(getattr(cfg, "polarity", None), "max_low_streak", None),
     )
     hint = _profile_pacing_hint(profile, pacing, pacing_state)
     start_goal = (goals[start] + "\n" + hint).strip() if hint else goals[start]
@@ -326,28 +360,40 @@ def _draft_window(conn, window: list[int], goals: dict[int, str], *,
         "pacing_state": pacing_state,
     }
     base_ws["craft_brief"] = build_draft_briefs(
-        conn, start, base_ws, language=language, cfg=cfg,
+        conn,
+        start,
+        base_ws,
+        language=language,
+        cfg=cfg,
     )
 
     specs: list[dict] = []
     beats_by_chapter: dict[int, list[dict]] = {}
     seen_brief_lines = _brief_lines(base_ws["craft_brief"])
     for chapter in window:
-        plan = start_plan if chapter == start else gather_plan_context(
-            conn, chapter, lookahead_chapters=5,
+        plan = (
+            start_plan
+            if chapter == start
+            else gather_plan_context(
+                conn,
+                chapter,
+                lookahead_chapters=5,
+            )
         )
         goal = start_goal if chapter == start else goals[chapter]
         contract_text = plan.render_contract_for_draft(language)
         guardrails = plan.render_guardrails_for_draft(language)
         contract = contract_text or guardrails
         if chapter == start:
-            brief, section_brief = base_ws["craft_brief"], ""   # 起始章 brief 已在 prompt 顶部
+            brief, section_brief = base_ws["craft_brief"], ""  # 起始章 brief 已在 prompt 顶部
         else:
             # 逐章动态提示（F1 到期承诺提醒 / F3 上一章计划高潮后的余韵 / F5 爽点三段式…）：
             # 纯 DB 读、确定性，账本为 as_of(起始章-1) 的近似（与各章契约同口径）。
             # 否则窗口内后续章永远看不到"本章该提醒的承诺"。同窗口内已出现过的条目只说一次。
             brief = build_draft_briefs(
-                conn, chapter, {
+                conn,
+                chapter,
+                {
                     **base_ws,
                     "chapter_goal": goal,
                     "plan_context": plan,
@@ -355,7 +401,8 @@ def _draft_window(conn, window: list[int], goals: dict[int, str], *,
                     "future_guardrails": guardrails,
                     "chapter_contract_context": contract_text,
                 },
-                language=language, cfg=cfg,
+                language=language,
+                cfg=cfg,
             )
             section_brief = _fresh_brief(brief, seen_brief_lines)
         beats = [dict(b) for b in plan.selected_beats]
@@ -376,13 +423,15 @@ def _draft_window(conn, window: list[int], goals: dict[int, str], *,
             )
             beats = list(plan_ws.get("beats") or []) if result.ok else []
         beats_by_chapter[chapter] = beats
-        specs.append({
-            "chapter": chapter,
-            "goal": goal,
-            "contract": contract,
-            "brief": section_brief,
-            "beats": beats,
-        })
+        specs.append(
+            {
+                "chapter": chapter,
+                "goal": goal,
+                "contract": contract,
+                "brief": section_brief,
+                "beats": beats,
+            }
+        )
 
     ws = {**base_ws, "batch_chapters": specs}
     result = orch.registry.invoke(
@@ -413,13 +462,16 @@ def _apportion(conn, outcomes: list[ChapterOutcome], tokens: int, usd: float) ->
         outcome.usage_tokens += share
         outcome.usage_usd += share_usd
         if outcome.run_id:
-            _db(conn,
+            _db(
+                conn,
                 "UPDATE pipeline_run SET tokens_spent=COALESCE(tokens_spent, 0)+?,"
                 " usd_spent=ROUND(COALESCE(usd_spent, 0)+?, 6) WHERE run_id=?",
-                (share, share_usd, outcome.run_id))
+                (share, share_usd, outcome.run_id),
+            )
 
 
 # ── 主入口 ────────────────────────────────────────────────────────────────────
+
 
 def run_batch(
     conn: sqlite3.Connection,
@@ -465,8 +517,16 @@ def run_batch(
 
     def stage_cb(chapter: int):
         def _cb(stage: str, status: str, detail: dict) -> None:
-            emit({"event": "stage", "chapter": chapter, "stage": stage,
-                  "status": status, "detail": detail})
+            emit(
+                {
+                    "event": "stage",
+                    "chapter": chapter,
+                    "stage": stage,
+                    "status": status,
+                    "detail": detail,
+                }
+            )
+
         return _cb
 
     probe = make_orchestrator()
@@ -483,12 +543,32 @@ def run_batch(
     out = BatchOutcome(batch_id=None, mode=mode, requested=requested, capacity=capacity)
 
     if mode == "sequential":
-        _run_sequential(conn, out, make_orchestrator, chapter_goals, interaction_mode,
-                        emit, canceled, stage_cb, chapter_cb, first_orch=probe)
+        _run_sequential(
+            conn,
+            out,
+            make_orchestrator,
+            chapter_goals,
+            interaction_mode,
+            emit,
+            canceled,
+            stage_cb,
+            chapter_cb,
+            first_orch=probe,
+        )
     else:
-        _run_windows(conn, out, make_orchestrator, chapter_goals, interaction_mode, origin,
-                     emit, canceled, stage_cb, chapter_cb,
-                     max_regenerations=max(0, int(cfg.batch.max_regenerations)))
+        _run_windows(
+            conn,
+            out,
+            make_orchestrator,
+            chapter_goals,
+            interaction_mode,
+            origin,
+            emit,
+            canceled,
+            stage_cb,
+            chapter_cb,
+            max_regenerations=max(0, int(cfg.batch.max_regenerations)),
+        )
 
     accepted = {o.chapter for o in out.accepted}
     if out.status != "canceled":
@@ -509,12 +589,29 @@ def _record(out: BatchOutcome, outcome: ChapterOutcome, batch_id: str | None) ->
         out.chapter_batch[outcome.chapter] = batch_id
 
 
-def _run_sequential(conn, out: BatchOutcome, make_orchestrator, chapter_goals,
-                    interaction_mode, emit, canceled, stage_cb, chapter_cb,
-                    *, first_orch: Orchestrator) -> None:
+def _run_sequential(
+    conn,
+    out: BatchOutcome,
+    make_orchestrator,
+    chapter_goals,
+    interaction_mode,
+    emit,
+    canceled,
+    stage_cb,
+    chapter_cb,
+    *,
+    first_orch: Orchestrator,
+) -> None:
     """非长输出模型：逐章调用 generate_chapter（依旧"一次写多章"，只是每章一次调用）。"""
-    emit({"event": "batch_start", "batch_id": None, "mode": "sequential",
-          "chapters": list(out.requested), "capacity": out.capacity})
+    emit(
+        {
+            "event": "batch_start",
+            "batch_id": None,
+            "mode": "sequential",
+            "chapters": list(out.requested),
+            "capacity": out.capacity,
+        }
+    )
     orch: Orchestrator | None = first_orch
     for chapter in out.requested:
         if canceled():
@@ -523,15 +620,16 @@ def _run_sequential(conn, out: BatchOutcome, make_orchestrator, chapter_goals,
         orch = orch or make_orchestrator()
         try:
             outcome = orch.generate_chapter(
-                chapter, conn,
+                chapter,
+                conn,
                 chapter_goal=_resolve_goal(conn, chapter, chapter_goals),
                 interaction_mode=interaction_mode,
                 progress_cb=stage_cb(chapter),
             )
-        except Exception as exc:   # generate_chapter 自身兜底；这里只防编排器构造/回调异常
+        except Exception as exc:  # generate_chapter 自身兜底；这里只防编排器构造/回调异常
             out.error, out.error_kind = str(exc), _error_kind(exc)
             return
-        orch = None   # 每章全新 gateway/ledger（防 revise_rounds 累计熔断与预算串章）
+        orch = None  # 每章全新 gateway/ledger（防 revise_rounds 累计熔断与预算串章）
         _record(out, outcome, None)
         emit({"event": "chapter_done", **out.chapter_summary(outcome)})
         callback_error = _notify(chapter_cb, chapter, outcome)
@@ -568,9 +666,13 @@ def _persisted_since(conn, chapter: int, mark: int | None) -> bool:
     if mark is None:
         return False
     try:
-        return conn.execute(
-            "SELECT 1 FROM draft_index WHERE chapter=? AND rowid>? LIMIT 1", (chapter, mark),
-        ).fetchone() is not None
+        return (
+            conn.execute(
+                "SELECT 1 FROM draft_index WHERE chapter=? AND rowid>? LIMIT 1",
+                (chapter, mark),
+            ).fetchone()
+            is not None
+        )
     except sqlite3.Error:
         return False
 
@@ -579,9 +681,20 @@ def _error_kind(exc: BaseException) -> str:
     return "circuit_broken" if isinstance(exc, CircuitTripped) else "exception"
 
 
-def _run_windows(conn, out: BatchOutcome, make_orchestrator, chapter_goals,
-                 interaction_mode, origin, emit, canceled, stage_cb, chapter_cb,
-                 *, max_regenerations: int) -> None:
+def _run_windows(
+    conn,
+    out: BatchOutcome,
+    make_orchestrator,
+    chapter_goals,
+    interaction_mode,
+    origin,
+    emit,
+    canceled,
+    stage_cb,
+    chapter_cb,
+    *,
+    max_regenerations: int,
+) -> None:
     end = out.requested[-1]
     next_chapter = out.requested[0]
     kind = "initial"
@@ -594,14 +707,15 @@ def _run_windows(conn, out: BatchOutcome, make_orchestrator, chapter_goals,
             out.status = "canceled"
             return
         if kind == "regenerate":
-            out.regenerations += 1          # 只有真正发起重写才计数（取消不算）
+            out.regenerations += 1  # 只有真正发起重写才计数（取消不算）
             regen_streak += 1
         profile = get_project_writing_profile(conn, chapter=next_chapter)
         window = [next_chapter]
         for chapter in range(next_chapter + 1, min(end, next_chapter + out.capacity - 1) + 1):
             # 写作配置在窗口内切换（effective_from_chapter）→ 窗口在切换前截断
-            if (get_project_writing_profile(conn, chapter=chapter).get("cache_key")
-                    != profile.get("cache_key")):
+            if get_project_writing_profile(conn, chapter=chapter).get("cache_key") != profile.get(
+                "cache_key"
+            ):
                 break
             window.append(chapter)
 
@@ -614,15 +728,32 @@ def _run_windows(conn, out: BatchOutcome, make_orchestrator, chapter_goals,
         out.batch_ids.append(batch_id)
         if out.batch_id is None:
             out.batch_id = batch_id
-        detail: dict = {"root_batch_id": out.batch_id, "kind": kind,
-                        "attempt": out.regenerations, "requested": window}
+        detail: dict = {
+            "root_batch_id": out.batch_id,
+            "kind": kind,
+            "attempt": out.regenerations,
+            "requested": window,
+        }
         _insert_batch(conn, batch_id, window, origin=origin, model_id=model_id, detail=detail)
         if kind == "initial":
-            emit({"event": "batch_start", "batch_id": batch_id, "mode": "batch",
-                  "chapters": list(out.requested), "capacity": out.capacity})
+            emit(
+                {
+                    "event": "batch_start",
+                    "batch_id": batch_id,
+                    "mode": "batch",
+                    "chapters": list(out.requested),
+                    "capacity": out.capacity,
+                }
+            )
         elif kind == "regenerate":
-            emit({"event": "batch_regenerate", "batch_id": batch_id,
-                  "from_chapter": window[0], "attempt": out.regenerations})
+            emit(
+                {
+                    "event": "batch_regenerate",
+                    "batch_id": batch_id,
+                    "from_chapter": window[0],
+                    "attempt": out.regenerations,
+                }
+            )
 
         goals = {chapter: _resolve_goal(conn, chapter, chapter_goals) for chapter in window}
         try:
@@ -635,12 +766,28 @@ def _run_windows(conn, out: BatchOutcome, make_orchestrator, chapter_goals,
             out.unapportioned_tokens += spent_tokens
             out.unapportioned_usd += spent_usd
             out.error, out.error_kind = str(exc), _error_kind(exc)
-            _finalize_batch(conn, batch_id, "failed", tokens=spent_tokens, usd=spent_usd,
-                            detail={**detail, "error": str(exc)[:500]})
+            _finalize_batch(
+                conn,
+                batch_id,
+                "failed",
+                tokens=spent_tokens,
+                usd=spent_usd,
+                detail={**detail, "error": str(exc)[:500]},
+            )
             # 失败调用同样已花钱：照常通报成本（autopilot 据此累计会话预算）
-            emit({"event": "batch_draft", "batch_id": batch_id, "from_chapter": window[0],
-                  "to_chapter": window[-1], "parsed": [], "rejected": {},
-                  "tokens": spent_tokens, "usd": spent_usd, "error": str(exc)[:500]})
+            emit(
+                {
+                    "event": "batch_draft",
+                    "batch_id": batch_id,
+                    "from_chapter": window[0],
+                    "to_chapter": window[-1],
+                    "parsed": [],
+                    "rejected": {},
+                    "tokens": spent_tokens,
+                    "usd": spent_usd,
+                    "error": str(exc)[:500],
+                }
+            )
             return
         out.batch_tokens += draft.tokens
         out.batch_usd += draft.usd
@@ -662,16 +809,25 @@ def _run_windows(conn, out: BatchOutcome, make_orchestrator, chapter_goals,
                 row_status, reason = "discarded", f"after_rejected:{gap}"
             if reason:
                 reasons[chapter] = reason
-            _insert_batch_chapter(conn, batch_id, chapter, seq,
-                                  draft.drafts.get(chapter, ""), row_status, reason)
-        emit({"event": "batch_draft", "batch_id": batch_id, "from_chapter": window[0],
-              "to_chapter": window[-1], "parsed": sorted(draft.drafts),
-              "rejected": {str(k): v for k, v in sorted(draft.rejects.items())},
-              "tokens": draft.tokens, "usd": draft.usd})
+            _insert_batch_chapter(
+                conn, batch_id, chapter, seq, draft.drafts.get(chapter, ""), row_status, reason
+            )
+        emit(
+            {
+                "event": "batch_draft",
+                "batch_id": batch_id,
+                "from_chapter": window[0],
+                "to_chapter": window[-1],
+                "parsed": sorted(draft.drafts),
+                "rejected": {str(k): v for k, v in sorted(draft.rejects.items())},
+                "tokens": draft.tokens,
+                "usd": draft.usd,
+            }
+        )
 
         # 逐章校验提交（严格按序；每章全新 gateway/ledger）
         window_accepted: list[ChapterOutcome] = []
-        stop: str | None = None          # canceled | fatal | chapter_failed | unresolved_blocks
+        stop: str | None = None  # canceled | fatal | chapter_failed | unresolved_blocks
         stop_chapter: int | None = None
         for chapter in usable:
             if canceled():
@@ -680,7 +836,8 @@ def _run_windows(conn, out: BatchOutcome, make_orchestrator, chapter_goals,
             draft_mark = _draft_rowid(conn)
             try:
                 outcome = make_orchestrator().generate_chapter(
-                    chapter, conn,
+                    chapter,
+                    conn,
                     chapter_goal=goals[chapter],
                     interaction_mode=interaction_mode,
                     progress_cb=stage_cb(chapter),
@@ -688,7 +845,7 @@ def _run_windows(conn, out: BatchOutcome, make_orchestrator, chapter_goals,
                     predrafted_beats=draft.beats.get(chapter) or [],
                     batch_id=batch_id,
                 )
-            except Exception as exc:     # generate_chapter 自身兜底；这里只防构造/回调异常
+            except Exception as exc:  # generate_chapter 自身兜底；这里只防构造/回调异常
                 out.error, out.error_kind = str(exc), _error_kind(exc)
                 _mark_batch_chapter(conn, batch_id, chapter, "rejected", reason=str(exc)[:300])
                 reasons[chapter] = "exception"
@@ -704,12 +861,24 @@ def _run_windows(conn, out: BatchOutcome, make_orchestrator, chapter_goals,
                 accepted_reason = f"post_persist_error: {outcome.error or 'exception'}"[:300]
             _record(out, outcome, batch_id)
             if outcome.ok:
-                _mark_batch_chapter(conn, batch_id, chapter, "accepted", run_id=outcome.run_id,
-                                    reason=accepted_reason)
+                _mark_batch_chapter(
+                    conn,
+                    batch_id,
+                    chapter,
+                    "accepted",
+                    run_id=outcome.run_id,
+                    reason=accepted_reason,
+                )
                 window_accepted.append(outcome)
             else:
-                _mark_batch_chapter(conn, batch_id, chapter, "rejected", run_id=outcome.run_id,
-                                    reason=(outcome.error or "chapter_failed")[:300])
+                _mark_batch_chapter(
+                    conn,
+                    batch_id,
+                    chapter,
+                    "rejected",
+                    run_id=outcome.run_id,
+                    reason=(outcome.error or "chapter_failed")[:300],
+                )
             emit({"event": "chapter_done", **out.chapter_summary(outcome)})
             callback_error = _notify(chapter_cb, chapter, outcome)
             if callback_error is not None:
@@ -731,22 +900,25 @@ def _run_windows(conn, out: BatchOutcome, make_orchestrator, chapter_goals,
 
         # 窗口内未被接受的章（必然是后缀）全部作废；未处理的 pending 行标 discarded
         accepted_now = [o.chapter for o in window_accepted]
-        thrown = window[len(accepted_now):]
+        thrown = window[len(accepted_now) :]
         tail_reason = {
             "canceled": "canceled",
             "fatal": "aborted",
             "chapter_failed": f"after_failed:{stop_chapter}",
             "unresolved_blocks": f"after_blocked:{stop_chapter}",
         }.get(stop or "", f"after_rejected:{gap}")
-        processed = {o.chapter for o in out.outcomes if out.chapter_batch.get(o.chapter) == batch_id}
+        processed = {
+            o.chapter for o in out.outcomes if out.chapter_batch.get(o.chapter) == batch_id
+        }
         for chapter in thrown:
             if chapter in processed:
-                continue            # 流水线失败章：在 outcomes 里（ok=False）
+                continue  # 流水线失败章：在 outcomes 里（ok=False）
             if chapter not in reasons:
                 reasons[chapter] = tail_reason
                 _mark_batch_chapter(conn, batch_id, chapter, "discarded", reason=tail_reason)
-            out.discarded.append({"chapter": chapter, "batch_id": batch_id,
-                                  "reason": reasons[chapter]})
+            out.discarded.append(
+                {"chapter": chapter, "batch_id": batch_id, "reason": reasons[chapter]}
+            )
         failure_reason = stop or (f"draft_{reasons.get(gap, 'missing')}" if gap else None)
         if stop == "canceled":
             window_status = "canceled"
@@ -756,17 +928,30 @@ def _run_windows(conn, out: BatchOutcome, make_orchestrator, chapter_goals,
             window_status = "partial"
         else:
             window_status = "failed"
-        _finalize_batch(conn, batch_id, window_status, tokens=draft.tokens, usd=draft.usd,
-                        detail={
-                            **detail,
-                            "accepted": accepted_now,
-                            "parse_rejects": {str(k): v for k, v in sorted(draft.rejects.items())},
-                            "thrown": thrown,
-                            "failure_reason": failure_reason,
-                        })
+        _finalize_batch(
+            conn,
+            batch_id,
+            window_status,
+            tokens=draft.tokens,
+            usd=draft.usd,
+            detail={
+                **detail,
+                "accepted": accepted_now,
+                "parse_rejects": {str(k): v for k, v in sorted(draft.rejects.items())},
+                "thrown": thrown,
+                "failure_reason": failure_reason,
+            },
+        )
         if thrown:
-            emit({"event": "batch_discarded", "batch_id": batch_id,
-                  "from_chapter": thrown[0], "chapters": thrown, "reason": failure_reason})
+            emit(
+                {
+                    "event": "batch_discarded",
+                    "batch_id": batch_id,
+                    "from_chapter": thrown[0],
+                    "chapters": thrown,
+                    "reason": failure_reason,
+                }
+            )
 
         if stop == "canceled":
             out.status = "canceled"
@@ -774,7 +959,7 @@ def _run_windows(conn, out: BatchOutcome, make_orchestrator, chapter_goals,
         if stop == "fatal":
             return
         if window_accepted:
-            regen_streak = 0                # 有进展：之前的重写已解决问题
+            regen_streak = 0  # 有进展：之前的重写已解决问题
         if not thrown:
             next_chapter = window[-1] + 1
             kind = "continue"

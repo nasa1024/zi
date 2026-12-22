@@ -11,18 +11,22 @@ recall/卷 rollup 消费。
   PATCH /{project_id}/summaries/volumes/{volume_no}   → 覆写卷滚动摘要
   PATCH /{project_id}/summaries/chapters/{chapter}    → upsert 章摘要
 """
+
 from __future__ import annotations
 
 from fastapi import APIRouter, Depends, HTTPException
 
-from ..deps import ProjectRegistry, get_registry
-from ..models import (
-    ChapterSummaryUpdateRequest, GlobalSynopsisUpdateRequest,
-    SummaryBoardResponse, SummaryChapterItem, SummaryVolumeItem,
-    VolumeSummaryUpdateRequest,
-)
 from ...db.connection import get_meta, set_meta
 from ...ids import new_id
+from ..deps import ProjectRegistry, get_registry
+from ..models import (
+    ChapterSummaryUpdateRequest,
+    GlobalSynopsisUpdateRequest,
+    SummaryBoardResponse,
+    SummaryChapterItem,
+    SummaryVolumeItem,
+    VolumeSummaryUpdateRequest,
+)
 
 router = APIRouter(tags=["summaries"])
 
@@ -49,16 +53,28 @@ def summary_board(
         ).fetchall()
         return SummaryBoardResponse(
             global_synopsis=get_meta(conn, "global_synopsis"),
-            volumes=[SummaryVolumeItem(
-                volume_no=v["volume_no"], title=v["title"],
-                rolling_summary=v["rolling_summary"],
-                start_chapter=v["start_chapter"], end_chapter=v["end_chapter"],
-                status=v["status"]) for v in vols],
-            chapters=[SummaryChapterItem(
-                chapter=c["chapter"], summary=c["summary"],
-                volume_no=c["volume_no"], title=c["title"],
-                word_count=c["word_count"], created_at=c["created_at"])
-                for c in chapters],
+            volumes=[
+                SummaryVolumeItem(
+                    volume_no=v["volume_no"],
+                    title=v["title"],
+                    rolling_summary=v["rolling_summary"],
+                    start_chapter=v["start_chapter"],
+                    end_chapter=v["end_chapter"],
+                    status=v["status"],
+                )
+                for v in vols
+            ],
+            chapters=[
+                SummaryChapterItem(
+                    chapter=c["chapter"],
+                    summary=c["summary"],
+                    volume_no=c["volume_no"],
+                    title=c["title"],
+                    word_count=c["word_count"],
+                    created_at=c["created_at"],
+                )
+                for c in chapters
+            ],
         )
     finally:
         conn.close()
@@ -90,7 +106,8 @@ def update_volume_summary(
     try:
         cur = conn.execute(
             "UPDATE volumes SET rolling_summary=? WHERE volume_no=?",
-            (req.rolling_summary.strip(), volume_no))
+            (req.rolling_summary.strip(), volume_no),
+        )
         if cur.rowcount == 0:
             raise HTTPException(404, f"volume_no={volume_no} 不存在")
         conn.commit()
@@ -99,8 +116,7 @@ def update_volume_summary(
         conn.close()
 
 
-@router.patch("/{project_id}/summaries/chapters/{chapter}",
-              response_model=SummaryChapterItem)
+@router.patch("/{project_id}/summaries/chapters/{chapter}", response_model=SummaryChapterItem)
 def update_chapter_summary(
     project_id: str,
     chapter: int,
@@ -114,14 +130,17 @@ def update_chapter_summary(
             "SELECT volume_no FROM volumes"
             " WHERE start_chapter IS NOT NULL AND start_chapter<=?"
             "   AND (end_chapter IS NULL OR end_chapter>=?)"
-            " ORDER BY volume_no LIMIT 1", (chapter, chapter)).fetchone()
+            " ORDER BY volume_no LIMIT 1",
+            (chapter, chapter),
+        ).fetchone()
         volume_no = vol["volume_no"] if vol else None
         conn.execute(
             "INSERT INTO chapter_summaries(id, chapter, summary, volume_no)"
             " VALUES(?,?,?,?)"
             " ON CONFLICT(chapter) DO UPDATE SET"
             "   summary=excluded.summary, created_at=datetime('now')",
-            (new_id("csum"), chapter, req.summary.strip(), volume_no))
+            (new_id("csum"), chapter, req.summary.strip(), volume_no),
+        )
         conn.commit()
         row = conn.execute(
             "SELECT cs.chapter, cs.summary, cs.volume_no, cs.created_at, cc.title,"
@@ -129,10 +148,16 @@ def update_chapter_summary(
             "        ORDER BY revision_round DESC LIMIT 1) AS word_count"
             " FROM chapter_summaries cs"
             " LEFT JOIN chapter_cards cc ON cc.chapter=cs.chapter"
-            " WHERE cs.chapter=?", (chapter,)).fetchone()
+            " WHERE cs.chapter=?",
+            (chapter,),
+        ).fetchone()
         return SummaryChapterItem(
-            chapter=row["chapter"], summary=row["summary"],
-            volume_no=row["volume_no"], title=row["title"],
-            word_count=row["word_count"], created_at=row["created_at"])
+            chapter=row["chapter"],
+            summary=row["summary"],
+            volume_no=row["volume_no"],
+            title=row["title"],
+            word_count=row["word_count"],
+            created_at=row["created_at"],
+        )
     finally:
         conn.close()

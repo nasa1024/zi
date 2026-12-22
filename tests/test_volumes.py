@@ -1,17 +1,19 @@
 """MVP5 多卷/分支管理测试（全部 FakeProvider，无网络）。"""
+
 from __future__ import annotations
 
 import pytest
 from fastapi.testclient import TestClient
 
-
 # ── fixtures ──────────────────────────────────────────────────────────────────
+
 
 @pytest.fixture
 def tmp_data(tmp_path, monkeypatch):
     monkeypatch.setenv("NOVELFORGE_DATA", str(tmp_path))
-    import novelforge.app.deps as deps_mod
     import novelforge.app.autopilot_manager as ap_mod
+    import novelforge.app.deps as deps_mod
+
     deps_mod._registry = None
     ap_mod._manager = None
     yield tmp_path
@@ -22,6 +24,7 @@ def tmp_data(tmp_path, monkeypatch):
 @pytest.fixture
 def client(tmp_data):
     from novelforge.app.main import app
+
     with TestClient(app) as c:
         yield c
 
@@ -35,15 +38,19 @@ def project(client):
 
 # ── Volume CRUD ───────────────────────────────────────────────────────────────
 
+
 class TestVolumeCRUD:
     def test_create_volume(self, client, project):
-        r = client.post(f"/v1/{project}/volumes", json={
-            "volume_no": 1,
-            "title": "第一卷：凡尘起点",
-            "synopsis": "主角觉醒天道血脉",
-            "start_chapter": 1,
-            "end_chapter": 50,
-        })
+        r = client.post(
+            f"/v1/{project}/volumes",
+            json={
+                "volume_no": 1,
+                "title": "第一卷：凡尘起点",
+                "synopsis": "主角觉醒天道血脉",
+                "start_chapter": 1,
+                "end_chapter": 50,
+            },
+        )
         assert r.status_code == 201
         body = r.json()
         assert body["volume_no"] == 1
@@ -82,10 +89,13 @@ class TestVolumeCRUD:
 
     def test_update_volume(self, client, project):
         client.post(f"/v1/{project}/volumes", json={"volume_no": 1, "title": "旧标题"})
-        r = client.patch(f"/v1/{project}/volumes/1", json={
-            "title": "新标题",
-            "status": "completed",
-        })
+        r = client.patch(
+            f"/v1/{project}/volumes/1",
+            json={
+                "title": "新标题",
+                "status": "completed",
+            },
+        )
         assert r.status_code == 200
         body = r.json()
         assert body["title"] == "新标题"
@@ -116,13 +126,17 @@ class TestVolumeCRUD:
 
 # ── Branch CRUD ───────────────────────────────────────────────────────────────
 
+
 class TestBranchCRUD:
     def test_create_branch(self, client, project):
-        r = client.post(f"/v1/{project}/branches", json={
-            "branch_name": "if_ending_A",
-            "fork_chapter": 50,
-            "description": "主角选择隐退的 IF 结局",
-        })
+        r = client.post(
+            f"/v1/{project}/branches",
+            json={
+                "branch_name": "if_ending_A",
+                "fork_chapter": 50,
+                "description": "主角选择隐退的 IF 结局",
+            },
+        )
         assert r.status_code == 201
         body = r.json()
         assert body["branch_name"] == "if_ending_A"
@@ -131,26 +145,35 @@ class TestBranchCRUD:
         assert body["base_branch_id"] is None
 
     def test_create_branch_with_parent(self, client, project):
-        r1 = client.post(f"/v1/{project}/branches", json={
-            "branch_name": "main_alt",
-            "fork_chapter": 10,
-        })
+        r1 = client.post(
+            f"/v1/{project}/branches",
+            json={
+                "branch_name": "main_alt",
+                "fork_chapter": 10,
+            },
+        )
         parent_id = r1.json()["id"]
 
-        r2 = client.post(f"/v1/{project}/branches", json={
-            "branch_name": "sub_alt",
-            "fork_chapter": 20,
-            "base_branch_id": parent_id,
-        })
+        r2 = client.post(
+            f"/v1/{project}/branches",
+            json={
+                "branch_name": "sub_alt",
+                "fork_chapter": 20,
+                "base_branch_id": parent_id,
+            },
+        )
         assert r2.status_code == 201
         assert r2.json()["base_branch_id"] == parent_id
 
     def test_create_branch_invalid_parent(self, client, project):
-        r = client.post(f"/v1/{project}/branches", json={
-            "branch_name": "orphan",
-            "fork_chapter": 10,
-            "base_branch_id": "nonexistent-id",
-        })
+        r = client.post(
+            f"/v1/{project}/branches",
+            json={
+                "branch_name": "orphan",
+                "fork_chapter": 10,
+                "base_branch_id": "nonexistent-id",
+            },
+        )
         assert r.status_code == 404
 
     def test_create_duplicate_branch_name(self, client, project):
@@ -171,7 +194,9 @@ class TestBranchCRUD:
         assert len(r.json()) == 2
 
     def test_get_branch(self, client, project):
-        r1 = client.post(f"/v1/{project}/branches", json={"branch_name": "target", "fork_chapter": 5})
+        r1 = client.post(
+            f"/v1/{project}/branches", json={"branch_name": "target", "fork_chapter": 5}
+        )
         br_id = r1.json()["id"]
         r2 = client.get(f"/v1/{project}/branches/{br_id}")
         assert r2.status_code == 200
@@ -182,14 +207,18 @@ class TestBranchCRUD:
         assert r.status_code == 404
 
     def test_update_branch_status(self, client, project):
-        r1 = client.post(f"/v1/{project}/branches", json={"branch_name": "to_merge", "fork_chapter": 3})
+        r1 = client.post(
+            f"/v1/{project}/branches", json={"branch_name": "to_merge", "fork_chapter": 3}
+        )
         br_id = r1.json()["id"]
         r2 = client.patch(f"/v1/{project}/branches/{br_id}", json={"status": "merged"})
         assert r2.status_code == 200
         assert r2.json()["status"] == "merged"
 
     def test_delete_branch(self, client, project):
-        r1 = client.post(f"/v1/{project}/branches", json={"branch_name": "to_del", "fork_chapter": 5})
+        r1 = client.post(
+            f"/v1/{project}/branches", json={"branch_name": "to_del", "fork_chapter": 5}
+        )
         br_id = r1.json()["id"]
         r2 = client.delete(f"/v1/{project}/branches/{br_id}")
         assert r2.status_code == 204

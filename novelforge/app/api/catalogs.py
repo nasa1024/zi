@@ -1,4 +1,5 @@
 """Backend-owned writing profile and genre catalogs."""
+
 from __future__ import annotations
 
 from fastapi import APIRouter, HTTPException, Query
@@ -10,7 +11,6 @@ from ...writing_profiles import (
     list_genres,
     list_writing_profiles,
 )
-
 
 router = APIRouter(prefix="/catalogs", tags=["catalogs"])
 

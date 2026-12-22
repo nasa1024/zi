@@ -1,4 +1,5 @@
 """Recall API 边界、as-of 隔离、来源配额与序列化契约回归。"""
+
 from __future__ import annotations
 
 import pytest
@@ -100,9 +101,7 @@ def api_client(tmp_path, monkeypatch):
 
 @pytest.fixture
 def project_id(api_client):
-    response = api_client.post(
-        "/v1/projects", json={"name": "Recall 契约", "genre": "xuanhuan"}
-    )
+    response = api_client.post("/v1/projects", json={"name": "Recall 契约", "genre": "xuanhuan"})
     assert response.status_code == 201
     return response.json()["project_id"]
 
@@ -141,19 +140,17 @@ def test_recall_request_rejects_out_of_range_values(api_client, project_id, patc
     ),
 )
 def test_keyword_search_api_rejects_out_of_range_values(
-    api_client, project_id, query_string,
+    api_client,
+    project_id,
+    query_string,
 ):
-    response = api_client.get(
-        f"/v1/{project_id}/search/facts?{query_string}"
-    )
+    response = api_client.get(f"/v1/{project_id}/search/facts?{query_string}")
 
     assert response.status_code == 422
 
 
 def test_keyword_search_api_normalizes_blank_query(api_client, project_id):
-    response = api_client.get(
-        f"/v1/{project_id}/search/facts", params={"q": "   ", "top_k": 20}
-    )
+    response = api_client.get(f"/v1/{project_id}/search/facts", params={"q": "   ", "top_k": 20})
 
     assert response.status_code == 200
     assert response.json() == {"hits": [], "mode": "bm25"}
@@ -173,10 +170,12 @@ def test_keyword_search_quotes_user_fts_operators():
 
 
 def test_recall_interleaves_sources_preserves_metadata_and_matches_state_snapshot(
-    api_client, project_id, monkeypatch,
+    api_client,
+    project_id,
+    monkeypatch,
 ):
-    from novelforge.app.deps import get_registry
     import novelforge.app.api.memory as memory_api
+    from novelforge.app.deps import get_registry
 
     conn = get_registry().open_conn(project_id)
     try:
@@ -213,20 +212,24 @@ def test_recall_interleaves_sources_preserves_metadata_and_matches_state_snapsho
                 }
                 for idx in range(1, 9)
             ],
-            keyword_hits=[{
-                "draft_id": "draft_1",
-                "chapter": 1,
-                "snippet": "青云山门原文",
-                "bm25_score": -1.25,
-                "line_start": 7,
-                "line_end": 9,
-            }],
-            similar_scenes=[{
-                "scene_id": "scene_1",
-                "chapter": 1,
-                "summary": "青云山门相似桥段",
-                "score": 0.75,
-            }],
+            keyword_hits=[
+                {
+                    "draft_id": "draft_1",
+                    "chapter": 1,
+                    "snippet": "青云山门原文",
+                    "bm25_score": -1.25,
+                    "line_start": 7,
+                    "line_end": 9,
+                }
+            ],
+            similar_scenes=[
+                {
+                    "scene_id": "scene_1",
+                    "chapter": 1,
+                    "summary": "青云山门相似桥段",
+                    "score": 0.75,
+                }
+            ],
         )
 
     monkeypatch.setattr(memory_api, "gather_hard_context", fake_gather)
@@ -239,9 +242,7 @@ def test_recall_interleaves_sources_preserves_metadata_and_matches_state_snapsho
             "top_k": 3,
         },
     )
-    state_response = api_client.post(
-        f"/v1/{project_id}/state", json={"as_of_chapter": 3}
-    )
+    state_response = api_client.post(f"/v1/{project_id}/state", json={"as_of_chapter": 3})
 
     assert recall_response.status_code == 200, recall_response.text
     assert state_response.status_code == 200, state_response.text
@@ -249,7 +250,9 @@ def test_recall_interleaves_sources_preserves_metadata_and_matches_state_snapsho
     assert captured["keyword_query"] == "[已净化] 青云 山门"
     assert captured["scene_query"] == captured["keyword_query"]
     assert [item["source"] for item in body["items"]] == [
-        "bm25", "l2_scene", "structured_sql",
+        "bm25",
+        "l2_scene",
+        "structured_sql",
     ]
     assert body["items"][0]["draft_id"] == "draft_1"
     assert body["items"][0]["line_start"] == 7

@@ -8,11 +8,11 @@ Models shared across world/, governance/, validators/:
   OptimisticLockError — versioned-write conflict (retried by with_retry)
   HARD_FACET — fact_type → facet name mapping (shared constant)
 """
+
 from __future__ import annotations
 
 import sqlite3
 from dataclasses import dataclass
-from typing import Optional
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -122,4 +122,4 @@ class RunContext:
 
     conn: sqlite3.Connection
     policy_mode: str  # human_gate / auto_promote
-    actor: str        # 'human:<name>' | 'system:pipeline' | 'system:auto'
+    actor: str  # 'human:<name>' | 'system:pipeline' | 'system:auto'
