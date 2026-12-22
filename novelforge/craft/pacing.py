@@ -28,7 +28,7 @@ class PacingState:
     # v22/F3：截至最新已结算章的极性序列（见 recompute_polarity_streaks）
     low_streak: int = 0                    # 连续低谷（转向为 -）章数
     polarity_streak: int = 0               # 与 last_polarity 同向的连续章数
-    last_polarity: Optional[str] = None    # 最新已结算章的实际转向 + / - / ±
+    last_polarity: str | None = None    # 最新已结算章的实际转向 + / - / ±
     # needs_turn 的阈值；get_state(max_low_streak=…) 可覆盖，默认取 PolarityConfig
     max_low_streak: int = PolarityConfig.max_low_streak
 
@@ -190,10 +190,10 @@ class PacingController:
         return ""
 
 
-def trailing_polarities(rows: list[tuple[int, Optional[str]]]) -> list[Optional[str]]:
+def trailing_polarities(rows: list[tuple[int, str | None]]) -> list[str | None]:
     """``rows`` 按章号降序；返回从首行起章号连续的转向序列（未知转向记为 None）。"""
-    out: list[Optional[str]] = []
-    expected: Optional[int] = None
+    out: list[str | None] = []
+    expected: int | None = None
     for chapter, polarity in rows:
         if expected is not None and chapter != expected:
             break
@@ -202,7 +202,7 @@ def trailing_polarities(rows: list[tuple[int, Optional[str]]]) -> list[Optional[
     return out
 
 
-def leading_run(seq: list[Optional[str]], value: Optional[str]) -> int:
+def leading_run(seq: list[str | None], value: str | None) -> int:
     """序列开头连续等于 ``value`` 的个数（``value`` 为 None 时恒为 0）。"""
     if value is None:
         return 0

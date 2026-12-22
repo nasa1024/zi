@@ -322,7 +322,7 @@ class TestMigrations:
         old, new = migrate(conn)
 
         assert (old, new) == ("18", SCHEMA_VERSION)
-        assert SCHEMA_VERSION == "22"
+        assert SCHEMA_VERSION == "23"
         for table in ("l2_scenes", "scene_vec", "drafts_fts"):
             assert table_exists(conn, table), f"v19 未修复 v18 缺表 {table}"
         assert column_exists(conn, "fact_candidates", "source_draft_id")
@@ -593,6 +593,60 @@ class TestMigrations:
         conn = _make_v4_db(tmp_path / "v4vec.db")
         migrate(conn)
         assert table_exists(conn, "scene_vec")
+        conn.close()
+
+    def test_v23_fresh_db_has_scene_vec_content_hash(self, tmp_path):
+        """新库基线（schema.sql）直接含 v23 scene_vec.content_hash 列。"""
+        from novelforge.db.connection import init_db
+        from novelforge.db.migrations import column_exists
+
+        conn = init_db(tmp_path / "fresh23.db")
+        assert column_exists(conn, "scene_vec", "content_hash")
+        conn.close()
+
+    def test_v23_alters_existing_scene_vec_preserving_rows(self, tmp_path):
+        """已有 v22 scene_vec 表升级到 v23：新增可空 content_hash 且保留旧向量行。"""
+        from novelforge import SCHEMA_VERSION
+        from novelforge.db.connection import init_db, set_meta
+        from novelforge.db.migrations import column_exists, migrate
+        from novelforge.db.migrations.v23 import migrate_v23
+
+        conn = init_db(tmp_path / "legacy22.db")
+        conn.execute("DROP TABLE scene_vec")
+        conn.executescript("""
+            CREATE TABLE scene_vec (
+                scene_id    TEXT PRIMARY KEY,
+                chapter     INTEGER NOT NULL,
+                dim         INTEGER NOT NULL,
+                vec_json    TEXT NOT NULL,
+                model       TEXT,
+                version     TEXT,
+                created_at  TEXT NOT NULL DEFAULT (datetime('now'))
+            );
+        """)
+        conn.execute(
+            "INSERT INTO scene_vec(scene_id, chapter, dim, vec_json, model, version)"
+            " VALUES('s1', 1, 3, '[1.0, 0.0, 0.0]', 'hash', 'v1')"
+        )
+        set_meta(conn, "schema_version", "22")
+        conn.commit()
+        assert not column_exists(conn, "scene_vec", "content_hash")
+
+        old, new = migrate(conn)
+        assert (old, new) == ("22", SCHEMA_VERSION)
+        assert column_exists(conn, "scene_vec", "content_hash")
+        row = conn.execute(
+            "SELECT scene_id, dim, vec_json, content_hash FROM scene_vec WHERE scene_id='s1'"
+        ).fetchone()
+        assert row is not None
+        assert row["dim"] == 3
+        assert row["vec_json"] == "[1.0, 0.0, 0.0]"
+        assert row["content_hash"] is None
+
+        # 幂等重放无副作用
+        migrate_v23(conn)
+        conn.commit()
+        assert conn.execute("SELECT COUNT(*) FROM scene_vec").fetchone()[0] == 1
         conn.close()
 
     def test_get_db_version(self, tmp_path):

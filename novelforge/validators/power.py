@@ -32,7 +32,7 @@ MAX_JUMP_THRESHOLD = 1  # max big-boundary jumps per step (hundreds digit)
 
 
 def validate_power_monotonicity(
-    claims: list, world: "WorldState", conn: sqlite3.Connection
+    claims: list, world: WorldState, conn: sqlite3.Connection
 ) -> list[Issue]:
     """Check power level monotonicity and skip per §04.3.1."""
     issues = []

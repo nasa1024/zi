@@ -53,7 +53,7 @@ _CN_NUM = {"零": 0, "一": 1, "二": 2, "两": 2, "三": 3, "四": 4, "五": 5,
            "六": 6, "七": 7, "八": 8, "九": 9}
 
 
-def _cn_to_int(s: str) -> Optional[int]:
+def _cn_to_int(s: str) -> int | None:
     s = s.strip()
     if s.isdigit():
         return int(s)
@@ -87,7 +87,7 @@ _EN_TENS = {
 }
 
 
-def _roman_to_int(value: str) -> Optional[int]:
+def _roman_to_int(value: str) -> int | None:
     value = value.upper()
     if not value or not re.fullmatch(
         r"M{0,3}(CM|CD|D?C{0,3})(XC|XL|L?X{0,3})(IX|IV|V?I{0,3})",
@@ -104,7 +104,7 @@ def _roman_to_int(value: str) -> Optional[int]:
     return total or None
 
 
-def _en_to_int(value: str) -> Optional[int]:
+def _en_to_int(value: str) -> int | None:
     value = (value or "").strip().casefold()
     if value.isdigit():
         return int(value)
@@ -220,7 +220,7 @@ def _jaccard(a: set, b: set) -> float:
 
 
 def dedup_proposals(
-    proposals: list[dict], conn: Optional[sqlite3.Connection] = None,
+    proposals: list[dict], conn: sqlite3.Connection | None = None,
     *, near_threshold: float = 0.6, language: str = "zh-CN",
 ) -> tuple[list[dict], int]:
     """三段式去噪：canon 已有 → 丢；规范化键重复 → 丢；同簇近邻 → 丢。
@@ -284,7 +284,7 @@ def tier_route_proposals(
     *,
     auto_promote_low_risk: bool = False,
     actor: str = "cold_start",
-    source_draft_ids: Optional[dict[int, str]] = None,
+    source_draft_ids: dict[int, str] | None = None,
 ) -> dict:
     """按 risk_tier 分层落库：
 
@@ -391,9 +391,9 @@ class ColdStartJob:
     auto_promoted: int = 0
     staged_low: int = 0
     queued_review: int = 0
-    error: Optional[str] = None
+    error: str | None = None
     started_at: str = ""
-    finished_at: Optional[str] = None
+    finished_at: str | None = None
     errors: list = field(default_factory=list)
 
     def snapshot(self) -> dict:
@@ -418,7 +418,7 @@ class ColdStartJobManager:
         self._jobs: dict[str, ColdStartJob] = {}
         self._lock = threading.Lock()
 
-    def get(self, job_id: str) -> Optional[ColdStartJob]:
+    def get(self, job_id: str) -> ColdStartJob | None:
         return self._jobs.get(job_id)
 
     def list_for_project(self, project_id: str) -> list[ColdStartJob]:
@@ -435,7 +435,7 @@ class ColdStartJobManager:
         *,
         auto_promote_low_risk: bool = False,
         max_concurrency: int = 4,
-        api_key: Optional[str] = None,
+        api_key: str | None = None,
     ) -> ColdStartJob:
         job = ColdStartJob(
             job_id=new_id("csj"), project_id=project_id,
@@ -455,7 +455,7 @@ class ColdStartJobManager:
     # LLM 抽取并发（无共享 conn），DB 写入串行在 job 线程内完成
     def _run(self, job: ColdStartJob, chapters: list[dict], registry,
              auto_promote_low_risk: bool, max_concurrency: int,
-             api_key: Optional[str]) -> None:
+             api_key: str | None) -> None:
         from concurrent.futures import ThreadPoolExecutor
 
         from ..control_plane.budget import BudgetLedger
@@ -613,7 +613,7 @@ class ColdStartJobManager:
             job.finished_at = datetime.datetime.now(datetime.UTC).isoformat()
 
 
-_manager: Optional[ColdStartJobManager] = None
+_manager: ColdStartJobManager | None = None
 _manager_lock = threading.Lock()
 
 

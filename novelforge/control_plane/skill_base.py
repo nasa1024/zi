@@ -35,8 +35,8 @@ class SkillResult:
     ok: bool
     payload: dict = field(default_factory=dict)      # skill 输出数据
     dod_outcomes: list[DoDOutcome] = field(default_factory=list)
-    error: Optional[str] = None
-    usage_summary: Optional[str] = None
+    error: str | None = None
+    usage_summary: str | None = None
 
 
 @runtime_checkable

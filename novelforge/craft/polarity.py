@@ -42,7 +42,8 @@ import logging
 import re
 import sqlite3
 from dataclasses import asdict, dataclass
-from typing import Any, Iterable, Mapping, Optional
+from typing import Any, Optional
+from collections.abc import Iterable, Mapping
 
 from ..ids import new_id
 from ..planning.actuals import find_evidence_span
@@ -254,7 +255,7 @@ _ACTION_EN = frozenset((
 ))
 
 
-def state_value(text: str) -> Optional[str]:
+def state_value(text: str) -> str | None:
     """Sentiment of one value state: ``+`` / ``-`` / ``±`` (both or mixed) / None."""
     text = str(text or "").strip().lower()
     if not text:
@@ -299,7 +300,7 @@ def state_value(text: str) -> Optional[str]:
     return None
 
 
-def _split_states(axis: str) -> Optional[tuple[str, str]]:
+def _split_states(axis: str) -> tuple[str, str] | None:
     parts = [p for p in _ARROW_RE.split(axis) if p.strip()]
     if len(parts) >= 2:
         return parts[0], parts[-1]
@@ -310,7 +311,7 @@ def _split_states(axis: str) -> Optional[tuple[str, str]]:
     return None
 
 
-def _split_shift(axis: str) -> Optional[tuple[Optional[str], str, str]]:
+def _split_shift(axis: str) -> tuple[str | None, str, str] | None:
     """(轴名 or None, 起态, 终态)。
 
     "实力：弱→强" / "status: low -> high" 的轴名必须单独拿出来：价值物名词（实力/地位/
@@ -380,7 +381,7 @@ def _subject_sign(subject: str) -> int:
     return sign
 
 
-def _trend(axis: str) -> Optional[tuple[str, int]]:
+def _trend(axis: str) -> tuple[str, int] | None:
     """``X↑`` / ``X↓`` / "trust down" → (subject, ±1)."""
     up = [m for m in _UP_MARKERS if m in axis]
     down = [m for m in _DOWN_MARKERS if m in axis]
@@ -400,7 +401,7 @@ def _trend(axis: str) -> Optional[tuple[str, int]]:
 _NUMERIC = {"+": 1, "-": -1}
 
 
-def axis_polarity(axis: Any) -> Optional[str]:
+def axis_polarity(axis: Any) -> str | None:
     """Direction of one beat's value shift (``"A→B"``, ``"从A到B"``, ``"X↑"``).
 
     A bare axis name ("power", "生死") carries no direction and returns None.
@@ -419,7 +420,7 @@ def axis_polarity(axis: Any) -> Optional[str]:
     return None
 
 
-def _shift_polarity(label: Optional[str], start: str, end: str) -> Optional[str]:
+def _shift_polarity(label: str | None, start: str, end: str) -> str | None:
     """One "A→B" shift; ``label`` is the axis name split off "<label>：A→B"."""
     s, e = state_value(start), state_value(end)
     if e == "±":
@@ -459,7 +460,7 @@ def _shift_polarity(label: Optional[str], start: str, end: str) -> Optional[str]
     return "+" if sign * step > 0 else "-"
 
 
-def aggregate_turns(signs: Iterable[Optional[str]]) -> Optional[str]:
+def aggregate_turns(signs: Iterable[str | None]) -> str | None:
     """Chapter turn from per-beat shifts; the last (climax) shift weighs double."""
     values = [s for s in signs if s in ("+", "-", "±")]
     if not values:
@@ -480,7 +481,7 @@ def _turn_beats(beats: Iterable[Any]) -> list[Mapping[str, Any]]:
     return [b for b in beats if isinstance(b, Mapping) and _beat_type(b) != "hook"]
 
 
-def infer_turning_point(beats: Iterable[Any]) -> Optional[str]:
+def infer_turning_point(beats: Iterable[Any]) -> str | None:
     """``revelation`` / ``action`` from the latest turn-carrying beat that says which."""
     for beat in reversed(_turn_beats(beats)):
         if _beat_type(beat) not in ("turn", "payoff_beat", "tension_point"):
@@ -494,7 +495,7 @@ def infer_turning_point(beats: Iterable[Any]) -> Optional[str]:
     return None
 
 
-def infer_polarity(beats: Iterable[Any]) -> Optional[str]:
+def infer_polarity(beats: Iterable[Any]) -> str | None:
     """Chapter polarity inferred from the beats' value axes (see module docstring)."""
     return aggregate_turns(axis_polarity(b.get("value_axis")) for b in _turn_beats(beats))
 
@@ -581,7 +582,7 @@ def tension_level(beat_types: Iterable[str]) -> int:
 
 def _actual_turn(
     actuals: Any, beats: list[Mapping[str, Any]], draft_text: str,
-) -> tuple[Optional[str], Optional[str], Optional[str]]:
+) -> tuple[str | None, str | None, str | None]:
     """(polarity, turning_point, source) for the committed chapter."""
     if actuals is not None:
         get = actuals.get if isinstance(actuals, Mapping) else (
@@ -673,11 +674,11 @@ def _missing_schema(exc: BaseException) -> bool:
 @dataclass(frozen=True)
 class _History:
     chapter: int                       # 正在规划/检查的章
-    trail: list[Optional[str]]         # 第 chapter-1 章起向前、章号连续的实际转向
-    prev_level: Optional[int]          # 上一章的张力档位（无记录为 None）
-    prev_types: Optional[tuple[str, ...]] = None   # 上一章 beats 的类型序列（未知为 None）
+    trail: list[str | None]         # 第 chapter-1 章起向前、章号连续的实际转向
+    prev_level: int | None          # 上一章的张力档位（无记录为 None）
+    prev_types: tuple[str, ...] | None = None   # 上一章 beats 的类型序列（未知为 None）
 
-    def streak(self) -> tuple[Optional[str], int]:
+    def streak(self) -> tuple[str | None, int]:
         """(末尾连续转向, 章数)；末章转向未知时为 (None, 0)。"""
         head = self.trail[0] if self.trail else None
         return head, leading_run(self.trail, head)
@@ -727,7 +728,7 @@ def _load_history(conn: sqlite3.Connection, chapter: int) -> _History:
                     prev_types=prev_types)
 
 
-def _note_types(notes: Any) -> Optional[tuple[str, ...]]:
+def _note_types(notes: Any) -> tuple[str, ...] | None:
     """``pacing_state.notes`` JSON written by :func:`settle` → its ordered beat types."""
     try:
         data = json.loads(notes) if notes else None
@@ -741,7 +742,7 @@ def _note_types(notes: Any) -> Optional[tuple[str, ...]]:
 
 def _planned_level(
     conn: sqlite3.Connection, chapter: int,
-) -> tuple[Optional[int], Optional[tuple[str, ...]]]:
+) -> tuple[int | None, tuple[str, ...] | None]:
     """No settled row for the previous chapter: fall back to its planned beats."""
     if chapter < 1:
         return None, None
@@ -798,7 +799,7 @@ def _ctx_language(ctx: Any) -> str:
 
 
 def _streak_issue(
-    history: _History, planned: Optional[str], settings: PolaritySettings, english: bool,
+    history: _History, planned: str | None, settings: PolaritySettings, english: bool,
 ) -> list[dict]:
     head, length = history.streak()
     if head not in ("+", "-") or length == 0:

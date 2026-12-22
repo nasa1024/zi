@@ -13,7 +13,7 @@ class SkillRegistry:
     def register(self, skill: Skill) -> None:
         self._registry[skill.contract.name] = skill
 
-    def get(self, name: str) -> Optional[Skill]:
+    def get(self, name: str) -> Skill | None:
         return self._registry.get(name)
 
     def invoke(self, name: str, ctx: SkillContext) -> SkillResult:
