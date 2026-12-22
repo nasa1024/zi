@@ -282,6 +282,29 @@ def test_persist_draft_executes_plan_version_and_enforces_locked_cas(tmp_path):
     assert card["draft_id"] == revised_id
     assert card["word_count"] == len("作者修订" * 600)
     assert card["status"] == "drafted"
+
+    # Strict CAS creation with expected_base_revision_id=None succeeds on an
+    # unwritten chapter and raises DraftRevisionConflict once a row exists.
+    initial_ch2 = _persist_draft(
+        conn,
+        "第二章手写初稿",
+        2,
+        "p",
+        str(tmp_path / "draft-cas.db"),
+        expected_base_revision_id=None,
+    )
+    assert initial_ch2
+    with pytest.raises(DraftRevisionConflict) as null_exc:
+        _persist_draft(
+            conn,
+            "第二章重复空白创建",
+            2,
+            "p",
+            str(tmp_path / "draft-cas.db"),
+            expected_base_revision_id=None,
+        )
+    assert null_exc.value.expected_id is None
+    assert null_exc.value.current_id == initial_ch2
     conn.close()
 
 

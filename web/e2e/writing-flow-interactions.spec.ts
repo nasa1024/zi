@@ -378,3 +378,190 @@ test('stopping the page wait keeps duplicate generation locked while the backend
   expect(attempts).toBe(1);
   expect(state.runPolls).toBeGreaterThan(1);
 });
+
+async function mockBlankChapterApi(page: Page, options: {
+  initialRevision?: string | null;
+  initialText?: string;
+  initialRound?: number;
+  conflictOnce?: boolean;
+} = {}) {
+  const state = {
+    revisionId: options.initialRevision ?? null as string | null,
+    revisionRound: options.initialRound ?? -1,
+    draftText: options.initialText ?? '',
+    conflictOnce: options.conflictOnce ?? false,
+    patchCalls: [] as Array<{ draft_text: string; base_revision_id: string | null }>,
+  };
+
+  await page.route('**/health', (route) => json(route, { status: 'ok', version: 'test' }));
+  await page.route('**/v1/**', async (route) => {
+    const path = new URL(route.request().url()).pathname;
+    const method = route.request().method();
+
+    if (path === '/v1/projects/flow-book') return json(route, project);
+    if (path === '/v1/flow-book/story-map') {
+      return json(route, {
+        plan: null,
+        arcs: [],
+        volumes: [],
+        chapters: [
+          { chapter: 4, title: '潮汐钟', goal: '读懂来自未来的信', status: 'drafted', plan_version: 2, locked: false },
+          { chapter: 5, title: '失名列车', goal: '找回被抹去的名字', status: 'planned', plan_version: 2, locked: false },
+        ],
+      });
+    }
+    if (path === '/v1/flow-book/chapter-cards') {
+      return json(route, [
+        { chapter: 4, title: '潮汐钟', goal: '读懂来自未来的信', status: 'drafted', plan_version: 2 },
+        { chapter: 5, title: '失名列车', goal: '找回被抹去的名字', status: 'planned', plan_version: 2 },
+      ]);
+    }
+    if (path === '/v1/flow-book/chapters/5/draft' && method === 'GET') {
+      return json(route, {
+        chapter: 5,
+        revision_id: state.revisionId,
+        revision_round: state.revisionRound,
+        draft_text: state.draftText,
+        word_count: state.draftText.length,
+        status: state.revisionId ? 'draft' : 'empty',
+      });
+    }
+    if (path === '/v1/flow-book/chapters/5/draft' && method === 'PATCH') {
+      const body = route.request().postDataJSON() as {
+        draft_text: string;
+        base_revision_id: string | null;
+      };
+      state.patchCalls.push(body);
+      if (state.conflictOnce) {
+        state.conflictOnce = false;
+        state.revisionId = 'rev-server-newer';
+        state.revisionRound = 1;
+        state.draftText = '另一标签页保存的新版本正文。';
+        return json(route, {
+          error: {
+            code: 'conflict',
+            message: '草稿已产生新修订，请刷新后再保存',
+            details: {
+              expected_revision_id: body.base_revision_id,
+              current_revision_id: state.revisionId,
+            },
+          },
+        }, 409);
+      }
+      state.revisionRound = state.revisionId == null ? 0 : state.revisionRound + 1;
+      state.revisionId = `rev-5-r${state.revisionRound}`;
+      state.draftText = body.draft_text;
+      return json(route, {
+        chapter: 5,
+        revision_id: state.revisionId,
+        revision_round: state.revisionRound,
+        draft_text: state.draftText,
+        word_count: state.draftText.length,
+        status: 'draft',
+        alignment_status: 'stale',
+      });
+    }
+    if (path === '/v1/flow-book/chapters/5/contract') return json(route, { detail: 'not found' }, 404);
+    if (path === '/v1/flow-book/chapters/5/alignment') return json(route, { detail: 'not found' }, 404);
+    if (path === '/v1/flow-book/chapters/5/plan-versions') return json(route, []);
+    if (path === '/v1/flow-book/pipeline/runs') return json(route, []);
+    if (path.endsWith('/agent/sessions') || path.endsWith('/volumes')) return json(route, []);
+
+    return json(route, { detail: `unmocked request: ${method} ${path}` }, 404);
+  });
+
+  return state;
+}
+
+test('blank chapter opens unlocked and autosaves after 2s idle with null base_revision_id', async ({ page }) => {
+  const state = await mockBlankChapterApi(page);
+  await page.goto('/studio/flow-book/write/5');
+
+  const editor = page.getByRole('textbox', { name: '第 5 章正文' });
+  await expect(editor).toBeEditable();
+  await expect(editor).not.toHaveAttribute('readonly', '');
+
+  await editor.fill('第五章手写开篇：列车在浓雾中停靠。');
+  const backupBeforeSave = await page.evaluate(() => window.localStorage.getItem('zi:draft-backup:flow-book:5'));
+  expect(backupBeforeSave).toContain('第五章手写开篇');
+
+  await expect.poll(() => state.patchCalls.length, { timeout: 5_000 }).toBe(1);
+  expect(state.patchCalls[0]).toEqual({
+    draft_text: '第五章手写开篇：列车在浓雾中停靠。',
+    base_revision_id: null,
+  });
+
+  await expect(page.getByRole('status')).toContainText('第 0 次修订已自动同步');
+  const backupAfterSave = await page.evaluate(() => window.localStorage.getItem('zi:draft-backup:flow-book:5'));
+  expect(backupAfterSave).toBeNull();
+});
+
+test('Cmd/Ctrl+S cancels pending debounce and saves immediately', async ({ page }) => {
+  const state = await mockBlankChapterApi(page);
+  await page.goto('/studio/flow-book/write/5');
+
+  const editor = page.getByRole('textbox', { name: '第 5 章正文' });
+  await editor.fill('快捷键立即保存的正文。');
+  await editor.press('Control+s');
+
+  await expect.poll(() => state.patchCalls.length, { timeout: 1_500 }).toBe(1);
+  expect(state.patchCalls[0]).toEqual({
+    draft_text: '快捷键立即保存的正文。',
+    base_revision_id: null,
+  });
+  await page.waitForTimeout(2_300);
+  expect(state.patchCalls).toHaveLength(1);
+});
+
+test('reloading with unsaved localStorage backup shows recovery prompt and restores text', async ({ page }) => {
+  await mockBlankChapterApi(page);
+  await page.addInitScript(() => {
+    if (!window.sessionStorage.getItem('seeded-backup')) {
+      window.localStorage.setItem(
+        'zi:draft-backup:flow-book:5',
+        JSON.stringify({
+          text: '崩溃前抢救回来的未同步正文。',
+          updatedAt: '2026-12-21T10:00:00Z',
+          baseRevisionId: null,
+        }),
+      );
+      window.sessionStorage.setItem('seeded-backup', '1');
+    }
+  });
+
+  await page.goto('/studio/flow-book/write/5');
+
+  const banner = page.getByRole('region', { name: '本地草稿恢复' });
+  await expect(banner).toBeVisible();
+  await expect(banner).toContainText('检测到未同步的本地草稿备份');
+
+  await banner.getByRole('button', { name: '恢复本地草稿' }).click();
+  await expect(banner).toBeHidden();
+  await expect(page.getByRole('textbox', { name: '第 5 章正文' })).toHaveValue('崩溃前抢救回来的未同步正文。');
+});
+
+test('409 conflict pauses autosave, preserves local text, and allows manual retry', async ({ page }) => {
+  const state = await mockBlankChapterApi(page, { conflictOnce: true });
+  await page.goto('/studio/flow-book/write/5');
+
+  const editor = page.getByRole('textbox', { name: '第 5 章正文' });
+  await editor.fill('本地作者写下的段落。');
+
+  await expect.poll(() => state.patchCalls.length, { timeout: 5_000 }).toBe(1);
+  await expect(page.getByRole('alert')).toContainText('自动保存已暂停');
+  await expect(editor).toHaveValue('本地作者写下的段落。');
+
+  // Further typing while conflict is unresolved must not trigger automatic saves.
+  await editor.fill('本地作者写下的段落，合并核对后准备重试。');
+  await page.waitForTimeout(2_300);
+  expect(state.patchCalls).toHaveLength(1);
+
+  // Manual save uses the refreshed server revision_id and succeeds.
+  await page.getByRole('button', { name: '重新保存' }).click();
+  await expect.poll(() => state.patchCalls.length, { timeout: 3_000 }).toBe(2);
+  expect(state.patchCalls[1]).toEqual({
+    draft_text: '本地作者写下的段落，合并核对后准备重试。',
+    base_revision_id: 'rev-server-newer',
+  });
+  await expect(page.getByRole('status')).toContainText('第 2 次修订已保存');
+});

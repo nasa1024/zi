@@ -41,12 +41,15 @@ from ..writing_profiles import (
 class DraftRevisionConflict(RuntimeError):
     """The requested base draft is no longer the chapter's latest revision."""
 
-    def __init__(self, expected_id: str, current_id: str | None) -> None:
+    def __init__(self, expected_id: str | None, current_id: str | None) -> None:
         self.expected_id = expected_id
         self.current_id = current_id
         super().__init__(
             f"draft base revision changed: expected={expected_id}, current={current_id}"
         )
+
+
+_NO_BASE_REVISION_CHECK: Any = object()
 
 
 @dataclass
@@ -1947,7 +1950,7 @@ def _persist_draft(
     project_id: str,
     db_path: str = "novel.db",
     *,
-    expected_base_revision_id: Optional[str] = None,
+    expected_base_revision_id: Any = _NO_BASE_REVISION_CHECK,
     writing_profile: Optional[dict] = None,
 ) -> Optional[str]:
     """原子写入 L0 草稿文件并在 draft_index 登记（F7）。
@@ -1985,7 +1988,7 @@ def _persist_draft(
         ).fetchone()
         latest_id = latest["id"] if latest is not None else None
         if (
-            expected_base_revision_id is not None
+            expected_base_revision_id is not _NO_BASE_REVISION_CHECK
             and latest_id != expected_base_revision_id
         ):
             conn.rollback()
