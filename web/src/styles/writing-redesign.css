@@ -715,7 +715,7 @@
   background: color-mix(in srgb, var(--ink) 68%, transparent);
 }
 
-.writing-navigation-guard > section {
+.writing-navigation-guard-card {
   width: min(100%, 470px);
   padding: 26px;
   color: var(--ink);
@@ -725,33 +725,33 @@
   box-shadow: 9px 9px 0 var(--pink);
 }
 
-.writing-navigation-guard > section > span {
+.writing-navigation-guard-card > span {
   color: var(--pink-text, #ad154f);
   font: 700 .58rem/1 var(--font-mono);
   letter-spacing: .14em;
 }
 
-.writing-navigation-guard h2 {
+.writing-navigation-guard-card h2 {
   margin: 11px 0 10px;
   font-family: var(--font-cn);
   font-size: 1.65rem;
   font-weight: 500;
 }
 
-.writing-navigation-guard p {
+.writing-navigation-guard-card p {
   color: var(--ink-soft);
   font-size: .82rem;
   line-height: 1.65;
 }
 
-.writing-navigation-guard section > div {
+.writing-navigation-guard-actions {
   display: flex;
   justify-content: flex-end;
   gap: 9px;
   margin-top: 22px;
 }
 
-.writing-navigation-guard button {
+.writing-navigation-guard-card button {
   min-height: 40px;
   padding: 9px 14px;
   color: var(--ink);
@@ -762,7 +762,7 @@
   font: 600 .75rem/1 var(--font-cn);
 }
 
-.writing-navigation-guard button.danger {
+.writing-navigation-guard-card button.danger {
   color: var(--cream);
   background: var(--pink-text, #ad154f);
 }
