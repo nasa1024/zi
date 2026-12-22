@@ -72,6 +72,8 @@ class MemoryConfig:
     embedding_model: str = "text-embedding-3-small"   # openai provider 的模型 id（维度由模型决定）
     embedding_base_url: Optional[str] = None          # openai 兼容端点（None=官方）
     embedding_api_key: Optional[str] = None           # 不填则回退环境变量
+    embedding_batch_size: int = 64                    # 批量 embedding 单次请求上限
+    embedding_max_workers: int = 4                    # 并发 embedding worker 上限（防 429）
 
 
 @dataclass
@@ -268,6 +270,12 @@ def apply_memory_env(cfg: "NovelForgeConfig") -> None:
     i = _env_bounded_int("NOVELFORGE_EMBEDDING_DIM", 1, 8192)
     if i is not None:
         cfg.memory.embedding_dim = i
+    i = _env_bounded_int("NOVELFORGE_EMBEDDING_BATCH_SIZE", 1, 512)
+    if i is not None:
+        cfg.memory.embedding_batch_size = i
+    i = _env_bounded_int("NOVELFORGE_EMBEDDING_MAX_WORKERS", 1, 16)
+    if i is not None:
+        cfg.memory.embedding_max_workers = i
 
 
 def apply_runtime_env(cfg: "NovelForgeConfig") -> None:
