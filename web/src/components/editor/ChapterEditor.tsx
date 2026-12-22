@@ -1,5 +1,5 @@
 import { useMemo } from 'react';
-import type { RefObject } from 'react';
+import type { ReactNode, RefObject } from 'react';
 import type { SSEStageEvent } from '../../api/types';
 import { countContentUnits } from '../../utils/contentCount';
 import { agentStageLabel, contentLanguageLabel } from '../../utils/uiText';
@@ -32,6 +32,7 @@ interface ChapterEditorProps {
   onChange: (value: string) => void;
   onSave: () => void;
   onGenerate: () => void;
+  exportSlot?: ReactNode;
 }
 
 const STAGE_LABELS: Record<string, string> = {
@@ -134,6 +135,7 @@ export default function ChapterEditor({
   onChange,
   onSave,
   onGenerate,
+  exportSlot,
 }: ChapterEditorProps): JSX.Element {
   const count = countContentUnits(text, contentLanguage);
   const numberLocale = contentLanguage?.startsWith('en') ? 'en-US' : 'zh-CN';
@@ -173,6 +175,7 @@ export default function ChapterEditor({
           {goal && <p>{goal}</p>}
         </div>
         <div className="manuscript-actions">
+          {exportSlot}
           {onContinue && (
             <button
               type="button"

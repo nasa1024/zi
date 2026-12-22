@@ -28,6 +28,7 @@ from .api.agent import router as agent_router
 from .api.planning import router as planning_router
 from .api.catalogs import router as catalogs_router
 from .api.writing_profiles import router as writing_profiles_router
+from .api.export import router as export_router
 
 
 @asynccontextmanager
@@ -79,6 +80,7 @@ app.add_middleware(
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
+    expose_headers=["Content-Disposition"],
 )
 
 
@@ -135,6 +137,7 @@ app.include_router(agent_router, prefix=PREFIX)
 app.include_router(planning_router, prefix=PREFIX)
 app.include_router(catalogs_router, prefix=PREFIX)
 app.include_router(writing_profiles_router, prefix=PREFIX)
+app.include_router(export_router, prefix=PREFIX)
 
 
 @app.get("/health")
