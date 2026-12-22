@@ -16,6 +16,9 @@ Use **uv** as the only Python package manager for this repository.
 # Create/update the locked Python environment
 uv sync --all-groups
 
+# Run the backend linter
+uv run ruff check novelforge tests
+
 # Run the backend test suite
 uv run pytest -q
 
@@ -31,4 +34,6 @@ The frontend is managed separately with npm from `web/`:
 cd web
 npm ci
 npm run check
+# First-time setup if Chromium is not installed: npx playwright install chromium
+npm run test:e2e
 ```
