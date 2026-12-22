@@ -949,8 +949,11 @@
   color: var(--ink);
 }
 .setup-mode-seg button + button { border-left: 2px solid var(--ink); }
-.setup-mode-seg button.active { background: var(--lime); font-weight: 700; }
+.setup-mode-seg button.active,
+.setup-mode-seg button[data-state='active'] { background: var(--lime); font-weight: 700; }
 .setup-mode-seg button:disabled { opacity: 0.5; cursor: default; }
+.wizard-tabs { display: grid; gap: 18px; }
+.wizard-tab-panel:not([hidden]) { display: grid; gap: 18px; }
 
 .setting-cards {
   display: flex;
@@ -1396,6 +1399,8 @@
   letter-spacing: 0.13em;
 }
 .wizard-pane-head h4 { margin: 6px 0; font: 400 1.6rem/1.2 var(--font-cn); }
+.wizard-pane-head h4:focus { outline: none; }
+.wizard-pane-head h4:focus-visible { outline: 2px solid var(--blue); outline-offset: 4px; border-radius: 6px; }
 .wizard-pane-head p { max-width: 700px; color: var(--ink-soft); font-size: 0.88rem; }
 .field-help { color: var(--ink-soft); font: 500 0.7rem/1.45 var(--font-mono); }
 .wizard-style-grid { display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(270px, 0.8fr); gap: 18px; align-items: stretch; }
