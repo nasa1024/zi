@@ -54,7 +54,7 @@ def atomic_write_l0(l0_dir: Path, filename: str, text: str) -> tuple[Path, str]:
     return final_path, sha256_hex
 
 
-def database_file(conn: sqlite3.Connection) -> Optional[Path]:
+def database_file(conn: sqlite3.Connection) -> Path | None:
     """返回当前连接 main 数据库的绝对路径；内存库返回 None。"""
     try:
         for row in conn.execute("PRAGMA database_list").fetchall():
@@ -102,7 +102,7 @@ def load_draft_text_by_id(
     draft_id: str,
     *,
     db_path: str | Path | None = None,
-) -> Optional[str]:
+) -> str | None:
     """按 draft_id 读取 L0 正文；文件缺失/不可读时返回 None。"""
     try:
         row = conn.execute(
@@ -122,7 +122,7 @@ def load_latest_draft_text(
     chapter: int,
     *,
     db_path: str | Path | None = None,
-) -> Optional[str]:
+) -> str | None:
     """读取某章最新修订的 L0 正文。"""
     try:
         row = conn.execute(

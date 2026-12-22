@@ -37,7 +37,7 @@ def _branch_canon_facts(conn: sqlite3.Connection, branch_id: str) -> list:
     ).fetchall()
 
 
-def _find_mainline_conflict(conn: sqlite3.Connection, fact_row) -> Optional[dict]:
+def _find_mainline_conflict(conn: sqlite3.Connection, fact_row) -> dict | None:
     """主线（branch_id IS NULL）同 subject+predicate、不同 object 的开放 canon fact。"""
     row = conn.execute(
         "SELECT id, object, valid_from_chapter FROM facts"
@@ -52,7 +52,7 @@ def _find_mainline_conflict(conn: sqlite3.Connection, fact_row) -> Optional[dict
             "valid_from_chapter": row["valid_from_chapter"]}
 
 
-def _fact_to_proposal(fact_row, branch_id: str, conflict: Optional[dict]) -> dict:
+def _fact_to_proposal(fact_row, branch_id: str, conflict: dict | None) -> dict:
     try:
         new = json.loads(fact_row["detail_json"]) if fact_row["detail_json"] else {}
     except (json.JSONDecodeError, TypeError):

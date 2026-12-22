@@ -3,7 +3,8 @@ from __future__ import annotations
 
 import json
 import sqlite3
-from typing import Any, Iterable
+from typing import Any
+from collections.abc import Iterable
 
 from ..ids import new_id
 from .actuals import find_evidence_span, text_match_score

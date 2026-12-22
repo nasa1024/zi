@@ -11,7 +11,8 @@ from __future__ import annotations
 
 import re
 import sqlite3
-from typing import Any, Callable, Mapping, Optional
+from typing import Any, Optional
+from collections.abc import Callable, Mapping
 
 from ..ids import new_id
 from ..text_metrics import iter_words, language_matches
@@ -115,11 +116,11 @@ def aggregate_chapter_scenes(
     *,
     max_scenes: int = 6,
     tier: str = "fast",
-    embedder: Optional[Embedder] = None,
+    embedder: Embedder | None = None,
     summarize: bool = True,
     preserve_existing_summaries: bool = False,
     invalidate_vectors: bool = True,
-    writing_profile: Optional[Mapping[str, Any]] = None,
+    writing_profile: Mapping[str, Any] | None = None,
 ) -> int:
     """把一章切场景、生成摘要写 l2_scenes（幂等）；embedder 给定则同步建向量。
 
@@ -224,7 +225,7 @@ def _summarize(
     tier: str,
     scene_text: str,
     *,
-    writing_profile: Optional[Mapping[str, Any]] = None,
+    writing_profile: Mapping[str, Any] | None = None,
 ) -> str:
     from ..control_plane.llm.provider import Message
     from ..control_plane.llm.tiers import ModelTier
@@ -326,15 +327,15 @@ def run_l2_window(
     conn: sqlite3.Connection,
     gateway,
     up_to_chapter: int,
-    draft_loader: Callable[[int], Optional[str]],
+    draft_loader: Callable[[int], str | None],
     *,
     max_scenes: int = 6,
     tier: str = "fast",
-    embedder: Optional[Embedder] = None,
+    embedder: Embedder | None = None,
     force: bool = False,
     preserve_existing_summaries: bool = False,
     invalidate_vectors: bool = True,
-    writing_profile: Optional[Mapping[str, Any]] = None,
+    writing_profile: Mapping[str, Any] | None = None,
 ) -> dict:
     """回填窗口内所有缺 L2 的章。draft_loader(chapter)→正文（None 则跳过）。"""
     explicit_profile = (
@@ -374,9 +375,9 @@ def run_l2_window(
 
 def _resolve_writing_profile(
     conn: sqlite3.Connection,
-    writing_profile: Optional[Mapping[str, Any]],
+    writing_profile: Mapping[str, Any] | None,
     *,
-    chapter: Optional[int] = None,
+    chapter: int | None = None,
 ) -> dict[str, Any]:
     if writing_profile is not None:
         return _normalize_explicit_profile(writing_profile)
@@ -389,7 +390,7 @@ def _resolve_writing_profile(
 
 
 def _normalize_explicit_profile(
-    writing_profile: Optional[Mapping[str, Any]],
+    writing_profile: Mapping[str, Any] | None,
 ) -> dict[str, Any]:
     profile = dict(writing_profile or {})
     if "content_language" not in profile and profile.get("language"):

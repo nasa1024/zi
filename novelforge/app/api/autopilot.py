@@ -61,15 +61,15 @@ class _StartReq:
     to_chapter: int
     chapter_goals: dict
     mode: str
-    budget_max_tokens_per_chapter: Optional[int]
-    budget_max_usd_per_chapter: Optional[float]
+    budget_max_tokens_per_chapter: int | None
+    budget_max_usd_per_chapter: float | None
     auto_degrade_after_consecutive_issues: int
-    budget_session_max_tokens: Optional[int] = None
-    budget_session_max_usd: Optional[float] = None
+    budget_session_max_tokens: int | None = None
+    budget_session_max_usd: float | None = None
     pause_on_degrade: bool = True
     quality_check: bool = False
     n_candidates: int = 1
-    batch_size: Optional[int] = None   # v22/F6：None=自动（模型连写容量），1=逐章
+    batch_size: int | None = None   # v22/F6：None=自动（模型连写容量），1=逐章
 
 
 @router.post("/{project_id}/autopilot/start", response_model=AutopilotSessionInfo, status_code=202)

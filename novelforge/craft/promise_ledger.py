@@ -20,7 +20,8 @@ import math
 import re
 import sqlite3
 from dataclasses import asdict, fields
-from typing import Any, Iterable, Mapping, Optional
+from typing import Any, Optional
+from collections.abc import Iterable, Mapping
 
 from ..config import PromiseConfig
 from ..ids import new_id
@@ -85,14 +86,14 @@ def short_line_limit(cfg: PromiseConfig, language: Any) -> int:
 
 # ── 行级纯函数 ────────────────────────────────────────────────────────────────
 
-def _int(value: Any, default: Optional[int] = None) -> Optional[int]:
+def _int(value: Any, default: int | None = None) -> int | None:
     try:
         return int(value)
     except (TypeError, ValueError):
         return default
 
 
-def normalize_promise_kind(raw: Any) -> Optional[str]:
+def normalize_promise_kind(raw: Any) -> str | None:
     """Clean a free-text kind.  Known vocabulary is canonicalised
     (``"MICE-Inquiry"`` → ``"mice_inquiry"``); unknown kinds are kept as typed."""
     if raw is None:
@@ -303,9 +304,9 @@ class DraftMatcher:
         self._sentences = [
             s.strip() for s in _SENTENCE_SPLIT_RE.split(self.text) if s and s.strip()
         ]
-        self._sentence_keys: Optional[list[str]] = None
-        self._sentence_bigrams: Optional[list[set[str]]] = None
-        self._sentence_stems: Optional[list[set[str]]] = None
+        self._sentence_keys: list[str] | None = None
+        self._sentence_bigrams: list[set[str]] | None = None
+        self._sentence_stems: list[set[str]] | None = None
 
     # -- lazy per-sentence indexes -------------------------------------------------
     def _keys(self) -> list[str]:
@@ -332,7 +333,7 @@ class DraftMatcher:
         return ""
 
     # -- matching ----------------------------------------------------------------
-    def _exact(self, phrase: str) -> Optional[str]:
+    def _exact(self, phrase: str) -> str | None:
         if _CJK_RE.search(phrase):
             key = _key(phrase)
             if len(key) >= 2 and key in self._key:
@@ -347,7 +348,7 @@ class DraftMatcher:
         key = "".join(words)
         return _snippet(self._sentence_with_key(key) or phrase)
 
-    def _fuzzy_cjk(self, label: str) -> Optional[str]:
+    def _fuzzy_cjk(self, label: str) -> str | None:
         key = _key(label)
         pieces = _content_pieces(key)
         distinct = {gram for _, gram in pieces}
@@ -373,7 +374,7 @@ class DraftMatcher:
                     return _snippet(sentence)
         return None
 
-    def _fuzzy(self, label: str) -> Optional[str]:
+    def _fuzzy(self, label: str) -> str | None:
         if _CJK_RE.search(label):
             return self._fuzzy_cjk(label)
         tokens = [_stem(t) for t in _content_tokens(label)]
@@ -386,7 +387,7 @@ class DraftMatcher:
         return None
 
     def find(self, label: Any, description: Any = None, *,
-             fuzzy: bool = True) -> Optional[str]:
+             fuzzy: bool = True) -> str | None:
         """Return an evidence snippet when the promise is referenced, else ``None``.
 
         ``fuzzy=False`` accepts exact phrase hits only (used before writing
@@ -431,8 +432,8 @@ def label_in_text(label: Any, text: str, *, description: Any = None) -> bool:
     return DraftMatcher(text).mentions(label, description)
 
 
-def _row_found(matcher: DraftMatcher, row: Optional[Mapping[str, Any]],
-               extra_label: Any = None, *, fuzzy: bool = True) -> Optional[str]:
+def _row_found(matcher: DraftMatcher, row: Mapping[str, Any] | None,
+               extra_label: Any = None, *, fuzzy: bool = True) -> str | None:
     if extra_label:
         hit = matcher.find(extra_label, fuzzy=fuzzy)
         if hit:
@@ -460,7 +461,7 @@ def _dicts(cursor: sqlite3.Cursor) -> list[dict]:
 
 
 def fetch_promises(
-    conn: sqlite3.Connection, *, as_of_chapter: Optional[int] = None, open_only: bool = True,
+    conn: sqlite3.Connection, *, as_of_chapter: int | None = None, open_only: bool = True,
 ) -> list[dict]:
     """Promise rows (all columns, v22 defaults filled) ordered by planted chapter.
 
@@ -485,7 +486,7 @@ def fetch_promises(
 
 
 def fetch_open_promises(
-    conn: sqlite3.Connection, *, as_of_chapter: Optional[int] = None,
+    conn: sqlite3.Connection, *, as_of_chapter: int | None = None,
 ) -> list[dict]:
     return fetch_promises(conn, as_of_chapter=as_of_chapter, open_only=True)
 
@@ -503,7 +504,7 @@ def dormant_promises(
 
 
 def content_units_between(
-    conn: Optional[sqlite3.Connection], start: int, end: int, *, language: Any = "zh-CN",
+    conn: sqlite3.Connection | None, start: int, end: int, *, language: Any = "zh-CN",
 ) -> int:
     """Content units (zh 字 / en words) of chapters ``start <= c < end``.
 
@@ -533,7 +534,7 @@ def content_units_between(
     return sum(cards.get(c, drafts.get(c, per_chapter)) for c in range(start, end))
 
 
-def touch_count(conn: Optional[sqlite3.Connection], row: Mapping[str, Any],
+def touch_count(conn: sqlite3.Connection | None, row: Mapping[str, Any],
                 before_chapter: int) -> int:
     """Setup depth before ``before_chapter``: 1 for planting + distinct later
     chapters with a mention/advance (``foreshadow_log`` ∪ last_* columns)."""
@@ -573,7 +574,7 @@ def is_unconfirmed_settle_hook(row: Mapping[str, Any]) -> bool:
 
 
 def overdue_short_lines(
-    conn: Optional[sqlite3.Connection], rows: Iterable[Mapping[str, Any]], chapter: int,
+    conn: sqlite3.Connection | None, rows: Iterable[Mapping[str, Any]], chapter: int,
     cfg: PromiseConfig, language: Any, *, skip_ids: Iterable[str] = (),
 ) -> list[tuple[int, dict]]:
     """Open reader-visible short lines whose content since planting (chapters
@@ -595,7 +596,7 @@ def overdue_short_lines(
     return out
 
 
-def _open_children(conn: Optional[sqlite3.Connection], parent_id: str,
+def _open_children(conn: sqlite3.Connection | None, parent_id: str,
                    *, exclude: Iterable[str] = ()) -> list[dict]:
     if conn is None or not parent_id:
         return []
@@ -611,7 +612,7 @@ def _open_children(conn: Optional[sqlite3.Connection], parent_id: str,
     return [r for r in rows if r["id"] not in skip]
 
 
-def _ledger_has_rows(conn: Optional[sqlite3.Connection]) -> bool:
+def _ledger_has_rows(conn: sqlite3.Connection | None) -> bool:
     if conn is None:
         return False
     try:
@@ -640,7 +641,7 @@ def contract_promise_actions(workspace: Any, chapter: int) -> list[dict]:
     return normalize_promise_actions(contract.get("promise_actions"))
 
 
-def _volume_end(workspace: Any) -> Optional[int]:
+def _volume_end(workspace: Any) -> int | None:
     if not isinstance(workspace, Mapping):
         return None
     plan_context = workspace.get("plan_context")
@@ -649,7 +650,7 @@ def _volume_end(workspace: Any) -> Optional[int]:
     return _int(volume.get("end_chapter")) if isinstance(volume, Mapping) else None
 
 
-def resolve_action(action: Mapping[str, Any], rows: list[dict]) -> Optional[dict]:
+def resolve_action(action: Mapping[str, Any], rows: list[dict]) -> dict | None:
     """Map a contract action onto a ledger row: id, then exact label, then the
     best bigram/word match ≥ 0.5.  Open rows win ties."""
     by_id = {r["id"]: r for r in rows}
@@ -943,7 +944,7 @@ def _check_short_overdue(conn, rows: list[dict], chapter: int, cfg: PromiseConfi
     return out
 
 
-def _check_opening(conn, chapter: int, resolved: list[tuple[dict, Optional[dict]]],
+def _check_opening(conn, chapter: int, resolved: list[tuple[dict, dict | None]],
                    lang: str) -> list[dict]:
     """开篇一长一短：读者可见的长线/短线承诺各至少 1 条（任何状态都算"已承诺"）。"""
     if not _ledger_has_rows(conn) and not resolved:
@@ -978,7 +979,7 @@ def _check_opening(conn, chapter: int, resolved: list[tuple[dict, Optional[dict]
 
 
 def _check_contract(conn, chapter: int, cfg: PromiseConfig,
-                    resolved: list[tuple[dict, Optional[dict]]], matcher: DraftMatcher,
+                    resolved: list[tuple[dict, dict | None]], matcher: DraftMatcher,
                     lang: str, workspace: Mapping[str, Any]) -> list[dict]:
     t = _TEXT[lang]
     verbs = _ACTION_VERBS[lang]
@@ -1009,7 +1010,7 @@ def _check_contract(conn, chapter: int, cfg: PromiseConfig,
                                     label=name, note=note_text),
         ))
 
-    payoffs: list[tuple[dict, Optional[dict]]] = []
+    payoffs: list[tuple[dict, dict | None]] = []
     payoff_keys: set[str] = set()
     for action, row in resolved:
         if action["action"] != "payoff":
@@ -1068,7 +1069,7 @@ def _is_big(row: Mapping[str, Any]) -> bool:
 
 # ── draft_brief ──────────────────────────────────────────────────────────────
 
-def draft_brief(conn: Optional[sqlite3.Connection], chapter: int, workspace: Any, *,
+def draft_brief(conn: sqlite3.Connection | None, chapter: int, workspace: Any, *,
                 language: str, cfg: Any) -> str:
     """Dynamic "promise reminders" block for the planner and the drafter.
 

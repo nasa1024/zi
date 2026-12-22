@@ -16,7 +16,7 @@ from ..contracts import FactCandidate
 @dataclass
 class DedupVerdict:
     action: str           # "store" | "merge" | "conflict"
-    target_id: Optional[str] = None   # merge 时：被合并进的 candidate_id 或 fact_id
+    target_id: str | None = None   # merge 时：被合并进的 candidate_id 或 fact_id
     reason: str = ""
 
 
@@ -72,7 +72,7 @@ class DeduplicationEngine:
         except Exception:
             return ""
 
-    def _fts_facts(self, query: str, conn) -> Optional[dict]:
+    def _fts_facts(self, query: str, conn) -> dict | None:
         try:
             rows = conn.execute(
                 "SELECT fact_id, bm25(facts_fts) AS score"
@@ -90,7 +90,7 @@ class DeduplicationEngine:
         except Exception:
             return None
 
-    def _fts_candidates(self, query: str, exclude_id: str, conn) -> Optional[dict]:
+    def _fts_candidates(self, query: str, exclude_id: str, conn) -> dict | None:
         """在 fact_candidates 的 proposal_json 做全文检索（简化版：字符串包含）。"""
         try:
             rows = conn.execute(

@@ -6,7 +6,7 @@ import os
 import sqlite3
 import threading
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Annotated, Optional
 
@@ -57,8 +57,8 @@ class ProjectRegistry:
 
     def create(
         self, name: str, genre: str = "xuanhuan",
-        setting: Optional[dict] = None,
-        writing_config: Optional[dict] = None,
+        setting: dict | None = None,
+        writing_config: dict | None = None,
     ) -> ProjectMeta:
         # Validate before creating a directory so a bad profile selection can
         # never leave an orphan project on disk.
@@ -84,7 +84,7 @@ class ProjectRegistry:
 
         pm = ProjectMeta(
             project_id=pid, name=name, genre=genre,
-            db_path=db_path, created_at=datetime.utcnow().isoformat(),
+            db_path=db_path, created_at=datetime.now(UTC).isoformat(),
         )
         self._projects[pid] = pm
         self._migrated_projects.add(pid)
@@ -127,7 +127,7 @@ class ProjectRegistry:
                 )
         conn.commit()
 
-    def get(self, project_id: str) -> Optional[ProjectMeta]:
+    def get(self, project_id: str) -> ProjectMeta | None:
         return self._projects.get(project_id)
 
     def list_all(self) -> list[ProjectMeta]:
@@ -178,7 +178,7 @@ class ProjectRegistry:
 
 
 # 全局单例，由 lifespan 初始化
-_registry: Optional[ProjectRegistry] = None
+_registry: ProjectRegistry | None = None
 
 
 def get_registry() -> ProjectRegistry:

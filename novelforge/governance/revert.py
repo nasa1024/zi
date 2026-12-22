@@ -18,7 +18,7 @@ def revert_fact(
     *,
     actor: str,
     reason: str,
-    revert_to_revision_id: Optional[str] = None,
+    revert_to_revision_id: str | None = None,
 ) -> dict:
     """把 fact 回退到前一个修订（或指定修订）。返回结果字典。
 

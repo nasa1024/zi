@@ -23,7 +23,8 @@ import json
 import re
 import sqlite3
 from dataclasses import dataclass, field
-from typing import Any, Callable, Iterable, Mapping, Optional, Sequence
+from typing import Any, Optional
+from collections.abc import Callable, Iterable, Mapping, Sequence
 
 from ..planning.actuals import find_evidence_span
 from ..planning.contract_fields import normalize_witnesses
@@ -209,7 +210,7 @@ def is_crowd_reactor(name: str) -> bool:
     return value in _CROWD_SET or value.lower() in _CROWD_SET
 
 
-def is_english(language: Optional[str]) -> bool:
+def is_english(language: str | None) -> bool:
     return str(language or "").strip().lower().replace("_", "-").startswith("en")
 
 
@@ -245,7 +246,7 @@ class _Sentence:
 def _quote_mask(text: str) -> bytearray:
     """Mark quoted speech (“…” 「…」 『…』 "…"); an unclosed quote ends at the line."""
     mask = bytearray(len(text))
-    closer: Optional[str] = None
+    closer: str | None = None
     opened = 0
     for idx, char in enumerate(text):
         if closer is None:
@@ -492,11 +493,11 @@ def detect_reactions(
     draft_text: str,
     witnesses: Sequence[str],
     *,
-    language: Optional[str] = None,
+    language: str | None = None,
     protagonist_names: Sequence[str] = (),
-    aliases: Optional[Mapping[str, Sequence[str]]] = None,
-    beat_seq: Optional[int] = None,
-    target: Optional[str] = None,
+    aliases: Mapping[str, Sequence[str]] | None = None,
+    beat_seq: int | None = None,
+    target: str | None = None,
     max_per_reactor: int = 3,
     max_total: int = 30,
 ) -> list[ReactionEvidence]:
@@ -680,9 +681,9 @@ def detect_for_payoff_beats(
     draft_text: str,
     beats: Sequence[PayoffBeat],
     *,
-    language: Optional[str],
+    language: str | None,
     protagonist_names: Sequence[str] = (),
-    aliases: Optional[Mapping[str, Sequence[str]]] = None,
+    aliases: Mapping[str, Sequence[str]] | None = None,
 ) -> list[ReactionEvidence]:
     """Run the detector once with every payoff witness and bind each hit to a beat.
 
@@ -795,7 +796,7 @@ def _entity_names(conn: Any, entity_id: str) -> list[str]:
     return [n for n in dict.fromkeys(_clean_name(n) for n in names) if _usable_name(n)]
 
 
-def _resolve_entity_id(conn: Any, name: str) -> Optional[str]:
+def _resolve_entity_id(conn: Any, name: str) -> str | None:
     name = _clean_name(name)
     if not name:
         return None
@@ -824,7 +825,7 @@ def _looks_like_name(text: str) -> bool:
 
 @dataclass(frozen=True)
 class Protagonist:
-    entity_id: Optional[str] = None
+    entity_id: str | None = None
     names: tuple[str, ...] = ()
 
 
@@ -843,7 +844,7 @@ def resolve_protagonist(conn: Any, chapter: int) -> Protagonist:
     """``meta_kv['protagonist']`` (free-text setting → named character), else the POV card."""
     meta_rows = _query(conn, "SELECT value FROM meta_kv WHERE key='protagonist'")
     meta = str(meta_rows[0][0] or "").strip() if meta_rows else ""
-    entity_id: Optional[str] = None
+    entity_id: str | None = None
     if meta:
         candidates: list[tuple[int, int, str]] = []
         for row in _query(
@@ -945,7 +946,7 @@ def _stored_contract_beats(conn: Any, chapter: int) -> list[dict[str, Any]]:
     return []
 
 
-def _stored_reactions(conn: Any, chapter: int) -> Optional[list[dict[str, Any]]]:
+def _stored_reactions(conn: Any, chapter: int) -> list[dict[str, Any]] | None:
     """Reactions in the chapter's current actuals; ``None`` when unknown (no v22 actuals)."""
     rows = _query(
         conn,
@@ -971,7 +972,7 @@ def _reacted(reactors: Iterable[str], witnesses: Sequence[str]) -> bool:
     return bool(names)
 
 
-def _committed_text(conn: Any, chapter: int) -> Optional[str]:
+def _committed_text(conn: Any, chapter: int) -> str | None:
     """Committed prose of an earlier chapter (latest L0 revision); None when unreadable.
 
     In-memory databases have no project ``l0/`` directory, so they never read files.
@@ -1010,7 +1011,7 @@ def _pending_payoffs(
     chapter: int,
     window: int,
     protagonist: Callable[[], Protagonist],
-    language: Callable[[], Optional[str]] = lambda: None,
+    language: Callable[[], str | None] = lambda: None,
 ) -> list[_Obligation]:
     """Earlier payoff chapters (within the window) whose reactions are still missing.
 
@@ -1027,7 +1028,7 @@ def _pending_payoffs(
         return []
     first = max(1, chapter - window)
     stored = {q: _stored_reactions(conn, q) for q in range(first, chapter)}
-    texts: dict[int, Optional[str]] = {}
+    texts: dict[int, str | None] = {}
 
     def seen(q: int, witnesses: Sequence[str], aliases: Mapping[str, Sequence[str]],
              hero: Protagonist, accept: Callable[[list[str]], bool]) -> bool:
@@ -1085,7 +1086,7 @@ def _resolve_language(
 
 # ── 文案 ──────────────────────────────────────────────────────────────────────
 
-def _names(names: Sequence[str], en: bool, *, sep: Optional[str] = None) -> str:
+def _names(names: Sequence[str], en: bool, *, sep: str | None = None) -> str:
     items = list(names)
     if sep is not None:
         return sep.join(items)
@@ -1252,7 +1253,7 @@ def craft_checks(ctx: Any) -> list[dict]:
 
 # ── 扩展点：enrich_actuals ───────────────────────────────────────────────────
 
-def _context_language(context: Mapping[str, Any]) -> Optional[str]:
+def _context_language(context: Mapping[str, Any]) -> str | None:
     contract = context.get("current_contract")
     for source in (context, contract if isinstance(contract, Mapping) else {}):
         for key in ("content_language", "language"):
@@ -1356,7 +1357,7 @@ def info_gap_opportunities(
     as_of = chapter - 1
     knowers = [protagonist.entity_id, *targets]
     marks = ",".join("?" for _ in knowers)
-    latest: dict[tuple[str, str], tuple[str, int, Optional[str]]] = {}
+    latest: dict[tuple[str, str], tuple[str, int, str | None]] = {}
     for row in _query(
         conn,
         "SELECT knower_entity_id, secret_key, knowledge_state, learned_chapter, secrecy_level"

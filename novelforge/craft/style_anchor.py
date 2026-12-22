@@ -16,11 +16,11 @@ _LIMIT = 2
 
 def pick_style_anchors(
     conn: sqlite3.Connection,
-    emotion: Optional[str],
+    emotion: str | None,
     limit: int = _LIMIT,
     *,
-    language: Optional[str] = None,
-    profile_tags: Optional[list[str]] = None,
+    language: str | None = None,
+    profile_tags: list[str] | None = None,
 ) -> list[dict]:
     """Pick licensed anchors inside one language/profile boundary.
 

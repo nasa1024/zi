@@ -39,8 +39,8 @@ class OpenAICompatProvider:
 
     def __init__(
         self,
-        api_key: Optional[str] = None,
-        base_url: Optional[str] = None,
+        api_key: str | None = None,
+        base_url: str | None = None,
         **kwargs,
     ) -> None:
         if not _HAS_OPENAI:
@@ -56,10 +56,10 @@ class OpenAICompatProvider:
         *,
         model: str,
         max_tokens: int = 4096,
-        system: Optional[str] = None,
-        tools: Optional[list[Tool]] = None,
+        system: str | None = None,
+        tools: list[Tool] | None = None,
         temperature: float = 1.0,
-        cache_hint: Optional[CacheHint] = None,  # OpenAI-compat 暂不支持 cache_hint，忽略
+        cache_hint: CacheHint | None = None,  # OpenAI-compat 暂不支持 cache_hint，忽略
     ) -> Response:
         sdk_messages = []
         if system:

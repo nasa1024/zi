@@ -125,7 +125,7 @@ def _run_validators(cand: FactCandidate, prop: dict, conn) -> list[ConflictItem]
 
 def score_evidence(
     cand: FactCandidate,
-    conflict_set: Optional["ConflictSet"] = None,
+    conflict_set: ConflictSet | None = None,
 ) -> float:
     """§11.2 证据强度分 [0,1]。
 

@@ -21,7 +21,8 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass, field
-from typing import Any, Mapping, Optional
+from typing import Any, Optional
+from collections.abc import Mapping
 
 GATE_DIMENSIONS = "dimensions"
 GATE_TOTAL = "total"
@@ -51,7 +52,7 @@ def _cfg(qcfg: Any, name: str, default: Any) -> Any:
     return getattr(qcfg, name, default)
 
 
-def _num(value: Any) -> Optional[float]:
+def _num(value: Any) -> float | None:
     if isinstance(value, bool):
         return None
     try:
@@ -83,8 +84,8 @@ def dimension_thresholds(qcfg: Any) -> dict[str, float]:
 
 
 def evaluate_quality(
-    score: Optional[float],
-    dimensions: Optional[Mapping[str, Any]],
+    score: float | None,
+    dimensions: Mapping[str, Any] | None,
     qcfg: Any,
 ) -> QualityVerdict:
     """按 ``qcfg.gate_mode`` 判定本章是否低质量。
@@ -133,9 +134,9 @@ def verdict_detail(verdict: QualityVerdict, qcfg: Any) -> dict[str, Any]:
 
 
 def is_improvement(
-    old_score: Optional[float],
+    old_score: float | None,
     old: QualityVerdict,
-    new_score: Optional[float],
+    new_score: float | None,
     new: QualityVerdict,
 ) -> bool:
     """润色稿是否保留：未过线项更少者胜；持平时总分不降即保留（旧行为）。

@@ -61,7 +61,7 @@ def _requires_human(prop: dict, cand: FactCandidate, config) -> bool:
 def _has_conflicts(
     cand: FactCandidate,
     world: Any,
-    conflict_map: Optional[dict] = None,
+    conflict_map: dict | None = None,
 ) -> bool:
     """§03.5 Step-2：未解决冲突检查。
 
@@ -112,7 +112,7 @@ class PromotionPolicy:
         cand: FactCandidate,
         world: Any,
         config,
-        conflict_map: Optional[dict] = None,
+        conflict_map: dict | None = None,
     ) -> Route:
         """§03.5 三步纯函数决策。"""
         prop = _parse_proposal(cand)
@@ -144,7 +144,7 @@ class PromotionPolicy:
         candidates: list[FactCandidate],
         world: Any,
         config,
-        conflict_map: Optional[dict] = None,
+        conflict_map: dict | None = None,
     ) -> GateDecision:
         routes = [
             (c, PromotionPolicy.decide(c, world, config, conflict_map)) for c in candidates

@@ -20,7 +20,8 @@ from __future__ import annotations
 import json
 import urllib.error
 import urllib.request
-from typing import Callable, Iterable, Iterator, Optional
+from typing import Optional
+from collections.abc import Callable, Iterable, Iterator
 
 from .provider import CapabilitySet, CacheHint, Message, Response, Tool, ToolCall, Usage
 
@@ -73,7 +74,7 @@ class GeminiAPIError(RuntimeError):
         self.status = status
 
 
-def split_model_id(model: str) -> tuple[str, Optional[str]]:
+def split_model_id(model: str) -> tuple[str, str | None]:
     """``"gemini-4-argon@high"`` → ``("gemini-4-argon", "high")``；无后缀时 level 为 None。"""
     base, sep, level = model.partition("@")
     level = level.strip().lower()
@@ -199,7 +200,7 @@ class _HopResult:
         self.text: list[str] = []
         self.tool_calls: list[ToolCall] = []
         self.finish_reason = ""
-        self.continuation_token: Optional[str] = None
+        self.continuation_token: str | None = None
         self.block_reason = ""
         self.usage: dict = {}
 
@@ -241,12 +242,12 @@ class GeminiProvider:
 
     def __init__(
         self,
-        api_key: Optional[str] = None,
-        base_url: Optional[str] = None,
+        api_key: str | None = None,
+        base_url: str | None = None,
         *,
-        safety_threshold: Optional[str] = None,
+        safety_threshold: str | None = None,
         timeout: float = _REQUEST_TIMEOUT_S,
-        transport: Optional[Transport] = None,
+        transport: Transport | None = None,
         **kwargs,
     ) -> None:
         if not api_key:
@@ -262,7 +263,7 @@ class GeminiProvider:
         self._transport = transport or _urllib_transport
 
     def _max_output(
-        self, base_model: str, level: Optional[str], max_tokens: int, est_input: int,
+        self, base_model: str, level: str | None, max_tokens: int, est_input: int,
     ) -> int:
         caps = self.capabilities(base_model)
         requested = max(1, max_tokens) + _THINKING_HEADROOM[level or "medium"]
@@ -277,10 +278,10 @@ class GeminiProvider:
         messages: list[Message],
         *,
         base_model: str,
-        level: Optional[str],
+        level: str | None,
         max_tokens: int,
-        system: Optional[str],
-        tools: Optional[list[Tool]],
+        system: str | None,
+        tools: list[Tool] | None,
         temperature: float,
     ) -> dict:
         contents, inline_system = _to_contents(messages)
@@ -316,10 +317,10 @@ class GeminiProvider:
         *,
         model: str,
         max_tokens: int = 4096,
-        system: Optional[str] = None,
-        tools: Optional[list[Tool]] = None,
+        system: str | None = None,
+        tools: list[Tool] | None = None,
         temperature: float = 1.0,
-        cache_hint: Optional[CacheHint] = None,  # 隐式缓存自动生效，无需切块
+        cache_hint: CacheHint | None = None,  # 隐式缓存自动生效，无需切块
     ) -> Response:
         base_model, level = split_model_id(model)
         body = self._build_body(
@@ -337,7 +338,7 @@ class GeminiProvider:
         tool_calls: list[ToolCall] = []
         usage = Usage(provider="gemini", model=model)
         hops: list[dict] = []
-        token: Optional[str] = None
+        token: str | None = None
         extensions = 0
         finish = ""
         block_reason = ""

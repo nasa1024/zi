@@ -13,7 +13,8 @@ from __future__ import annotations
 import copy
 import json
 import sqlite3
-from typing import Any, Iterable, Mapping
+from typing import Any
+from collections.abc import Iterable, Mapping
 
 from .db.connection import get_meta, set_meta
 from .ids import new_id

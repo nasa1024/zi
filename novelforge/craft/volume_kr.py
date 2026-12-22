@@ -124,7 +124,7 @@ def _load_krs(raw) -> list[dict]:
     return normalize_key_results(data)
 
 
-def _parse_kr_verdict(text: str) -> Optional[dict]:
+def _parse_kr_verdict(text: str) -> dict | None:
     m = re.search(r"\{.*\}", text, re.DOTALL)
     if not m:
         return None
@@ -136,7 +136,7 @@ def _parse_kr_verdict(text: str) -> Optional[dict]:
 
 
 def _call_kr_judge(gateway, tier: str, objective: str, krs: list[dict],
-                   material: str) -> Optional[dict]:
+                   material: str) -> dict | None:
     from ..control_plane.llm.provider import Message
     try:
         mt = ModelTier(tier)
