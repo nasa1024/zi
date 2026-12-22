@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useState } from 'react';
 import { api } from '../../api/client';
 import type { BibleRenderResponse, SearchFactsResponse, WorldStateSnapshot } from '../../api/types';
+import WorkspaceErrorState from '../../components/workspace/WorkspaceErrorState';
+import { resolveWorkspaceViewState } from '../../components/workspace/workspaceLoadState';
 import { useWorkspaceOutlet } from '../../components/workspace/WorkspaceShell';
 import {
   factTypeLabel,
@@ -66,19 +68,122 @@ export function localizedBibleContent(content: string | null | undefined, fallba
     .replace(/^#\s*Story Bible\s*$/gim, `# 已确认设定总览（截至第 ${fallbackChapter} 章）`);
 }
 
+export interface WorldWorkspaceBodyProps {
+  asOf: number;
+  loading: boolean;
+  hasLoaded: boolean;
+  loadError: string | null;
+  actionError: string | null;
+  bible: BibleRenderResponse | null;
+  state: WorldStateSnapshot | null;
+  search: SearchFactsResponse | null;
+  onRetry: () => void;
+}
+
+export function WorldWorkspaceBody({
+  asOf,
+  loading,
+  hasLoaded,
+  loadError,
+  actionError,
+  bible,
+  state,
+  search,
+  onRetry,
+}: WorldWorkspaceBodyProps): JSX.Element {
+  const viewState = resolveWorkspaceViewState({ loading, hasLoaded, loadError });
+  const inlineError = actionError ?? (hasLoaded ? loadError : null);
+
+  if (viewState === 'loading') {
+    return <div className="workspace-loading"><span className="nf-spin" /> 正在读取该章状态…</div>;
+  }
+
+  if (viewState === 'error' && loadError) {
+    return (
+      <WorkspaceErrorState
+        title="世界档案暂时无法加载"
+        message={loadError}
+        retrying={loading}
+        onRetry={onRetry}
+        showStudioLink
+      />
+    );
+  }
+
+  return (
+    <>
+      {inlineError && <div className="workspace-banner" role="alert">{inlineError}</div>}
+      <div className="world-ledger-grid">
+        <section className="world-bible-card">
+          <div className="ledger-card-head"><span>01</span><h2>设定总览</h2><small>只读</small></div>
+          <pre>{localizedBibleContent(bible?.content, asOf)}</pre>
+        </section>
+        <section className="world-state-card">
+          <div className="ledger-card-head"><span>02</span><h2>状态快照</h2><small>第 {asOf} 章</small></div>
+          <dl>
+            <div><dt>力量等级</dt><dd>{Object.keys(state?.power_ranks ?? {}).length}</dd></div>
+            <div><dt>人物认知</dt><dd>{state?.knowledge_edges.length ?? 0}</dd></div>
+            <div><dt>事件</dt><dd>{state?.timeline_events.length ?? 0}</dd></div>
+            <div><dt>物品</dt><dd>{Object.keys(state?.item_ownership ?? {}).length}</dd></div>
+          </dl>
+          <div className="world-readable-state">
+            <section><h3>人物力量等级</h3>{Object.entries(state?.power_ranks ?? {}).length === 0 ? <p>还没有记录人物力量等级。</p> : Object.entries(state?.power_ranks ?? {}).map(([key, value]) => <div key={key}><b>{key}</b><span>{displayValue(value)}</span></div>)}</section>
+            <section><h3>物品归属</h3>{Object.entries(state?.item_ownership ?? {}).length === 0 ? <p>还没有记录关键物品。</p> : Object.entries(state?.item_ownership ?? {}).map(([key, value]) => <div key={key}><b>{key}</b><span>{displayValue(value)}</span></div>)}</section>
+            <section className="world-recent-events"><h3>最近发生</h3>{(state?.timeline_events ?? []).length === 0 ? <p>这个章节时点还没有时间线事件。</p> : (state?.timeline_events ?? []).slice(-8).map((event, index) => <div key={index}><span>{displayValue(event)}</span></div>)}</section>
+            <details>
+              <summary>查看人物认知、世界规则与数值设定</summary>
+              <div className="world-extra-state">
+                <section>
+                  <h3>人物认知</h3>
+                  {(state?.knowledge_edges ?? []).length === 0
+                    ? <p>还没有记录人物已知道的信息。</p>
+                    : (state?.knowledge_edges ?? []).map((item, index) => <div key={index}><span>{displayValue(item)}</span></div>)}
+                </section>
+                <section>
+                  <h3>世界规则</h3>
+                  {(state?.gimmick_rules ?? []).length === 0
+                    ? <p>还没有记录特殊世界规则。</p>
+                    : (state?.gimmick_rules ?? []).map((item, index) => <div key={index}><span>{displayValue(item)}</span></div>)}
+                </section>
+                <section>
+                  <h3>数值设定</h3>
+                  {Object.entries(state?.numeric_facts ?? {}).length === 0
+                    ? <p>还没有记录数值设定。</p>
+                    : Object.entries(state?.numeric_facts ?? {}).map(([key, value]) => <div key={key}><b>{key}</b><span>{displayValue(value)}</span></div>)}
+                </section>
+              </div>
+            </details>
+          </div>
+        </section>
+      </div>
+
+      {search && (
+        <section className="world-search-results">
+          <div className="ledger-card-head"><span>03</span><h2>检索校样</h2><small>检索方式：{searchModeLabel(search.mode)}</small></div>
+          {search.hits.length === 0 ? <p>没有命中已确认设定。</p> : search.hits.map((hit) => (
+            <article key={hit.id}><span>第 {hit.chapter} 章</span><p>{hit.snippet}</p></article>
+          ))}
+        </section>
+      )}
+    </>
+  );
+}
+
 export default function WorldWorkspacePage(): JSX.Element {
   const { project } = useWorkspaceOutlet();
   const [asOf, setAsOf] = useState(Math.max(1, project.chapter_count || 1));
   const [bible, setBible] = useState<BibleRenderResponse | null>(null);
   const [state, setState] = useState<WorldStateSnapshot | null>(null);
+  const [loadedKey, setLoadedKey] = useState<string | null>(null);
   const [query, setQuery] = useState('');
   const [search, setSearch] = useState<SearchFactsResponse | null>(null);
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
+  const hasLoaded = loadedKey === project.project_id;
 
   const load = useCallback(async () => {
     setLoading(true);
-    setError(null);
     try {
       const [nextBible, nextState] = await Promise.all([
         api.bible(project.project_id, asOf),
@@ -86,22 +191,32 @@ export default function WorldWorkspacePage(): JSX.Element {
       ]);
       setBible(nextBible);
       setState(nextState);
-    } catch (loadError) {
-      setError(message(loadError, '世界状态加载失败，请稍后重试。'));
+      setLoadError(null);
+      setLoadedKey(project.project_id);
+    } catch (err) {
+      setLoadError(message(err, '世界状态加载失败，请稍后重试。'));
     } finally {
       setLoading(false);
     }
   }, [asOf, project.project_id]);
 
+  useEffect(() => {
+    setBible(null);
+    setState(null);
+    setSearch(null);
+    setLoadError(null);
+    setActionError(null);
+  }, [project.project_id]);
+
   useEffect(() => { void load(); }, [load]);
 
   const runSearch = async (): Promise<void> => {
     if (!query.trim()) return;
-    setError(null);
+    setActionError(null);
     try {
       setSearch(await api.searchFacts(project.project_id, query.trim(), 12));
     } catch (searchError) {
-      setError(message(searchError, '检索失败，请稍后重试。'));
+      setActionError(message(searchError, '检索失败，请稍后重试。'));
     }
   };
 
@@ -119,61 +234,17 @@ export default function WorldWorkspacePage(): JSX.Element {
         <button type="button" onClick={() => void runSearch()}>检索</button>
       </div>
 
-      {error && <div className="workspace-banner" role="alert">{error}</div>}
-      {loading ? <div className="workspace-loading"><span className="nf-spin" /> 正在读取该章状态…</div> : (
-        <div className="world-ledger-grid">
-          <section className="world-bible-card">
-            <div className="ledger-card-head"><span>01</span><h2>设定总览</h2><small>只读</small></div>
-            <pre>{localizedBibleContent(bible?.content, asOf)}</pre>
-          </section>
-          <section className="world-state-card">
-            <div className="ledger-card-head"><span>02</span><h2>状态快照</h2><small>第 {asOf} 章</small></div>
-            <dl>
-              <div><dt>力量等级</dt><dd>{Object.keys(state?.power_ranks ?? {}).length}</dd></div>
-              <div><dt>人物认知</dt><dd>{state?.knowledge_edges.length ?? 0}</dd></div>
-              <div><dt>事件</dt><dd>{state?.timeline_events.length ?? 0}</dd></div>
-              <div><dt>物品</dt><dd>{Object.keys(state?.item_ownership ?? {}).length}</dd></div>
-            </dl>
-            <div className="world-readable-state">
-              <section><h3>人物力量等级</h3>{Object.entries(state?.power_ranks ?? {}).length === 0 ? <p>还没有记录人物力量等级。</p> : Object.entries(state?.power_ranks ?? {}).map(([key, value]) => <div key={key}><b>{key}</b><span>{displayValue(value)}</span></div>)}</section>
-              <section><h3>物品归属</h3>{Object.entries(state?.item_ownership ?? {}).length === 0 ? <p>还没有记录关键物品。</p> : Object.entries(state?.item_ownership ?? {}).map(([key, value]) => <div key={key}><b>{key}</b><span>{displayValue(value)}</span></div>)}</section>
-              <section className="world-recent-events"><h3>最近发生</h3>{(state?.timeline_events ?? []).length === 0 ? <p>这个章节时点还没有时间线事件。</p> : (state?.timeline_events ?? []).slice(-8).map((event, index) => <div key={index}><span>{displayValue(event)}</span></div>)}</section>
-              <details>
-                <summary>查看人物认知、世界规则与数值设定</summary>
-                <div className="world-extra-state">
-                  <section>
-                    <h3>人物认知</h3>
-                    {(state?.knowledge_edges ?? []).length === 0
-                      ? <p>还没有记录人物已知道的信息。</p>
-                      : (state?.knowledge_edges ?? []).map((item, index) => <div key={index}><span>{displayValue(item)}</span></div>)}
-                  </section>
-                  <section>
-                    <h3>世界规则</h3>
-                    {(state?.gimmick_rules ?? []).length === 0
-                      ? <p>还没有记录特殊世界规则。</p>
-                      : (state?.gimmick_rules ?? []).map((item, index) => <div key={index}><span>{displayValue(item)}</span></div>)}
-                  </section>
-                  <section>
-                    <h3>数值设定</h3>
-                    {Object.entries(state?.numeric_facts ?? {}).length === 0
-                      ? <p>还没有记录数值设定。</p>
-                      : Object.entries(state?.numeric_facts ?? {}).map(([key, value]) => <div key={key}><b>{key}</b><span>{displayValue(value)}</span></div>)}
-                  </section>
-                </div>
-              </details>
-            </div>
-          </section>
-        </div>
-      )}
-
-      {search && (
-        <section className="world-search-results">
-          <div className="ledger-card-head"><span>03</span><h2>检索校样</h2><small>检索方式：{searchModeLabel(search.mode)}</small></div>
-          {search.hits.length === 0 ? <p>没有命中已确认设定。</p> : search.hits.map((hit) => (
-            <article key={hit.id}><span>第 {hit.chapter} 章</span><p>{hit.snippet}</p></article>
-          ))}
-        </section>
-      )}
+      <WorldWorkspaceBody
+        asOf={asOf}
+        loading={loading}
+        hasLoaded={hasLoaded}
+        loadError={loadError}
+        actionError={actionError}
+        bible={bible}
+        state={state}
+        search={search}
+        onRetry={() => { void load(); }}
+      />
     </main>
   );
 }
