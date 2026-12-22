@@ -631,8 +631,8 @@
 .plan-version-list small { color: var(--pink-text); font-family: var(--font-mono); }
 
 /* ── Replan modal ────────────────────────────────────────────── */
-.replan-backdrop { position: fixed; inset: 0; z-index: 150; display: grid; place-items: center; padding: 24px; background: rgba(24,22,36,.72); backdrop-filter: blur(4px); }
-.replan-dialog { position: relative; width: min(620px, 100%); max-height: calc(100vh - 48px); overflow: auto; padding: 30px; border: var(--bd); border-radius: 24px; background: var(--cream); box-shadow: 10px 10px 0 var(--lime); }
+dialog.replan-dialog { position: fixed; margin: auto; width: min(620px, calc(100vw - 48px)); max-width: none; max-height: calc(100vh - 48px); overflow: auto; padding: 30px; border: var(--bd); border-radius: 24px; color: var(--ink); background: var(--cream); box-shadow: 10px 10px 0 var(--lime); }
+dialog.replan-dialog::backdrop { background: rgba(24,22,36,.72); backdrop-filter: blur(4px); }
 .replan-close { position: absolute; top: 13px; right: 13px; width: 34px; height: 34px; border: 2px solid var(--ink); border-radius: 50%; color: var(--ink); background: var(--pink); font-size: 1.2rem; cursor: pointer; }
 .replan-kicker { color: var(--blue-text); font: 500 0.61rem/1 var(--font-mono); letter-spacing: .13em; }
 .replan-dialog h2 { margin: 10px 0; font-family: var(--font-cn); font-size: 2rem; font-weight: 400; }

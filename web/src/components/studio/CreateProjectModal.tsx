@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import { api } from '../../api/client';
 import type {
@@ -22,6 +22,8 @@ import {
   writingProfileLabel,
   writingRuleLabel,
 } from '../../utils/uiText';
+import AccessibleModal from '../ui/AccessibleModal';
+import { useRovingTablist } from '../ui/useRovingTablist';
 import SettingOptionCards from './SettingOptionCards';
 
 export interface CreateProjectModalProps {
@@ -58,6 +60,7 @@ interface LanguageDefaults {
 }
 
 const STEP_LABELS = ['基础信息', '语言 · 市场 · 风格', '情节设定'];
+const PLOT_MODES: readonly Mode[] = ['manual', 'generate'];
 const LANGUAGE_DEFAULTS: Record<ContentLanguage, LanguageDefaults> = {
   'zh-CN': { market: 'cn_web', format: 'web_serial', genre: 'xuanhuan' },
   'en-US': { market: 'global_english', format: 'web_serial', genre: 'fantasy' },
@@ -227,6 +230,20 @@ export default function CreateProjectModal({
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  const nameInputRef = useRef<HTMLInputElement>(null);
+  const styleHeadingRef = useRef<HTMLHeadingElement>(null);
+  const plotHeadingRef = useRef<HTMLHeadingElement>(null);
+  const previousStepRef = useRef<WizardStep>(0);
+
+  const busy = submitting || generating;
+  const { getTabProps, getTabPanelProps } = useRovingTablist<Mode>({
+    items: PLOT_MODES,
+    activeValue: mode,
+    onSelect: setMode,
+    idPrefix: 'cp-plot-mode',
+    disabled: busy,
+  });
+
   const selectedProfile = useMemo(
     () => profiles.find((profile) => profile.id === profileId) ?? null,
     [profileId, profiles],
@@ -298,17 +315,23 @@ export default function CreateProjectModal({
   }, [catalogNonce, contentLanguage, open, publicationFormat, targetMarket]);
 
   useEffect(() => {
-    if (!open) return;
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape' && !submitting && !generating) onClose();
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [generating, onClose, open, submitting]);
+    if (!open) {
+      previousStepRef.current = 0;
+      return;
+    }
+    if (previousStepRef.current === step) return;
+    previousStepRef.current = step;
+    if (step === 0) {
+      nameInputRef.current?.focus();
+    } else if (step === 1) {
+      styleHeadingRef.current?.focus();
+    } else {
+      plotHeadingRef.current?.focus();
+    }
+  }, [open, step]);
 
   if (!open) return null;
 
-  const busy = submitting || generating;
   const trimmedName = name.trim();
   const catalogReady = !catalogLoading && !catalogError && Boolean(profileId) && Boolean(primaryGenre);
   const showEditor = mode === 'manual' || selectedIdx !== null;
@@ -598,30 +621,50 @@ export default function CreateProjectModal({
     </div>
   );
 
+  const renderEditorFields = (): JSX.Element => (
+    <>
+      {CORE_FIELDS.map(renderField)}
+      {!showAdvanced && <button type="button" className="nf-btn-sm" onClick={() => setShowAdvanced(true)} disabled={busy}>＋ 更多设定（选填）</button>}
+      {showAdvanced && <>{ADVANCED_FIELDS.map(renderField)}{renderRanks()}<button type="button" className="nf-btn-sm" onClick={() => setShowAdvanced(false)} disabled={busy}>− 收起</button></>}
+      {showFieldTools && lockedKeys.size > 0 && (
+        <button type="button" className="nf-btn blue" onClick={() => void handleGenerate()} disabled={busy}>
+          {generating ? <><span className="nf-spin" /> 生成中…</> : `🔄 重新生成未锁定字段（保留 ${lockedKeys.size} 个锁定）`}
+        </button>
+      )}
+    </>
+  );
+
   return (
-    <div className="modal-overlay" onMouseDown={() => { if (!busy) onClose(); }}>
-      <div className="modal-card project-wizard" role="dialog" aria-modal="true" aria-label="新建作品" onMouseDown={(event) => event.stopPropagation()}>
-        <div className="mc-head">
-          <div><span className="mc-eyebrow">新建作品 · 第 {step + 1}/3 步</span><h3 className="cn">＋ 开一本新书</h3></div>
-          <button type="button" className="modal-close" aria-label="关闭" onClick={onClose} disabled={busy}>✕</button>
-        </div>
+    <AccessibleModal
+      open={open}
+      onClose={onClose}
+      label="新建作品"
+      dismissible={!busy}
+      closeOnBackdropClick={!busy}
+      initialFocusRef={nameInputRef}
+      className="modal-card project-wizard"
+    >
+      <div className="mc-head">
+        <div><span className="mc-eyebrow">新建作品 · 第 {step + 1}/3 步</span><h3 className="cn">＋ 开一本新书</h3></div>
+        <button type="button" className="modal-close" aria-label="关闭" onClick={onClose} disabled={busy}>✕</button>
+      </div>
 
-        <ol className="wizard-steps" aria-label="新建项目步骤">
-          {STEP_LABELS.map((label, index) => (
-            <li key={label} className={`${index === step ? 'active' : ''}${index < step ? ' complete' : ''}`} aria-current={index === step ? 'step' : undefined}>
-              <span>{index + 1}</span>{label}
-            </li>
-          ))}
-        </ol>
+      <ol className="wizard-steps" aria-label="新建项目步骤">
+        {STEP_LABELS.map((label, index) => (
+          <li key={label} className={`${index === step ? 'active' : ''}${index < step ? ' complete' : ''}`} aria-current={index === step ? 'step' : undefined}>
+            <span>{index + 1}</span>{label}
+          </li>
+        ))}
+      </ol>
 
-        <form className="nf-form single" onSubmit={(event) => void handleSubmit(event)}>
-          {step === 0 && (
-            <section className="wizard-pane" aria-labelledby="wizard-basics-title">
-              <div className="wizard-pane-head"><span>基础信息</span><h4 id="wizard-basics-title">先确定作品语言</h4><p>界面语言与作品语言彼此独立；这里选择创作助手最终写作的语言。</p></div>
-              <div className="nf-field full">
-                <label htmlFor="cp-name">书名<span className="setting-optional">（可留空，由系统生成）</span></label>
-                <input id="cp-name" className="nf-input" type="text" placeholder={isEnglish ? '可留空；例如：The Lost Crown' : '可留空；例如：万古第一剑修'} value={name} onChange={(event) => setName(event.target.value)} autoFocus disabled={busy} />
-              </div>
+      <form className="nf-form single" onSubmit={(event) => void handleSubmit(event)}>
+        {step === 0 && (
+          <section className="wizard-pane" aria-labelledby="wizard-basics-title">
+            <div className="wizard-pane-head"><span>基础信息</span><h4 id="wizard-basics-title">先确定作品语言</h4><p>界面语言与作品语言彼此独立；这里选择创作助手最终写作的语言。</p></div>
+            <div className="nf-field full">
+              <label htmlFor="cp-name">书名<span className="setting-optional">（可留空，由系统生成）</span></label>
+              <input ref={nameInputRef} id="cp-name" className="nf-input" type="text" placeholder={isEnglish ? '可留空；例如：The Lost Crown' : '可留空；例如：万古第一剑修'} value={name} onChange={(event) => setName(event.target.value)} disabled={busy} />
+            </div>
               <div className="nf-field full">
                 <label htmlFor="cp-language">作品语言</label>
                 <select id="cp-language" className="nf-select" value={contentLanguage} onChange={(event) => handleLanguageChange(event.target.value as ContentLanguage)} disabled={busy}>
@@ -635,7 +678,7 @@ export default function CreateProjectModal({
 
           {step === 1 && (
             <section className="wizard-pane" aria-labelledby="wizard-style-title">
-              <div className="wizard-pane-head"><span>语言 · 市场 · 风格</span><h4 id="wizard-style-title">选择读者与写作风格</h4><p>目录来自版本化配置，后续设定、规划和正文将共享同一份规则。</p></div>
+              <div className="wizard-pane-head"><span>语言 · 市场 · 风格</span><h4 ref={styleHeadingRef} id="wizard-style-title" tabIndex={-1}>选择读者与写作风格</h4><p>目录来自版本化配置，后续设定、规划和正文将共享同一份规则。</p></div>
               {catalogError && <div className="nf-msg err full" role="alert"><span>⚠</span><span>{catalogError}</span><button type="button" className="nf-btn-sm" onClick={() => setCatalogNonce((value) => value + 1)}>重试</button></div>}
               {catalogLoading && <div className="workspace-loading"><span className="nf-spin" /> 正在加载兼容风格…</div>}
               <div className="wizard-style-grid">
@@ -752,52 +795,47 @@ export default function CreateProjectModal({
 
           {step === 2 && (
             <section className="wizard-pane" aria-labelledby="wizard-plot-title">
-              <div className="wizard-pane-head"><span>情节设定</span><h4 id="wizard-plot-title">把脑洞变成可选择的开场</h4><p>{isEnglish ? '候选内容将使用英文，并锁定上一步选择的市场与风格。' : '可以自己填写，也可以让创作助手生成三套候选再逐字段调整。'}</p></div>
+              <div className="wizard-pane-head"><span>情节设定</span><h4 ref={plotHeadingRef} id="wizard-plot-title" tabIndex={-1}>把脑洞变成可选择的开场</h4><p>{isEnglish ? '候选内容将使用英文，并锁定上一步选择的市场与风格。' : '可以自己填写，也可以让创作助手生成三套候选再逐字段调整。'}</p></div>
               <div className="setup-context-summary"><span>{contentLanguageLabel(contentLanguage, true)}</span><span>{targetMarketLabel(targetMarket)}</span><span>{genreLabel(primaryGenre)}</span><span>{catalogProfileLabel(selectedProfile)}</span></div>
               <div className="nf-field full">
                 <label>情节设定<span className="setting-optional">（均为选填）</span></label>
                 <div className="setup-mode-seg" role="tablist" aria-label="设定模式">
-                  <button type="button" role="tab" aria-selected={mode === 'manual'} className={mode === 'manual' ? 'active' : ''} onClick={() => setMode('manual')} disabled={busy}>✍️ 自己填</button>
-                  <button type="button" role="tab" aria-selected={mode === 'generate'} className={mode === 'generate' ? 'active' : ''} onClick={() => setMode('generate')} disabled={busy}>✨ 系统生成选项</button>
+                  <button type="button" {...getTabProps('manual')} className={mode === 'manual' ? 'active' : ''} onClick={() => setMode('manual')} disabled={busy}>✍️ 自己填</button>
+                  <button type="button" {...getTabProps('generate')} className={mode === 'generate' ? 'active' : ''} onClick={() => setMode('generate')} disabled={busy}>✨ 系统生成选项</button>
                 </div>
               </div>
 
-              {mode === 'generate' && (
-                <>
-                  <div className="nf-field full">
-                    <label htmlFor="cp-hints">脑洞 / 要求（可选）</label>
-                    <textarea id="cp-hints" className="nf-textarea" rows={2} placeholder={isEnglish ? '例如：弱者成长路线，魔法每次使用都要付出代价……' : '例如：废柴流，开局获得吞噬天赋，复仇主线…'} value={hints} onChange={(event) => setHints(event.target.value)} disabled={busy} />
-                  </div>
-                  {(candidates.length === 0 || selectedIdx === null) && (
-                    <button type="button" className="nf-btn blue" onClick={() => void handleGenerate()} disabled={busy}>
-                      {generating ? <><span className="nf-spin" /> 生成中…</> : candidates.length > 0 ? '🔄 重新换一批' : '✨ 生成 3 个候选'}
-                    </button>
-                  )}
-                  {genError && <div className="nf-msg err full" role="alert"><span>⚠</span><span>{genError}</span></div>}
-                  {degraded && candidates.length > 0 && <div className="nf-msg full"><span>ℹ️</span><span>当前为示例数据；示例占位不会被保存，可切到「自己填」补充。</span></div>}
-                  {candidates.length > 0 && selectedIdx === null && <SettingOptionCards candidates={candidates} selectedIdx={selectedIdx} onPick={handlePick} />}
-                  {candidates.length > 0 && selectedIdx !== null && (
-                    <div className="setting-picked"><span>✓ 已选候选 {selectedIdx + 1}（下方可编辑）</span><button type="button" className="nf-btn-sm" onClick={() => setSelectedIdx(null)} disabled={busy}>重新挑选</button></div>
-                  )}
-                </>
-              )}
+              <div className="wizard-pane" {...getTabPanelProps('manual')} hidden={mode !== 'manual'}>
+                {mode === 'manual' && showEditor && renderEditorFields()}
+              </div>
 
-              {showEditor && (
-                <>
-                  {CORE_FIELDS.map(renderField)}
-                  {!showAdvanced && <button type="button" className="nf-btn-sm" onClick={() => setShowAdvanced(true)} disabled={busy}>＋ 更多设定（选填）</button>}
-                  {showAdvanced && <>{ADVANCED_FIELDS.map(renderField)}{renderRanks()}<button type="button" className="nf-btn-sm" onClick={() => setShowAdvanced(false)} disabled={busy}>− 收起</button></>}
-                  {showFieldTools && lockedKeys.size > 0 && (
-                    <button type="button" className="nf-btn blue" onClick={() => void handleGenerate()} disabled={busy}>
-                      {generating ? <><span className="nf-spin" /> 生成中…</> : `🔄 重新生成未锁定字段（保留 ${lockedKeys.size} 个锁定）`}
-                    </button>
-                  )}
-                </>
-              )}
+              <div className="wizard-pane" {...getTabPanelProps('generate')} hidden={mode !== 'generate'}>
+                {mode === 'generate' && (
+                  <>
+                    <div className="nf-field full">
+                      <label htmlFor="cp-hints">脑洞 / 要求（可选）</label>
+                      <textarea id="cp-hints" className="nf-textarea" rows={2} placeholder={isEnglish ? '例如：弱者成长路线，魔法每次使用都要付出代价……' : '例如：废柴流，开局获得吞噬天赋，复仇主线…'} value={hints} onChange={(event) => setHints(event.target.value)} disabled={busy} />
+                    </div>
+                    {(candidates.length === 0 || selectedIdx === null) && (
+                      <button type="button" className="nf-btn blue" onClick={() => void handleGenerate()} disabled={busy}>
+                        {generating ? <><span className="nf-spin" /> 生成中…</> : candidates.length > 0 ? '🔄 重新换一批' : '✨ 生成 3 个候选'}
+                      </button>
+                    )}
+                    {genError && <div className="nf-msg err full" role="alert"><span>⚠</span><span>{genError}</span></div>}
+                    {degraded && candidates.length > 0 && <div className="nf-msg full"><span>ℹ️</span><span>当前为示例数据；示例占位不会被保存，可切到「自己填」补充。</span></div>}
+                    {candidates.length > 0 && selectedIdx === null && <SettingOptionCards candidates={candidates} selectedIdx={selectedIdx} onPick={handlePick} />}
+                    {candidates.length > 0 && selectedIdx !== null && (
+                      <div className="setting-picked"><span>✓ 已选候选 {selectedIdx + 1}（下方可编辑）</span><button type="button" className="nf-btn-sm" onClick={() => setSelectedIdx(null)} disabled={busy}>重新挑选</button></div>
+                    )}
+                    {showEditor && renderEditorFields()}
+                  </>
+                )}
+              </div>
             </section>
           )}
 
           {error && <div className="nf-msg err full" role="alert"><span>⚠</span><span>{error}</span></div>}
+
           <div className="nf-actions wizard-actions">
             <div className="nf-actions-main">
               {step > 0 && <button type="button" className="nf-btn ghost" onClick={() => setStep((step - 1) as WizardStep)} disabled={busy}>← 上一步</button>}
@@ -810,8 +848,7 @@ export default function CreateProjectModal({
               <button type="button" className="nf-btn ghost" onClick={onClose} disabled={busy}>取消</button>
             </div>
           </div>
-        </form>
-      </div>
-    </div>
+      </form>
+    </AccessibleModal>
   );
 }

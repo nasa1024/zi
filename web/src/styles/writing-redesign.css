@@ -705,18 +705,13 @@
 }
 
 /* ── Safe route transition ───────────────────────────────────── */
-.writing-navigation-guard {
+dialog.writing-navigation-guard {
   position: fixed;
-  inset: 0;
-  z-index: 140;
-  display: grid;
-  place-items: center;
-  padding: 22px;
-  background: color-mix(in srgb, var(--ink) 68%, transparent);
-}
-
-.writing-navigation-guard > section {
-  width: min(100%, 470px);
+  margin: auto;
+  width: min(calc(100vw - 44px), 470px);
+  max-width: none;
+  max-height: calc(100vh - 44px);
+  overflow: auto;
   padding: 26px;
   color: var(--ink);
   background: var(--cream);
@@ -725,7 +720,11 @@
   box-shadow: 9px 9px 0 var(--pink);
 }
 
-.writing-navigation-guard > section > span {
+dialog.writing-navigation-guard::backdrop {
+  background: color-mix(in srgb, var(--ink) 68%, transparent);
+}
+
+.writing-navigation-guard > span {
   color: var(--pink-text, #ad154f);
   font: 700 .58rem/1 var(--font-mono);
   letter-spacing: .14em;
@@ -744,7 +743,7 @@
   line-height: 1.65;
 }
 
-.writing-navigation-guard section > div {
+.writing-navigation-guard > div {
   display: flex;
   justify-content: flex-end;
   gap: 9px;

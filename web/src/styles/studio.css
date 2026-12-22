@@ -826,24 +826,16 @@
 }
 
 /* ============================== MODAL ============================== */
-.modal-overlay {
-  position: fixed;
-  inset: 0;
-  z-index: 2000;
-  background: rgba(24, 22, 36, 0.55);
-  backdrop-filter: blur(3px);
-  display: grid;
-  place-items: center;
-  padding: 24px;
-  animation: nffade 0.18s ease;
-}
 @keyframes nffade {
   from { opacity: 0; }
   to { opacity: 1; }
 }
-.modal-card {
-  width: 100%;
+dialog.modal-card {
+  position: fixed;
+  margin: auto;
+  width: calc(100vw - 48px);
   max-width: 520px;
+  color: var(--ink);
   background: var(--cream);
   border: var(--bd);
   border-radius: 28px;
@@ -852,6 +844,11 @@
   max-height: 90vh;
   overflow: auto;
   animation: nfpop 0.2s cubic-bezier(0.2, 0.7, 0.2, 1);
+}
+dialog.modal-card::backdrop {
+  background: rgba(24, 22, 36, 0.55);
+  backdrop-filter: blur(3px);
+  animation: nffade 0.18s ease;
 }
 @keyframes nfpop {
   from { transform: translateY(16px) scale(0.97); opacity: 0; }
@@ -1387,6 +1384,7 @@
 .wizard-steps li.complete { border-color: var(--ink); color: var(--ink); }
 .wizard-steps li.complete span { background: var(--ink); color: var(--cream); }
 .wizard-pane { display: grid; gap: 18px; }
+.wizard-pane[hidden] { display: none; }
 .wizard-pane-head { padding-bottom: 4px; border-bottom: 2px dashed color-mix(in srgb, var(--ink) 25%, transparent); }
 .wizard-pane-head > span,
 .profile-preview > span,
@@ -1396,6 +1394,7 @@
   letter-spacing: 0.13em;
 }
 .wizard-pane-head h4 { margin: 6px 0; font: 400 1.6rem/1.2 var(--font-cn); }
+.wizard-pane-head h4:focus-visible { outline: 2px solid var(--pink); outline-offset: 4px; border-radius: 6px; }
 .wizard-pane-head p { max-width: 700px; color: var(--ink-soft); font-size: 0.88rem; }
 .field-help { color: var(--ink-soft); font: 500 0.7rem/1.45 var(--font-mono); }
 .wizard-style-grid { display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(270px, 0.8fr); gap: 18px; align-items: stretch; }

@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { api } from '../../api/client';
 import type { ChapterReplanResponse } from '../../api/types';
 import { userFacingError } from '../../utils/uiText';
+import AccessibleModal from '../ui/AccessibleModal';
 
 interface ReplanDialogProps {
   projectId: string;
@@ -36,7 +37,9 @@ export default function ReplanDialog({
     }
   }, [open]);
 
-  if (!open) return null;
+  const handleClose = (): void => {
+    if (!busy) onClose();
+  };
 
   const generate = async (): Promise<void> => {
     setBusy(true);
@@ -81,56 +84,71 @@ export default function ReplanDialog({
   };
 
   return (
-    <div className="replan-backdrop" role="presentation" onMouseDown={(event) => {
-      if (event.target === event.currentTarget) onClose();
-    }}>
-      <section className="replan-dialog" role="dialog" aria-modal="true" aria-labelledby="replan-title">
-        <button type="button" className="replan-close" onClick={onClose} aria-label="关闭重规划对话框">×</button>
-        <span className="replan-kicker">计划修订 · 只追加不覆盖</span>
-        <h2 id="replan-title">接受第 {chapter} 章，重排未来</h2>
-        <p>已写正文与已确认设定不会改变；旧计划会作为历史版本保留，新路线从下一章开始。</p>
+    <AccessibleModal
+      open={open}
+      onClose={handleClose}
+      labelledBy="replan-title"
+      dismissible={!busy}
+      closeOnBackdropClick={!busy}
+      className="replan-dialog"
+    >
+      <button type="button" className="replan-close" onClick={handleClose} disabled={busy} aria-label="关闭重规划对话框">×</button>
+      <span className="replan-kicker">计划修订 · 只追加不覆盖</span>
+      <h2 id="replan-title">接受第 {chapter} 章，重排未来</h2>
+      <p>已写正文与已确认设定不会改变；旧计划会作为历史版本保留，新路线从下一章开始。</p>
 
-        <div className="replan-mode-row">
-          <button type="button" className={mode === 'patch' ? 'active' : ''} onClick={() => setMode('patch')}>
-            <b>局部补丁</b><span>尽量保留原路线</span>
-          </button>
-          <button type="button" className={mode === 'replan' ? 'active' : ''} onClick={() => setMode('replan')}>
-            <b>完整重排</b><span>重做未来窗口</span>
-          </button>
+      <div className="replan-mode-row">
+        <button
+          type="button"
+          className={mode === 'patch' ? 'active' : ''}
+          aria-pressed={mode === 'patch'}
+          onClick={() => setMode('patch')}
+          disabled={busy}
+        >
+          <b>局部补丁</b><span>尽量保留原路线</span>
+        </button>
+        <button
+          type="button"
+          className={mode === 'replan' ? 'active' : ''}
+          aria-pressed={mode === 'replan'}
+          onClick={() => setMode('replan')}
+          disabled={busy}
+        >
+          <b>完整重排</b><span>重做未来窗口</span>
+        </button>
+      </div>
+
+      <label className="replan-field">
+        <span>重排范围</span>
+        <select value={horizon} onChange={(event) => setHorizon(Number(event.target.value))} disabled={busy}>
+          {[3, 5, 8, 10].map((value) => <option key={value} value={value}>未来 {value} 章</option>)}
+        </select>
+      </label>
+      <label className="replan-field">
+        <span>作者理由</span>
+        <textarea rows={3} value={reason} onChange={(event) => setReason(event.target.value)} disabled={busy} />
+      </label>
+
+      {result?.window && (
+        <div className="replan-preview" role="status" aria-live="polite">
+          <b>已生成 {result.window.candidates.length} 条未来路线</b>
+          <p>推荐路线将覆盖第 {result.window.start_chapter} 章起的 {result.window.horizon} 章未执行计划。</p>
         </div>
+      )}
+      {error && <div className="desk-alert" role="alert">{error}</div>}
 
-        <label className="replan-field">
-          <span>重排范围</span>
-          <select value={horizon} onChange={(event) => setHorizon(Number(event.target.value))}>
-            {[3, 5, 8, 10].map((value) => <option key={value} value={value}>未来 {value} 章</option>)}
-          </select>
-        </label>
-        <label className="replan-field">
-          <span>作者理由</span>
-          <textarea rows={3} value={reason} onChange={(event) => setReason(event.target.value)} />
-        </label>
-
-        {result?.window && (
-          <div className="replan-preview">
-            <b>已生成 {result.window.candidates.length} 条未来路线</b>
-            <p>推荐路线将覆盖第 {result.window.start_chapter} 章起的 {result.window.horizon} 章未执行计划。</p>
-          </div>
+      <div className="replan-actions">
+        <button type="button" onClick={handleClose} disabled={busy}>取消</button>
+        {!result?.window ? (
+          <button type="button" className="primary" onClick={() => void generate()} disabled={busy}>
+            {busy ? '正在重排…' : '生成修订路线'}
+          </button>
+        ) : (
+          <button type="button" className="primary" onClick={() => void approve()} disabled={busy}>
+            {busy ? '批准中…' : '批准推荐路线'}
+          </button>
         )}
-        {error && <div className="desk-alert" role="alert">{error}</div>}
-
-        <div className="replan-actions">
-          <button type="button" onClick={onClose}>取消</button>
-          {!result?.window ? (
-            <button type="button" className="primary" onClick={() => void generate()} disabled={busy}>
-              {busy ? '正在重排…' : '生成修订路线'}
-            </button>
-          ) : (
-            <button type="button" className="primary" onClick={() => void approve()} disabled={busy}>
-              {busy ? '批准中…' : '批准推荐路线'}
-            </button>
-          )}
-        </div>
-      </section>
-    </div>
+      </div>
+    </AccessibleModal>
   );
 }

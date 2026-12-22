@@ -26,6 +26,7 @@ import AlignmentReportPanel from '../../components/planning/AlignmentReportPanel
 import ContractInspector from '../../components/planning/ContractInspector';
 import PlanVersionTimeline from '../../components/planning/PlanVersionTimeline';
 import ReplanDialog from '../../components/planning/ReplanDialog';
+import AccessibleModal from '../../components/ui/AccessibleModal';
 import StorySpine from '../../components/workspace/StorySpine';
 import { useWorkspaceOutlet } from '../../components/workspace/WorkspaceShell';
 import { sessionStatusLabel, userFacingError } from '../../utils/uiText';
@@ -131,6 +132,7 @@ export default function WritingWorkspacePage(): JSX.Element {
   const location = useLocation();
   const chapter = Math.max(1, Number.parseInt(chapterParam, 10) || 1);
   const editorRef = useRef<HTMLTextAreaElement>(null);
+  const stayButtonRef = useRef<HTMLButtonElement>(null);
   const generationAbortRef = useRef<AbortController | null>(null);
   const knownRunIdsRef = useRef<Set<string>>(new Set());
   const generationBaselineRunIdsRef = useRef<Set<string>>(new Set());
@@ -290,15 +292,6 @@ export default function WritingWorkspacePage(): JSX.Element {
     event.preventDefault();
     event.returnValue = '';
   }, [navigationUnsafe]));
-
-  useEffect(() => {
-    if (blocker.state !== 'blocked') return undefined;
-    const onKeyDown = (event: KeyboardEvent): void => {
-      if (event.key === 'Escape') blocker.reset();
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [blocker]);
 
   const navigateToStage = useCallback((hash: '' | '#candidates' | '#proofread' | '#continue'): void => {
     navigate({ pathname: location.pathname, search: location.search, hash }, { replace: true });
@@ -707,27 +700,30 @@ export default function WritingWorkspacePage(): JSX.Element {
         onApplied={() => void load()}
       />
 
-      {blocker.state === 'blocked' && (
-        <div className="writing-navigation-guard" role="presentation">
-          <section role="dialog" aria-modal="true" aria-labelledby="writing-navigation-title">
-            <span>确认离开本章？</span>
-            <h2 id="writing-navigation-title">当前工作还没有安全落盘</h2>
-            <p>
-              {dirty
-                ? '正文还有未保存修改。直接离开会丢失这些内容。'
-                : awaitingGenerationSettlement
-                  ? '后台生成仍在对账。现在离开不会取消任务，稍后回来会重新同步。'
-                  : generating
-                    ? '本章正在生成。离开页面不会可靠地取消后台任务。'
-                    : '候选稿正在采用并同步，请等这一轮完成。'}
-            </p>
-            <div>
-              <button type="button" autoFocus onClick={() => blocker.reset()}>留在本章</button>
-              <button type="button" className="danger" onClick={() => blocker.proceed()}>仍然离开</button>
-            </div>
-          </section>
+      <AccessibleModal
+        open={blocker.state === 'blocked'}
+        onClose={() => blocker.reset?.()}
+        labelledBy="writing-navigation-title"
+        closeOnBackdropClick={false}
+        initialFocusRef={stayButtonRef}
+        className="writing-navigation-guard"
+      >
+        <span>确认离开本章？</span>
+        <h2 id="writing-navigation-title">当前工作还没有安全落盘</h2>
+        <p>
+          {dirty
+            ? '正文还有未保存修改。直接离开会丢失这些内容。'
+            : awaitingGenerationSettlement
+              ? '后台生成仍在对账。现在离开不会取消任务，稍后回来会重新同步。'
+              : generating
+                ? '本章正在生成。离开页面不会可靠地取消后台任务。'
+                : '候选稿正在采用并同步，请等这一轮完成。'}
+        </p>
+        <div>
+          <button ref={stayButtonRef} type="button" onClick={() => blocker.reset?.()}>留在本章</button>
+          <button type="button" className="danger" onClick={() => blocker.proceed?.()}>仍然离开</button>
         </div>
-      )}
+      </AccessibleModal>
     </div>
   );
 }
