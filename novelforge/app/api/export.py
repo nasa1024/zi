@@ -12,7 +12,7 @@ GET /v1/{project_id}/export
 from __future__ import annotations
 
 import re
-from typing import Literal, Optional
+from typing import Literal
 from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -49,7 +49,7 @@ def build_content_disposition(
     *,
     scope: str,
     fmt: str,
-    chapter_no: Optional[int] = None,
+    chapter_no: int | None = None,
 ) -> str:
     """构造同时包含 ASCII 回退与 RFC 5987 UTF-8 文件名的 Content-Disposition 头。"""
     suffix = ""
@@ -93,7 +93,7 @@ def _markdown_bible_to_txt(bible_md: str) -> str:
     return "\n".join(out_lines).strip() + "\n"
 
 
-def _chapter_heading(chapter_no: int, title: Optional[str]) -> str:
+def _chapter_heading(chapter_no: int, title: str | None) -> str:
     clean_title = (title or "").strip()
     if not clean_title:
         return f"第 {chapter_no} 章"
@@ -106,7 +106,7 @@ def _load_latest_chapters(
     conn,
     *,
     db_path: str,
-    chapter_no: Optional[int] = None,
+    chapter_no: int | None = None,
 ) -> list[dict]:
     """只读加载每章最新修订版本的正文与标题（按章号升序）。"""
     if chapter_no is not None:
@@ -153,7 +153,7 @@ def export_project(
     project_id: str,
     format: Literal["md", "txt"] = Query(default="md"),
     scope: Literal["book", "chapter", "bible"] = Query(default="book"),
-    chapter_no: Optional[int] = Query(default=None, ge=1),
+    chapter_no: int | None = Query(default=None, ge=1),
     include_bible: bool = Query(default=False),
     registry: ProjectRegistry = Depends(get_registry),
 ):
