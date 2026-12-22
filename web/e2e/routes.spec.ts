@@ -137,15 +137,48 @@ test('the chapter URL drives the writing desk and revision guard', async ({ page
   await expect(page.getByRole('button', { name: '等待修订' })).toBeDisabled();
 });
 
-test('the project wizard submits an explicit English writing profile', async ({ page }) => {
+test('zero-input quick start submits minimal payload even when catalog endpoints fail', async ({ page }) => {
+  await page.route('**/v1/catalogs/**', (route) => route.fulfill({
+    status: 500,
+    contentType: 'application/json',
+    body: JSON.stringify({ detail: 'catalog unavailable' }),
+  }));
+
+  await page.goto('/studio');
+  await page.getByRole('button', { name: '＋ 新建一本书' }).click();
+
+  const dialog = page.getByRole('dialog');
+  await expect(dialog.getByText('第 1/3 步')).toHaveCount(0);
+  await expect(dialog.getByText('目录来自版本化配置')).toHaveCount(0);
+  const submitBtn = dialog.getByRole('button', { name: '✨ 零输入开始创作' });
+  await expect(submitBtn).toBeVisible();
+  await expect(submitBtn).toBeEnabled();
+  // Catalog retry notice stays hidden until the optional advanced drawer is expanded.
+  await expect(dialog.getByRole('button', { name: '重试' })).toHaveCount(0);
+
+  const createRequest = page.waitForRequest((request) => (
+    new URL(request.url()).pathname === '/v1/projects' && request.method() === 'POST'
+  ));
+  await submitBtn.click();
+  const request = await createRequest;
+  expect(request.postDataJSON()).toEqual({
+    name: '',
+    content_language: 'zh-CN',
+  });
+  await expect(page).toHaveURL(/\/studio\/created\/plan$/);
+});
+
+test('the project modal submits an explicit English writing profile from the optional drawer without single-choice disabled selects', async ({ page }) => {
   await page.goto('/studio');
   await page.getByRole('button', { name: '＋ 新建一本书' }).click();
   await page.locator('#cp-language').selectOption('en-US');
-  await page.getByRole('button', { name: '下一步 →' }).click();
+  await page.getByRole('button', { name: /自定义风格与设定/ }).click();
 
+  await expect(page.locator('#cp-market')).toHaveCount(0);
+  await expect(page.locator('#cp-format')).toHaveCount(0);
+  await expect(page.getByText('暂未开放')).toHaveCount(0);
+  await expect(page.getByText('目录来自版本化配置')).toHaveCount(0);
   await expect(page.getByText('成长奇幻连载', { exact: true }).first()).toBeVisible();
-  await expect(page.getByRole('button', { name: '下一步 →' })).toBeEnabled();
-  await page.getByRole('button', { name: '下一步 →' }).click();
   await page.getByRole('tab', { name: '✍️ 自己填' }).click();
 
   const createRequest = page.waitForRequest((request) => (
@@ -163,24 +196,25 @@ test('the project wizard submits an explicit English writing profile', async ({ 
   await expect(page).toHaveURL(/\/studio\/created\/plan$/);
 });
 
-test('changing content language clears generated plot candidates', async ({ page }) => {
+test('changing content language clears generated plot candidates using an inline confirmation without window.confirm', async ({ page }) => {
+  let nativeDialogs = 0;
+  page.on('dialog', (dialog) => {
+    nativeDialogs += 1;
+    void dialog.dismiss();
+  });
+
   await page.goto('/studio');
   await page.getByRole('button', { name: '＋ 新建一本书' }).click();
   await page.locator('#cp-language').selectOption('en-US');
-  await page.getByRole('button', { name: '下一步 →' }).click();
-  await expect(page.getByRole('button', { name: '下一步 →' })).toBeEnabled();
-  await page.getByRole('button', { name: '下一步 →' }).click();
+  await page.getByRole('button', { name: /自定义风格与设定/ }).click();
   await page.getByRole('button', { name: '✨ 生成 3 个候选' }).click();
   await expect(page.getByText('English premise from the selected profile.')).toBeVisible();
 
-  await page.getByRole('button', { name: '← 上一步' }).click();
-  await page.getByRole('button', { name: '← 上一步' }).click();
-  page.once('dialog', (dialog) => dialog.accept());
   await page.locator('#cp-language').selectOption('zh-CN');
-  await page.getByRole('button', { name: '下一步 →' }).click();
-  await expect(page.getByRole('button', { name: '下一步 →' })).toBeEnabled();
-  await page.getByRole('button', { name: '下一步 →' }).click();
+  await expect(page.getByRole('button', { name: '确认切换语言' })).toBeVisible();
+  await page.getByRole('button', { name: '确认切换语言' }).click();
 
+  expect(nativeDialogs).toBe(0);
   await expect(page.getByText('English premise from the selected profile.')).toHaveCount(0);
   await expect(page.getByRole('button', { name: '✨ 生成 3 个候选' })).toBeVisible();
 });
