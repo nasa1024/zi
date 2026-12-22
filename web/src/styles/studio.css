@@ -36,7 +36,7 @@
   font-family: var(--font-mono);
   font-size: 0.36em;
   letter-spacing: 0.22em;
-  color: var(--pink);
+  color: var(--pink-text);
   align-self: center;
   margin-left: 0.3em;
 }
@@ -161,7 +161,7 @@
 }
 .proj-chip.new {
   background: var(--pink);
-  color: var(--cream);
+  color: var(--ink);
 }
 .proj-chip.new:hover {
   box-shadow: 6px 6px 0 var(--ink);
@@ -173,7 +173,7 @@
   color: var(--ink-soft);
 }
 .proj-bar .pb-error {
-  color: var(--pink);
+  color: var(--pink-text);
 }
 
 /* 当前 active 项目摘要卡 */
@@ -324,7 +324,7 @@
   color: var(--ink);
 }
 .nf-notice b {
-  color: var(--pink);
+  color: var(--pink-text);
 }
 .nf-notice code {
   background: var(--ink);
@@ -359,7 +359,7 @@
   color: var(--ink-soft);
 }
 .nf-field label .req {
-  color: var(--pink);
+  color: var(--pink-text);
   margin-left: 0.2em;
 }
 .nf-input,
@@ -378,9 +378,13 @@
 .nf-input:focus,
 .nf-select:focus,
 .nf-textarea:focus {
-  outline: none;
   box-shadow: var(--shadow-sm);
   transform: translate(-1px, -1px);
+}
+.nf-input:focus-visible,
+.nf-select:focus-visible,
+.nf-textarea:focus-visible {
+  box-shadow: 0 0 0 3px var(--lime), var(--shadow-sm);
 }
 .nf-textarea {
   resize: vertical;
@@ -449,7 +453,7 @@
 }
 .nf-btn.pink {
   background: var(--pink);
-  color: var(--cream);
+  color: var(--ink);
 }
 .nf-btn.blue {
   background: var(--blue);
@@ -492,7 +496,7 @@
 }
 .nf-msg.err {
   background: var(--pink);
-  color: var(--cream);
+  color: var(--ink);
 }
 .nf-msg.info {
   background: var(--cream-2);
@@ -501,7 +505,7 @@
 .nf-inline-err {
   font-family: var(--font-mono);
   font-size: 0.8rem;
-  color: var(--pink);
+  color: var(--pink-text);
   margin-top: 12px;
 }
 .nf-loading {
@@ -692,11 +696,11 @@
 }
 .risk-tag.medium {
   background: var(--orange);
-  color: var(--cream);
+  color: var(--ink);
 }
 .risk-tag.high {
   background: var(--pink);
-  color: var(--cream);
+  color: var(--ink);
 }
 .review-card .rc-status {
   font-family: var(--font-mono);
@@ -765,9 +769,9 @@
 .stage-pill.ok .sp-dot { background: var(--ink); }
 .stage-pill.blocked {
   background: var(--pink);
-  color: var(--cream);
+  color: var(--ink);
 }
-.stage-pill.blocked .sp-dot { background: var(--cream); }
+.stage-pill.blocked .sp-dot { background: var(--ink); }
 .stage-pill.skipped {
   background: var(--cream-2);
 }
@@ -810,7 +814,7 @@
 }
 .run-summary .rs-chip.tripped {
   background: var(--pink);
-  color: var(--cream);
+  color: var(--ink);
 }
 
 /* ============================== 空提示 ============================== */
@@ -875,7 +879,7 @@
   font-size: 0.68rem;
   letter-spacing: 0.18em;
   text-transform: uppercase;
-  color: var(--pink);
+  color: var(--pink-text);
   display: block;
   margin-bottom: 6px;
 }
@@ -1100,7 +1104,7 @@
 }
 .ph-status.completed { background: var(--lime); color: var(--ink); }
 .ph-status.running   { background: var(--blue); color: var(--cream); animation: phblink 1s infinite; }
-.ph-status.crashed   { background: var(--pink); color: var(--cream); }
+.ph-status.crashed   { background: var(--pink); color: var(--ink); }
 
 .ph-ch   { font-weight: 700; color: var(--ink); min-width: 64px; }
 .ph-wc   { color: var(--blue); min-width: 54px; }
@@ -1392,15 +1396,19 @@
 .wizard-pane { display: grid; gap: 18px; }
 .wizard-pane-head { padding-bottom: 4px; border-bottom: 2px dashed color-mix(in srgb, var(--ink) 25%, transparent); }
 .wizard-pane-head > span,
-.profile-preview > span,
 .profile-history > div > span {
+  color: var(--pink-text);
+  font: 600 0.65rem/1 var(--font-mono);
+  letter-spacing: 0.13em;
+}
+.profile-preview > span {
   color: var(--pink);
   font: 600 0.65rem/1 var(--font-mono);
   letter-spacing: 0.13em;
 }
 .wizard-pane-head h4 { margin: 6px 0; font: 400 1.6rem/1.2 var(--font-cn); }
-.wizard-pane-head h4:focus { outline: none; }
-.wizard-pane-head h4:focus-visible { outline: 2px solid var(--blue); outline-offset: 4px; border-radius: 6px; }
+.wizard-pane-head h4:focus:not(:focus-visible) { outline: none; }
+.wizard-pane-head h4:focus-visible { border-radius: 6px; }
 .wizard-pane-head p { max-width: 700px; color: var(--ink-soft); font-size: 0.88rem; }
 .field-help { color: var(--ink-soft); font: 500 0.7rem/1.45 var(--font-mono); }
 .wizard-style-grid { display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(270px, 0.8fr); gap: 18px; align-items: stretch; }
@@ -1640,7 +1648,7 @@
 .agent-question > span {
   font-family: var(--font-mono);
   font-size: 0.68rem;
-  color: var(--pink);
+  color: var(--pink-text);
   letter-spacing: 0.12em;
   text-transform: uppercase;
 }
@@ -1813,7 +1821,7 @@
 .agent-volume-chip small {
   font-family: var(--font-mono);
   font-size: 0.62rem;
-  opacity: 0.78;
+  opacity: 0.92;
 }
 .agent-arcs {
   display: grid;
@@ -1837,7 +1845,7 @@
   border: 1.5px solid var(--ink);
   border-radius: 999px;
   background: var(--pink);
-  color: var(--cream);
+  color: var(--ink);
   font-family: var(--font-mono);
   font-size: 0.6rem;
 }
@@ -1910,7 +1918,7 @@
   font-size: 0.64rem;
   color: var(--blue);
 }
-.agent-chapter > div small { color: var(--pink); }
+.agent-chapter > div small { color: var(--pink-text); }
 .agent-chapter p {
   color: var(--ink-soft);
   font-size: 0.76rem;
@@ -1918,7 +1926,7 @@
 }
 .agent-chapter em {
   margin-top: auto;
-  color: var(--pink);
+  color: var(--pink-text);
   font-size: 0.7rem;
   font-style: normal;
 }

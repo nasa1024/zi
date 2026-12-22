@@ -30,17 +30,6 @@
   border: 0;
 }
 
-.workspace-shell button:focus-visible,
-.workspace-shell a:focus-visible,
-.workspace-shell input:focus-visible,
-.workspace-shell textarea:focus-visible,
-.workspace-shell select:focus-visible,
-.studio-picker-page button:focus-visible,
-.studio-picker-page a:focus-visible {
-  outline: 4px solid var(--lime);
-  outline-offset: 3px;
-}
-
 /* ── Workspace topbar ───────────────────────────────────────── */
 .workspace-topbar {
   position: sticky;
@@ -181,7 +170,7 @@
 }
 .workspace-route-state h1 { font-family: var(--font-cn); font-size: 2.2rem; }
 .workspace-route-state p { color: var(--ink-soft); }
-.workspace-route-mark { color: var(--pink); font: 800 5rem/.8 var(--font-disp); }
+.workspace-route-mark { color: var(--pink-text); font: 800 5rem/.8 var(--font-disp); }
 
 /* ── Project picker ──────────────────────────────────────────── */
 .picker-health-dot { margin-right: 7px; }
@@ -484,7 +473,7 @@
   display: block;
   padding: 31px clamp(28px, 7vw, 76px) 70px;
   border: 0;
-  outline: 0;
+  outline: 2px solid transparent;
   resize: vertical;
   color: var(--ink);
   background: transparent;
@@ -493,7 +482,11 @@
   caret-color: var(--pink);
 }
 .manuscript-paper textarea::placeholder { color: color-mix(in srgb, var(--ink-soft) 48%, transparent); }
-.manuscript-paper:focus-within { box-shadow: 8px 8px 0 var(--blue); }
+.manuscript-paper:focus-within {
+  outline: 3px solid var(--ink);
+  outline-offset: 3px;
+  box-shadow: 0 0 0 3px var(--lime), 8px 8px 0 var(--blue);
+}
 
 /* ── Candidate proofing table ────────────────────────────────── */
 .candidate-proofs { max-width: 950px; margin: 38px auto 0; }
@@ -695,7 +688,7 @@
 .world-state-card,
 .world-search-results { min-width: 0; padding: 22px; border: var(--bd); border-radius: 20px; background: var(--cream); box-shadow: var(--shadow); }
 .ledger-card-head { display: flex; align-items: center; gap: 9px; padding-bottom: 12px; border-bottom: 2px dashed var(--ink); }
-.ledger-card-head > span { font: 800 1.5rem/1 var(--font-disp); color: var(--pink); }
+.ledger-card-head > span { font: 800 1.5rem/1 var(--font-disp); color: var(--pink-text); }
 .ledger-card-head h2 { font-family: var(--font-cn); font-size: 1.3rem; font-weight: 400; }
 .ledger-card-head small { margin-left: auto; color: var(--blue-text); font: 700 .57rem/1 var(--font-mono); }
 .world-bible-card > pre,
