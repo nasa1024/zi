@@ -432,25 +432,18 @@ def delete_volume(
 
 # ── Volume plan（M4-④ 批量预规划）──────────────────────────────────────────────
 
-def _load_chapter_card(conn, chapter: int) -> ChapterCardModel | None:
-    row = conn.execute(
-        "SELECT chapter, title, goal, hook_text, status,"
-        " target_emotion, opening_hook_type, hook_type, expectation_score,"
-        " plan_version, locked, source_decision_id, current_plan_version_id,"
-        " arc_targets_json, volume_kr_targets_json, milestone_targets_json,"
-        " must_advance_json, must_resolve_json, must_include_entities_json,"
-        " must_not_reveal_json, must_not_resolve_json,"
-        " forbidden_state_changes_json, target_state_json, success_criteria_json"
-        " FROM chapter_cards WHERE chapter=?",
-        (chapter,),
-    ).fetchone()
-    if row is None:
-        return None
-    beats = conn.execute(
-        "SELECT seq, beat_type, summary, value_axis, arc_id, constraint_level,"
-        " witnesses_json FROM beats WHERE chapter=? AND status='planned' ORDER BY seq",
-        (chapter,),
-    ).fetchall()
+_CHAPTER_CARD_COLUMNS = (
+    "chapter, title, goal, hook_text, status,"
+    " target_emotion, opening_hook_type, hook_type, expectation_score,"
+    " plan_version, locked, source_decision_id, current_plan_version_id,"
+    " arc_targets_json, volume_kr_targets_json, milestone_targets_json,"
+    " must_advance_json, must_resolve_json, must_include_entities_json,"
+    " must_not_reveal_json, must_not_resolve_json,"
+    " forbidden_state_changes_json, target_state_json, success_criteria_json"
+)
+
+
+def _build_chapter_card(row, beat_rows) -> ChapterCardModel:
     return ChapterCardModel(
         chapter=row["chapter"], title=row["title"], goal=row["goal"],
         hook_text=row["hook_text"], status=row["status"],
@@ -478,8 +471,23 @@ def _load_chapter_card(conn, chapter: int) -> ChapterCardModel | None:
                            arc_id=b["arc_id"],
                            constraint_level=b["constraint_level"],
                            witnesses=_parse_json(b["witnesses_json"], []))
-               for b in beats],
+               for b in beat_rows],
     )
+
+
+def _load_chapter_card(conn, chapter: int) -> ChapterCardModel | None:
+    row = conn.execute(
+        f"SELECT {_CHAPTER_CARD_COLUMNS} FROM chapter_cards WHERE chapter=?",
+        (chapter,),
+    ).fetchone()
+    if row is None:
+        return None
+    beats = conn.execute(
+        "SELECT seq, beat_type, summary, value_axis, arc_id, constraint_level,"
+        " witnesses_json FROM beats WHERE chapter=? AND status='planned' ORDER BY seq",
+        (chapter,),
+    ).fetchall()
+    return _build_chapter_card(row, beats)
 
 
 @router.post("/{project_id}/volumes/{volume_no}/plan", response_model=VolumePlanResponse)
@@ -589,11 +597,26 @@ def list_chapter_cards(
     conn = registry.open_conn(project_id)
     try:
         rows = conn.execute(
-            "SELECT chapter FROM chapter_cards WHERE chapter BETWEEN ? AND ?"
-            " ORDER BY chapter",
+            f"SELECT {_CHAPTER_CARD_COLUMNS} FROM chapter_cards"
+            " WHERE chapter BETWEEN ? AND ? ORDER BY chapter",
             (from_chapter, to_chapter),
         ).fetchall()
-        return [c for r in rows if (c := _load_chapter_card(conn, r["chapter"]))]
+        if not rows:
+            return []
+        beat_rows = conn.execute(
+            "SELECT chapter, seq, beat_type, summary, value_axis, arc_id,"
+            " constraint_level, witnesses_json FROM beats"
+            " WHERE chapter BETWEEN ? AND ? AND status = 'planned'"
+            " ORDER BY chapter, seq",
+            (from_chapter, to_chapter),
+        ).fetchall()
+        beats_by_chapter: dict[int, list] = {}
+        for beat in beat_rows:
+            beats_by_chapter.setdefault(beat["chapter"], []).append(beat)
+        return [
+            _build_chapter_card(row, beats_by_chapter.get(row["chapter"], ()))
+            for row in rows
+        ]
     finally:
         conn.close()
 
