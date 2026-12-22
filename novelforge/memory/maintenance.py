@@ -1,6 +1,7 @@
 """记忆层健康检查与可重放维护任务。"""
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 import sqlite3
 
 from ..config import NovelForgeConfig, effective_memory_settings
@@ -9,7 +10,73 @@ from ..db.l0 import load_latest_draft_text, resolve_draft_path
 from .embedding import build_embedder
 from .l1_atoms import rebuild_l1_atoms
 from .l2_aggregate import run_l2_window
-from .vector_store import SceneVectorStore
+from .vector_store import SceneVectorStore, scene_content_hash
+
+
+def _is_vector_usable(row: sqlite3.Row, embedder, expected_dim: int) -> bool:
+    """判断 scene_vec 与 l2_scenes 元数据是否与当前活跃 embedder 一致且可用。"""
+    if row["scene_id"] is None:
+        return False
+    return (
+        (row["model"] or "") == embedder.name
+        and (row["version"] or "") == embedder.version
+        and int(row["dim"] or 0) > 0
+        and (expected_dim <= 0 or int(row["dim"]) == expected_dim)
+        and row["embedding_model"] == row["model"]
+        and row["embedding_version"] == row["version"]
+        and row["embedding_dim"] == row["dim"]
+        and bool(row["indexed_at"])
+    )
+
+
+def _embed_scene_batches(
+    embedder,
+    pending: list[tuple[str, int, str, str]],
+    *,
+    batch_size: int,
+    max_workers: int,
+) -> list[tuple[str, int, str, list[float]]]:
+    """按固定批次大小并发计算 embedding，全部完成后再交由主线程落库。"""
+    if not pending:
+        return []
+    ensure_client = getattr(embedder, "_ensure_client", None)
+    if callable(ensure_client):
+        ensure_client()
+
+    batches = [
+        pending[i : i + batch_size]
+        for i in range(0, len(pending), batch_size)
+    ]
+
+    def _run_batch(batch: list[tuple[str, int, str, str]]) -> list[list[float]]:
+        return embedder.embed([item[2] for item in batch])
+
+    if len(batches) == 1 or max_workers <= 1:
+        batch_results = [_run_batch(batch) for batch in batches]
+    else:
+        worker_count = min(max_workers, len(batches))
+        with ThreadPoolExecutor(max_workers=worker_count) as executor:
+            futures = [executor.submit(_run_batch, batch) for batch in batches]
+            batch_results = []
+            try:
+                for future in futures:
+                    batch_results.append(future.result())
+            except Exception:
+                for future in futures:
+                    future.cancel()
+                raise
+
+    embedded: list[tuple[str, int, str, list[float]]] = []
+    for batch, vecs in zip(batches, batch_results):
+        if len(vecs) != len(batch):
+            raise ValueError(
+                f"embedding 返回向量数与输入不匹配: {len(vecs)} != {len(batch)}"
+            )
+        for (scene_id, chapter, _text, content_hash), vec in zip(batch, vecs):
+            if not vec:
+                raise ValueError("embedding 返回空向量")
+            embedded.append((scene_id, chapter, content_hash, list(vec)))
+    return embedded
 
 
 def _count(conn: sqlite3.Connection, sql: str, params: tuple = ()) -> int:
@@ -90,17 +157,7 @@ def memory_health(conn: sqlite3.Connection, cfg: NovelForgeConfig) -> dict:
     for row in vector_rows:
         if row["scene_id"] is None:
             continue
-        usable = (
-            (row["model"] or "") == embedder.name
-            and (row["version"] or "") == embedder.version
-            and int(row["dim"] or 0) > 0
-            and (expected_dim <= 0 or int(row["dim"]) == expected_dim)
-            and row["embedding_model"] == row["model"]
-            and row["embedding_version"] == row["version"]
-            and row["embedding_dim"] == row["dim"]
-            and bool(row["indexed_at"])
-        )
-        if usable:
+        if _is_vector_usable(row, embedder, expected_dim):
             usable_vectors += 1
         else:
             stale_vectors += 1
@@ -223,19 +280,39 @@ def rebuild_memory(
 
     if rebuild_vectors:
         store = SceneVectorStore(conn, embedder)
+        expected_dim = int(getattr(embedder, "dim", 0) or 0)
         rows = conn.execute(
-            "SELECT id, chapter, summary, scene_text FROM l2_scenes ORDER BY chapter, scene_seq"
+            "SELECT s.id, s.chapter, s.summary, s.scene_text,"
+            " s.embedding_model, s.embedding_dim, s.embedding_version, s.indexed_at,"
+            " v.scene_id, v.dim, v.model, v.version, v.content_hash"
+            " FROM l2_scenes s LEFT JOIN scene_vec v ON v.scene_id=s.id"
+            " ORDER BY s.chapter, s.scene_seq"
         ).fetchall()
-        items = [
-            (row["id"], row["chapter"], row["summary"] or row["scene_text"])
-            for row in rows
-        ]
-        indexed = 0
+        pending: list[tuple[str, int, str, str]] = []
+        skipped = 0
+        for row in rows:
+            text = row["summary"] or row["scene_text"]
+            content_hash = scene_content_hash(text)
+            if (
+                not force
+                and _is_vector_usable(row, embedder, expected_dim)
+                and (row["content_hash"] or "") == content_hash
+            ):
+                skipped += 1
+                continue
+            pending.append((row["id"], row["chapter"], text, content_hash))
+
+        batch_size = max(1, int(getattr(cfg.memory, "embedding_batch_size", 64) or 64))
+        max_workers = max(1, int(getattr(cfg.memory, "embedding_max_workers", 4) or 4))
+        embedded = _embed_scene_batches(
+            embedder,
+            pending,
+            batch_size=batch_size,
+            max_workers=max_workers,
+        )
         try:
             conn.execute("SAVEPOINT rebuild_scene_vectors")
-            indexed = store.upsert_batch(
-                items, batch_size=cfg.memory.embedding_batch_size
-            )
+            indexed = store.upsert_precomputed_batch(embedded)
             conn.execute(
                 "DELETE FROM scene_vec WHERE scene_id NOT IN (SELECT id FROM l2_scenes)"
             )
@@ -248,6 +325,6 @@ def rebuild_memory(
             except sqlite3.Error:
                 conn.rollback()
             raise
-        result["vectors"] = {"indexed": indexed}
+        result["vectors"] = {"indexed": indexed, "skipped": skipped}
     result["health"] = memory_health(conn, cfg)
     return result

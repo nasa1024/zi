@@ -5,4 +5,4 @@
 """
 
 __version__ = "0.1.0"
-SCHEMA_VERSION = "22"  # +读者承诺账本、余韵节拍、转向序列、多章连写批次
+SCHEMA_VERSION = "23"  # +scene_vec.content_hash 增量向量跳过

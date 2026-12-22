@@ -64,8 +64,8 @@ def _downgrade_to_v21(conn: sqlite3.Connection) -> None:
     conn.execute("PRAGMA foreign_keys=ON")
 
 
-def test_schema_version_is_22():
-    assert SCHEMA_VERSION == "22"
+def test_schema_version_is_at_least_22():
+    assert int(SCHEMA_VERSION) >= 22
 
 
 def test_fresh_schema_contains_v22_contract(tmp_path):
@@ -126,7 +126,7 @@ def test_upgrade_from_v21_preserves_rows_and_is_idempotent(tmp_path):
     conn.commit()
 
     old, new = migrate(conn)
-    assert (old, new) == ("21", "22")
+    assert (old, new) == ("21", SCHEMA_VERSION)
 
     beat = conn.execute("SELECT * FROM beats WHERE id='b1'").fetchone()
     assert beat["summary"] == "打脸"
