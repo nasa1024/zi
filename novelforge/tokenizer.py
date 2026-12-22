@@ -14,7 +14,9 @@ from __future__ import annotations
 import hashlib
 import re
 import unicodedata
+from collections import OrderedDict, deque
 from collections.abc import Iterable
+from functools import lru_cache
 
 try:  # 可选依赖
     import jieba  # type: ignore
@@ -28,6 +30,10 @@ _CJK = re.compile(r"[一-鿿]")
 _WORD = re.compile(r"[A-Za-z0-9]+")
 _USER_TERMS: set[str] = set()
 _USER_TERMS_BY_LANGUAGE: dict[str, set[str]] = {"zh-CN": _USER_TERMS}
+_USER_TERMS_SNAPSHOT_BY_LANGUAGE: dict[str, tuple[str, ...]] = {}
+_REGISTERED_JIEBA_TERMS: set[str] = set()
+_REGISTERED_JIEBA_SNAPSHOTS: OrderedDict[tuple[str, ...], None] = OrderedDict()
+_TERM_CACHE_MAXSIZE = 128
 _EN_CONNECTORS = {"'", "’", "-", "‐", "‑", "‒", "–", "—"}
 _EN_COMPOUND_STOPWORDS = {"a", "an", "and", "for", "from", "in", "of", "the", "to"}
 _EN_IRREGULAR_LEMMAS = {
@@ -53,6 +59,28 @@ def _normalize_term(term: object, language: str) -> str:
     return value.casefold() if language.startswith("en") else value
 
 
+def _register_jieba_term(term: str) -> None:
+    if not _HAS_JIEBA or not term or term in _REGISTERED_JIEBA_TERMS:
+        return
+    jieba.add_word(term)  # type: ignore
+    _REGISTERED_JIEBA_TERMS.add(term)
+
+
+def _register_jieba_terms(terms: tuple[str, ...]) -> None:
+    if not _HAS_JIEBA or not terms:
+        return
+    if terms in _REGISTERED_JIEBA_SNAPSHOTS:
+        _REGISTERED_JIEBA_SNAPSHOTS.move_to_end(terms)
+        return
+    for term in terms:
+        if term not in _REGISTERED_JIEBA_TERMS:
+            jieba.add_word(term)  # type: ignore
+            _REGISTERED_JIEBA_TERMS.add(term)
+    _REGISTERED_JIEBA_SNAPSHOTS[terms] = None
+    if len(_REGISTERED_JIEBA_SNAPSHOTS) > _TERM_CACHE_MAXSIZE:
+        _REGISTERED_JIEBA_SNAPSHOTS.popitem(last=False)
+
+
 def add_user_terms(terms: Iterable[object], language: str = "zh-CN") -> None:
     """Add runtime terms to the matching language bucket.
 
@@ -62,35 +90,134 @@ def add_user_terms(terms: Iterable[object], language: str = "zh-CN") -> None:
     """
     language = _normalize_language(language)
     bucket = _USER_TERMS_BY_LANGUAGE.setdefault(language, set())
+    added = False
     for t in terms:
         t = _normalize_term(t, language)
         if not t:
             continue
-        bucket.add(t)
+        if t not in bucket:
+            bucket.add(t)
+            added = True
         if language == "zh-CN" and _HAS_JIEBA:
-            jieba.add_word(t)  # type: ignore
+            _register_jieba_term(t)
+    if added:
+        _USER_TERMS_SNAPSHOT_BY_LANGUAGE.pop(language, None)
 
 
-def _terms_for(language: str, user_terms: Iterable[object] | None) -> set[str]:
+@lru_cache(maxsize=_TERM_CACHE_MAXSIZE)
+def _normalize_terms_cached(
+    language: str,
+    raw_terms: tuple[object, ...] | frozenset[object],
+) -> tuple[str, ...]:
+    return tuple(sorted({
+        value for term in raw_terms
+        if (value := _normalize_term(term, language))
+    }))
+
+
+def _terms_for(language: str, user_terms: Iterable[object] | None) -> tuple[str, ...]:
     if user_terms is None:
-        return set(_USER_TERMS_BY_LANGUAGE.get(language, ()))
-    return {
+        bucket = _USER_TERMS_BY_LANGUAGE.get(language)
+        if not bucket:
+            return ()
+        snapshot = _USER_TERMS_SNAPSHOT_BY_LANGUAGE.get(language)
+        if snapshot is None or len(snapshot) != len(bucket):
+            snapshot = tuple(sorted(bucket))
+            _USER_TERMS_SNAPSHOT_BY_LANGUAGE[language] = snapshot
+        return snapshot
+    if isinstance(user_terms, (tuple, frozenset)):
+        try:
+            return _normalize_terms_cached(language, user_terms)
+        except TypeError:
+            pass
+    return tuple(sorted({
         value for term in user_terms
         if (value := _normalize_term(term, language))
-    }
+    }))
 
 
-def _fallback_cut(text: str, user_terms: Iterable[object] | None = None):
+class _TermMatcher:
+    """Compiled Aho-Corasick automaton for single-pass multi-term matching."""
+
+    __slots__ = ("_goto", "_fail", "_out")
+
+    def __init__(self, terms: tuple[str, ...]) -> None:
+        goto: list[dict[str, int]] = [{}]
+        out: list[list[str]] = [[]]
+        for term in terms:
+            if not term:
+                continue
+            state = 0
+            for ch in term:
+                nxt = goto[state].get(ch)
+                if nxt is None:
+                    nxt = len(goto)
+                    goto[state][ch] = nxt
+                    goto.append({})
+                    out.append([])
+                state = nxt
+            out[state].append(term)
+
+        fail = [0] * len(goto)
+        queue: deque[int] = deque(goto[0].values())
+        while queue:
+            r = queue.popleft()
+            for ch, s in goto[r].items():
+                queue.append(s)
+                state = fail[r]
+                while state and ch not in goto[state]:
+                    state = fail[state]
+                fail[s] = goto[state].get(ch, 0)
+                if out[fail[s]]:
+                    out[s].extend(out[fail[s]])
+
+        self._goto = goto
+        self._fail = fail
+        self._out = [tuple(items) for items in out]
+
+    def find_terms(self, text: str) -> list[str]:
+        goto = self._goto
+        fail = self._fail
+        out = self._out
+        state = 0
+        seen: set[str] = set()
+        matched: list[str] = []
+        for ch in text:
+            while state and ch not in goto[state]:
+                state = fail[state]
+            state = goto[state].get(ch, 0)
+            hits = out[state]
+            if hits:
+                for term in hits:
+                    if term not in seen:
+                        seen.add(term)
+                        matched.append(term)
+        return matched
+
+
+@lru_cache(maxsize=_TERM_CACHE_MAXSIZE)
+def _get_fallback_matcher(terms: tuple[str, ...]) -> _TermMatcher | None:
+    if not terms:
+        return None
+    return _TermMatcher(terms)
+
+
+def _fallback_cut(
+    text: str,
+    user_terms: Iterable[object] | None = None,
+    *,
+    _normalized: bool = False,
+):
     """无 jieba 时的确定性分词：英数整词 + 中文单字 + 中文 bigram + 命中的专名整词。"""
     toks: list[str] = []
     # 专名整词优先（保证 '林枫'/'筑基期' 作为整体可召回）
-    terms = _USER_TERMS if user_terms is None else {
-        value for term in user_terms
-        if (value := _normalize_term(term, "zh-CN"))
-    }
-    for term in terms:
-        if term and term in text:
-            toks.append(term)
+    if _normalized and isinstance(user_terms, tuple):
+        terms = user_terms
+    else:
+        terms = _terms_for("zh-CN", user_terms)
+    matcher = _get_fallback_matcher(terms)
+    if matcher is not None:
+        toks.extend(matcher.find_terms(text))
     i, n = 0, len(text)
     while i < n:
         ch = text[i]
@@ -157,13 +284,13 @@ def cut(
     language = _normalize_language(language)
     if language.startswith("en"):
         return _english_cut(text)
+    terms = _terms_for(language, user_terms)
     if _HAS_JIEBA:
         # jieba's dictionary is process-global.  Register only Chinese terms;
         # English projects never reach this branch.
-        for term in _terms_for(language, user_terms):
-            jieba.add_word(term)  # type: ignore
+        _register_jieba_terms(terms)
         return [t for t in jieba.lcut(text) if t.strip()]  # type: ignore
-    return _fallback_cut(text, _terms_for(language, user_terms))
+    return _fallback_cut(text, terms, _normalized=True)
 
 
 def _english_fts_tokens(token: str) -> list[str]:
@@ -263,5 +390,5 @@ def tokenizer_version(
             f"jieba-{getattr(jieba, '__version__', 'none')}"
             if _HAS_JIEBA else "fallback-bigram-1"
         )
-    dict_sha = hashlib.sha256("\x01".join(sorted(terms)).encode("utf-8")).hexdigest()[:12]
+    dict_sha = hashlib.sha256("\x01".join(terms).encode("utf-8")).hexdigest()[:12]
     return f"{language}:{base}+dict:{dict_sha}"
