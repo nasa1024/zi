@@ -151,7 +151,7 @@ async function mockStudioApis(
   });
 }
 
-test('CreateProjectModal traps focus, moves focus across steps, supports Radix Tabs keyboard navigation, blocks busy Escape, and restores focus', async ({ page }) => {
+test('CreateProjectModal traps focus, toggles advanced drawer, supports Radix Tabs keyboard navigation, blocks busy Escape, and restores focus', async ({ page }) => {
   let releaseSuggest!: () => void;
   const suggestGate = new Promise<void>((resolve) => {
     releaseSuggest = resolve;
@@ -167,16 +167,17 @@ test('CreateProjectModal traps focus, moves focus across steps, supports Radix T
   await expect(dialog).toBeVisible();
   await expect(page.locator('#root')).toHaveAttribute('aria-hidden', 'true');
   await expect(page.locator('#cp-name')).toBeFocused();
+  await expect(dialog.getByRole('button', { name: '✨ 零输入开始创作' })).toBeVisible();
 
   await expectFocusTrappedInDialog(page, dialog, 8);
 
-  // Advance to step 1 and confirm focus moves to the step 1 pane heading.
-  await dialog.getByRole('button', { name: '下一步 →' }).click();
-  await expect(dialog.locator('#wizard-style-title')).toBeFocused();
-
-  // Advance to step 2 and confirm focus moves to the step 2 pane heading.
-  await dialog.getByRole('button', { name: '下一步 →' }).click();
-  await expect(dialog.locator('#wizard-plot-title')).toBeFocused();
+  // Expand the optional advanced drawer to access style and plot controls.
+  const drawerToggle = dialog.getByRole('button', { name: /自定义风格与设定/ });
+  await expect(drawerToggle).toHaveAttribute('aria-expanded', 'false');
+  await drawerToggle.click();
+  await expect(drawerToggle).toHaveAttribute('aria-expanded', 'true');
+  await expect(dialog.locator('#drawer-style-title')).toBeVisible();
+  await expect(dialog.locator('#drawer-plot-title')).toBeVisible();
 
   // Verify Radix Tabs semantics and keyboard navigation (ArrowLeft, ArrowRight, Home, End).
   const tablist = dialog.getByRole('tablist', { name: '设定模式' });
