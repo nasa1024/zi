@@ -2,19 +2,17 @@
 
 全部使用 in-memory SQLite + FakeProvider，无网络调用。
 """
+
 from __future__ import annotations
 
 import json
 import sqlite3
-import tempfile
-import os
-from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
 
-
 # ── fixtures ──────────────────────────────────────────────────────────────────
+
 
 @pytest.fixture
 def tmp_data(tmp_path, monkeypatch):
@@ -22,6 +20,7 @@ def tmp_data(tmp_path, monkeypatch):
     monkeypatch.setenv("NOVELFORGE_DATA", str(tmp_path))
     # 重置单例
     import novelforge.app.deps as deps_mod
+
     deps_mod._registry = None
     yield tmp_path
     deps_mod._registry = None
@@ -30,6 +29,7 @@ def tmp_data(tmp_path, monkeypatch):
 @pytest.fixture
 def client(tmp_data):
     from novelforge.app.main import app
+
     with TestClient(app) as c:
         yield c
 
@@ -44,8 +44,10 @@ def project(client):
 
 # ── 辅助 ─────────────────────────────────────────────────────────────────────
 
+
 def _seed_entity(conn, name="主角"):
     from novelforge.ids import new_id
+
     eid = new_id("ent")
     conn.execute(
         "INSERT INTO entities(id, canonical_name, entity_type) VALUES(?,?,?)",
@@ -57,6 +59,7 @@ def _seed_entity(conn, name="主角"):
 
 def _seed_canon_fact(conn, eid, predicate="境界", obj="炼气一层", fact_type="character_trait"):
     from novelforge.ids import new_id
+
     fid = new_id("fact")
     rid = new_id("rev")
     # fact
@@ -80,11 +83,13 @@ def _seed_canon_fact(conn, eid, predicate="境界", obj="炼气一层", fact_typ
 def _open_project_conn(client, project_id: str) -> sqlite3.Connection:
     """通过 registry 打开项目连接（测试用）。"""
     from novelforge.app.deps import get_registry
+
     reg = get_registry()
     return reg.open_conn(project_id)
 
 
 # ── 1. Projects CRUD ─────────────────────────────────────────────────────────
+
 
 class TestProjects:
     def test_create_returns_201(self, client, tmp_data):
@@ -121,6 +126,7 @@ class TestProjects:
 
 # ── 2. Health ─────────────────────────────────────────────────────────────────
 
+
 class TestHealth:
     def test_health(self, client, tmp_data):
         r = client.get("/health")
@@ -130,42 +136,61 @@ class TestHealth:
 
 # ── 3. Capture ────────────────────────────────────────────────────────────────
 
+
 class TestCapture:
     def test_capture_returns_candidate_ids(self, client, project):
-        r = client.post(f"/v1/{project}/capture", json={
-            "source_chapter": 1,
-            "source_kind": "manual",
-            "proposals": [
-                {"op": "add", "fact_type": "style", "entity": None,
-                 "new": {"predicate": "hair", "object": "black"}, "valid_from_chapter": 1},
-            ],
-        })
+        r = client.post(
+            f"/v1/{project}/capture",
+            json={
+                "source_chapter": 1,
+                "source_kind": "manual",
+                "proposals": [
+                    {
+                        "op": "add",
+                        "fact_type": "style",
+                        "entity": None,
+                        "new": {"predicate": "hair", "object": "black"},
+                        "valid_from_chapter": 1,
+                    },
+                ],
+            },
+        )
         assert r.status_code == 202
         body = r.json()
         assert len(body["candidate_ids"]) == 1
 
     def test_capture_multiple_proposals(self, client, project):
-        r = client.post(f"/v1/{project}/capture", json={
-            "source_chapter": 2,
-            "source_kind": "draft",
-            "proposals": [
-                {"op": "add", "fact_type": "style", "new": {}, "valid_from_chapter": 2},
-                {"op": "add", "fact_type": "misc", "new": {}, "valid_from_chapter": 2},
-            ],
-        })
+        r = client.post(
+            f"/v1/{project}/capture",
+            json={
+                "source_chapter": 2,
+                "source_kind": "draft",
+                "proposals": [
+                    {"op": "add", "fact_type": "style", "new": {}, "valid_from_chapter": 2},
+                    {"op": "add", "fact_type": "misc", "new": {}, "valid_from_chapter": 2},
+                ],
+            },
+        )
         assert r.status_code == 202
         assert len(r.json()["candidate_ids"]) == 2
 
 
 # ── 4. Reviews ────────────────────────────────────────────────────────────────
 
+
 class TestReviews:
     def _add_candidate(self, conn, project_id, fact_type="style"):
         from novelforge.ids import new_id
+
         cid = new_id("cand")
-        prop = json.dumps({"op": "add", "fact_type": fact_type,
-                           "new": {"subject": "x", "predicate": "p", "object": "o"},
-                           "valid_from_chapter": 1})
+        prop = json.dumps(
+            {
+                "op": "add",
+                "fact_type": fact_type,
+                "new": {"subject": "x", "predicate": "p", "object": "o"},
+                "valid_from_chapter": 1,
+            }
+        )
         conn.execute(
             "INSERT INTO fact_candidates"
             "(candidate_id, op, entity_id, fact_type, proposal_json, status, risk_tier, source_chapter)"
@@ -173,6 +198,7 @@ class TestReviews:
             (cid, "add", None, fact_type, prop, "pending_review", "low", 1),
         )
         from novelforge.ids import new_id as nid
+
         conn.execute(
             "INSERT INTO review_queue(id, candidate_id, priority, risk_tier, reason, status)"
             " VALUES(?,?,?,?,?,?)",
@@ -197,8 +223,7 @@ class TestReviews:
         cid = self._add_candidate(conn, project, fact_type="style")
         conn.close()
 
-        r = client.post(f"/v1/{project}/reviews/{cid}/approve",
-                        json={"actor": "test_user"})
+        r = client.post(f"/v1/{project}/reviews/{cid}/approve", json={"actor": "test_user"})
         assert r.status_code == 200
         body = r.json()
         assert body["candidate_id"] == cid
@@ -209,8 +234,9 @@ class TestReviews:
         cid = self._add_candidate(conn, project)
         conn.close()
 
-        r = client.post(f"/v1/{project}/reviews/{cid}/reject",
-                        json={"actor": "test_user", "reason": "证据不足"})
+        r = client.post(
+            f"/v1/{project}/reviews/{cid}/reject", json={"actor": "test_user", "reason": "证据不足"}
+        )
         assert r.status_code == 204
 
     def test_batch_approve(self, client, project):
@@ -218,8 +244,10 @@ class TestReviews:
         cids = [self._add_candidate(conn, project) for _ in range(2)]
         conn.close()
 
-        r = client.post(f"/v1/{project}/reviews/batch_approve",
-                        json={"candidate_ids": cids, "actor": "batch_user"})
+        r = client.post(
+            f"/v1/{project}/reviews/batch_approve",
+            json={"candidate_ids": cids, "actor": "batch_user"},
+        )
         assert r.status_code == 200
         body = r.json()
         assert len(body["approved"]) + len(body["skipped"]) == 2
@@ -227,14 +255,21 @@ class TestReviews:
 
 # ── 4b. Staging（暂存待审）+ approve 错误收敛 ────────────────────────────────────
 
+
 class TestStaging:
     def _add_proposed(self, conn, fact_type="style", risk="medium"):
         """插入一个 proposed 态 candidate（不入 review_queue），模拟 seed 未自动晋升。"""
         from novelforge.ids import new_id
+
         cid = new_id("cand")
-        prop = json.dumps({"op": "add", "fact_type": fact_type,
-                           "new": {"subject": "x", "predicate": "p", "object": "o"},
-                           "valid_from_chapter": 1})
+        prop = json.dumps(
+            {
+                "op": "add",
+                "fact_type": fact_type,
+                "new": {"subject": "x", "predicate": "p", "object": "o"},
+                "valid_from_chapter": 1,
+            }
+        )
         conn.execute(
             "INSERT INTO fact_candidates"
             "(candidate_id, op, entity_id, fact_type, proposal_json, status, risk_tier, source_chapter)"
@@ -282,6 +317,7 @@ class TestStaging:
 
 # ── 5. Revert ─────────────────────────────────────────────────────────────────
 
+
 class TestRevert:
     def test_revert_fact(self, client, project):
         conn = _open_project_conn(client, project)
@@ -290,14 +326,27 @@ class TestRevert:
 
         # 追加第二次修订（有前一版本才能 revert）
         from novelforge.ids import new_id
+
         rid2 = new_id("rev")
         conn.execute(
             "INSERT INTO fact_revisions(id, fact_id, revision_no, op,"
             "  old_object, new_object, old_status, new_status,"
             "  valid_from_chapter, reason, actor, policy_mode)"
             " VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
-            (rid2, fid, 2, "update", "炼气一层", "炼气二层",
-             "canon", "canon", 3, "upgrade", "system", "human_gate"),
+            (
+                rid2,
+                fid,
+                2,
+                "update",
+                "炼气一层",
+                "炼气二层",
+                "canon",
+                "canon",
+                3,
+                "upgrade",
+                "system",
+                "human_gate",
+            ),
         )
         conn.execute(
             "UPDATE facts SET object='炼气二层', current_revision_id=?, version=1 WHERE id=?",
@@ -306,20 +355,23 @@ class TestRevert:
         conn.commit()
         conn.close()
 
-        r = client.post(f"/v1/{project}/facts/{fid}/revert",
-                        json={"actor": "editor", "reason": "境界写错了"})
+        r = client.post(
+            f"/v1/{project}/facts/{fid}/revert", json={"actor": "editor", "reason": "境界写错了"}
+        )
         assert r.status_code == 200
         body = r.json()
         assert body["fact_id"] == fid
         assert "promotion_log_id" in body
 
     def test_revert_nonexistent_fact(self, client, project):
-        r = client.post(f"/v1/{project}/facts/nonexistent/revert",
-                        json={"actor": "editor", "reason": "测试"})
+        r = client.post(
+            f"/v1/{project}/facts/nonexistent/revert", json={"actor": "editor", "reason": "测试"}
+        )
         assert r.status_code == 404
 
 
 # ── 6. Bible render ───────────────────────────────────────────────────────────
+
 
 class TestBible:
     def test_bible_empty_db(self, client, project):
@@ -351,11 +403,13 @@ class TestBible:
 
 # ── 7. State query ────────────────────────────────────────────────────────────
 
+
 class TestState:
     def test_state_query(self, client, project):
         conn = _open_project_conn(client, project)
         eid = _seed_entity(conn, "主角")
         from novelforge.ids import new_id
+
         pr_id = new_id("pr")
         conn.execute(
             "INSERT INTO power_ranks(id, system_name, rank_name, rank_order) VALUES(?,?,?,?)",
@@ -369,8 +423,7 @@ class TestState:
         conn.commit()
         conn.close()
 
-        r = client.post(f"/v1/{project}/state",
-                        json={"as_of_chapter": 5})
+        r = client.post(f"/v1/{project}/state", json={"as_of_chapter": 5})
         assert r.status_code == 200
         body = r.json()
         assert body["as_of_chapter"] == 5
@@ -380,9 +433,11 @@ class TestState:
 
 # ── 8. Circuit breaker ────────────────────────────────────────────────────────
 
+
 class TestCircuitBreaker:
     def test_revise_rounds_limit(self):
         from novelforge.control_plane.budget import BudgetLedger, CircuitBreaker, CircuitTripped
+
         ledger = BudgetLedger(max_tokens=999999, max_usd=999.0, max_revise_rounds=2)
         cb = CircuitBreaker(ledger)
 
@@ -395,6 +450,7 @@ class TestCircuitBreaker:
 
     def test_token_limit(self):
         from novelforge.control_plane.budget import BudgetLedger, CircuitBreaker, CircuitTripped
+
         ledger = BudgetLedger(max_tokens=1000, max_usd=999.0)
         cb = CircuitBreaker(ledger)
         with pytest.raises(CircuitTripped) as exc_info:
@@ -403,6 +459,7 @@ class TestCircuitBreaker:
 
     def test_no_trip_within_budget(self):
         from novelforge.control_plane.budget import BudgetLedger, CircuitBreaker
+
         ledger = BudgetLedger(max_tokens=100_000, max_usd=10.0, max_revise_rounds=3)
         cb = CircuitBreaker(ledger)
         cb.guard(1000, 1000, "deepseek-v4-flash")  # 不应抛出
@@ -410,13 +467,17 @@ class TestCircuitBreaker:
 
 # ── 9. Pipeline run（FakeProvider）───────────────────────────────────────────
 
+
 class TestPipelineRun:
     def test_pipeline_run_fake(self, client, project):
         """用 FakeProvider 跑 pipeline，验证端点不崩溃。"""
-        r = client.post(f"/v1/{project}/pipeline/run", json={
-            "chapter_no": 1,
-            "chapter_goal": "主角觉醒",
-        })
+        r = client.post(
+            f"/v1/{project}/pipeline/run",
+            json={
+                "chapter_no": 1,
+                "chapter_goal": "主角觉醒",
+            },
+        )
         # FakeProvider 没有 api_key，应返回 200（outcome.ok 可能 False 但端点不崩溃）
         assert r.status_code == 200
         body = r.json()
@@ -425,6 +486,7 @@ class TestPipelineRun:
 
 
 # ── 10. Pipeline next（「下一章」自动建议）────────────────────────────────────
+
 
 class TestPipelineNext:
     def test_empty_project_starts_at_1(self, client, project):
@@ -514,5 +576,9 @@ class TestPipelineNext:
         assert "黑袍人身份" in goal
         assert "潜入藏经阁" in goal
         assert body["sources"] == [
-            "chapter_card", "prev_hook", "volume", "foreshadow", "beats",
+            "chapter_card",
+            "prev_hook",
+            "volume",
+            "foreshadow",
+            "beats",
         ]

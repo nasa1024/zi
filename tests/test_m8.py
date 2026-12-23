@@ -1,4 +1,5 @@
 """M8 测试：Autopilot 进度 SSE 推送。全部 FakeProvider/monkeypatch，无网络。"""
+
 from __future__ import annotations
 
 import json
@@ -8,14 +9,15 @@ import time
 import pytest
 from fastapi.testclient import TestClient
 
-
 # ── fixtures（与 test_autopilot.py 同款）──────────────────────────────────────
+
 
 @pytest.fixture
 def tmp_data(tmp_path, monkeypatch):
     monkeypatch.setenv("NOVELFORGE_DATA", str(tmp_path))
     import novelforge.app.autopilot_manager as ap_mod
     import novelforge.app.deps as deps_mod
+
     deps_mod._registry = None
     ap_mod._manager = None
     yield tmp_path
@@ -26,6 +28,7 @@ def tmp_data(tmp_path, monkeypatch):
 @pytest.fixture
 def client(tmp_data):
     from novelforge.app.main import app
+
     with TestClient(app) as c:
         yield c
 
@@ -39,6 +42,7 @@ def project(client):
 
 def _open_conn(project_id):
     from novelforge.app.deps import get_registry
+
     return get_registry().open_conn(project_id)
 
 
@@ -72,18 +76,25 @@ def _wait_finish(client, project, sid, timeout=5.0):
 
 # ── Manager 广播单元测试 ──────────────────────────────────────────────────────
 
+
 class TestManagerBroadcast:
     def test_subscriber_receives_events_and_sentinel(self, client, project, monkeypatch):
         """订阅者收到 stage → chapter_done → finished → None 哨兵。"""
         from novelforge.app.autopilot_manager import get_autopilot_manager
+
         _patch_orchestrator(monkeypatch, delay=0.3, with_stages=True)
 
-        r = client.post(f"/v1/{project}/autopilot/start", json={
-            "from_chapter": 1, "to_chapter": 2, "mode": "auto_promote",
-        })
+        r = client.post(
+            f"/v1/{project}/autopilot/start",
+            json={
+                "from_chapter": 1,
+                "to_chapter": 2,
+                "mode": "auto_promote",
+            },
+        )
         assert r.status_code == 202
         sid = r.json()["session_id"]
-        q = get_autopilot_manager().subscribe(sid)   # delay 窗口内完成订阅
+        q = get_autopilot_manager().subscribe(sid)  # delay 窗口内完成订阅
 
         events = []
         deadline = time.time() + 10
@@ -100,31 +111,39 @@ class TestManagerBroadcast:
 
         kinds = [(e["event"], e.get("reason"), e.get("stage")) for e in events]
         assert ("stage", None, "draft") in kinds
-        chapter_done = [e for e in events
-                        if e["event"] == "session" and e["reason"] == "chapter_done"]
+        chapter_done = [
+            e for e in events if e["event"] == "session" and e["reason"] == "chapter_done"
+        ]
         assert len(chapter_done) == 2
         assert chapter_done[-1]["session"]["chapters_done"] == 2
-        finished = [e for e in events
-                    if e["event"] == "session" and e["reason"] == "finished"]
+        finished = [e for e in events if e["event"] == "session" and e["reason"] == "finished"]
         assert finished and finished[0]["session"]["status"] == "completed"
 
     def test_slow_subscriber_does_not_block_loop(self, client, project, monkeypatch):
         """队列打满（maxsize=256）丢事件而非阻塞写章线程。"""
-        from novelforge.app.autopilot_manager import AutopilotSession, get_autopilot_manager
         import datetime
+
+        from novelforge.app.autopilot_manager import AutopilotSession, get_autopilot_manager
+
         mgr = get_autopilot_manager()
         s = AutopilotSession(
-            session_id="aps_t", project_id=project, from_chapter=1, to_chapter=1,
-            current_chapter=1, status="running", policy_mode="auto_promote",
+            session_id="aps_t",
+            project_id=project,
+            from_chapter=1,
+            to_chapter=1,
+            current_chapter=1,
+            status="running",
+            policy_mode="auto_promote",
             started_at=datetime.datetime.now(datetime.UTC).isoformat(),
         )
         q = mgr.subscribe("aps_t")
-        for _ in range(300):                      # 超过 maxsize
+        for _ in range(300):  # 超过 maxsize
             mgr._emit(s, {"event": "stage"})
-        assert q.qsize() <= 256                    # 不抛、不阻塞
+        assert q.qsize() <= 256  # 不抛、不阻塞
 
     def test_unsubscribe_cleans_up(self, client, project):
         from novelforge.app.autopilot_manager import get_autopilot_manager
+
         mgr = get_autopilot_manager()
         q = mgr.subscribe("aps_x")
         mgr.unsubscribe("aps_x", q)
@@ -132,6 +151,7 @@ class TestManagerBroadcast:
 
 
 # ── SSE 端点集成测试 ──────────────────────────────────────────────────────────
+
 
 def _read_sse_events(resp_iter, *, until_reason: str, max_lines: int = 500) -> list[dict]:
     events = []
@@ -150,9 +170,14 @@ def _read_sse_events(resp_iter, *, until_reason: str, max_lines: int = 500) -> l
 class TestEventsEndpoint:
     def test_live_stream_snapshot_then_progress_then_finished(self, client, project, monkeypatch):
         _patch_orchestrator(monkeypatch, delay=0.3, with_stages=True)
-        r = client.post(f"/v1/{project}/autopilot/start", json={
-            "from_chapter": 1, "to_chapter": 2, "mode": "auto_promote",
-        })
+        r = client.post(
+            f"/v1/{project}/autopilot/start",
+            json={
+                "from_chapter": 1,
+                "to_chapter": 2,
+                "mode": "auto_promote",
+            },
+        )
         sid = r.json()["session_id"]
 
         with client.stream("GET", f"/v1/{project}/autopilot/{sid}/events") as resp:
@@ -170,15 +195,21 @@ class TestEventsEndpoint:
     def test_finished_session_gets_single_snapshot(self, client, project, monkeypatch):
         """已结束会话：一条快照即关流。"""
         _patch_orchestrator(monkeypatch)
-        r = client.post(f"/v1/{project}/autopilot/start", json={
-            "from_chapter": 1, "to_chapter": 1, "mode": "auto_promote",
-        })
+        r = client.post(
+            f"/v1/{project}/autopilot/start",
+            json={
+                "from_chapter": 1,
+                "to_chapter": 1,
+                "mode": "auto_promote",
+            },
+        )
         sid = r.json()["session_id"]
         _wait_finish(client, project, sid)
 
         with client.stream("GET", f"/v1/{project}/autopilot/{sid}/events") as resp:
-            events = [json.loads(l[6:]) for l in resp.iter_lines()
-                      if l.startswith("data: ")]
+            events = [
+                json.loads(line[6:]) for line in resp.iter_lines() if line.startswith("data: ")
+            ]
         assert len(events) == 1
         assert events[0]["reason"] == "snapshot"
         assert events[0]["session"]["status"] == "completed"
@@ -198,8 +229,9 @@ class TestEventsEndpoint:
         conn.close()
 
         with client.stream("GET", f"/v1/{project}/autopilot/aps_db/events") as resp:
-            events = [json.loads(l[6:]) for l in resp.iter_lines()
-                      if l.startswith("data: ")]
+            events = [
+                json.loads(line[6:]) for line in resp.iter_lines() if line.startswith("data: ")
+            ]
         assert len(events) == 1
         assert events[0]["session"]["status"] == "interrupted"
 

@@ -3,25 +3,25 @@
 
 All use :memory: SQLite fixture — zero LLM, zero network.
 """
+
 import json
-import sqlite3
+
 import pytest
 
-from novelforge.db.connection import connect, init_db_from_conn
-from novelforge.ids import new_id
 from novelforge.contracts import BibleChangeProposal, FactCandidate, RunContext
+from novelforge.db.connection import connect, init_db_from_conn
+from novelforge.governance.commit import commit_canon
+from novelforge.governance.gate import Route, apply_gate_routes
+from novelforge.ids import new_id
 from novelforge.world.projection import (
+    ProjectionError,
     apply_state_transition,
     resolve_entity_id,
-    ProjectionError,
-    reproject_affected,
 )
-from novelforge.world.replay import get_world_state, replay_power, replay_knowledge, replay_numeric
-from novelforge.governance.commit import commit_canon
-from novelforge.governance.gate import Route, GateOutcome, apply_gate_routes
-
+from novelforge.world.replay import get_world_state, replay_power
 
 # ── fixture ──────────────────────────────────────────────────────────────────
+
 
 @pytest.fixture
 def conn():
@@ -66,9 +66,16 @@ def _seed_rank(conn, system="练气体系", name="金丹·初期", order=30):
 
 def _make_power_cand(conn, eid, system, rank_name, chapter=5):
     prop = BibleChangeProposal(
-        op="add", fact_type="power_system", entity=eid,
-        new={"facet": "power", "object": rank_name, "system_name": system,
-             "rank_name": rank_name, "change_type": "breakthrough"},
+        op="add",
+        fact_type="power_system",
+        entity=eid,
+        new={
+            "facet": "power",
+            "object": rank_name,
+            "system_name": system,
+            "rank_name": rank_name,
+            "change_type": "breakthrough",
+        },
         valid_from_chapter=chapter,
     )
     cid = new_id("cand")
@@ -79,13 +86,18 @@ def _make_power_cand(conn, eid, system, rank_name, chapter=5):
     )
     conn.commit()
     return FactCandidate(
-        candidate_id=cid, entity_id=eid, fact_type="power_system",
-        proposal_json=prop.model_dump_json(), status="proposed", risk_tier="low",
+        candidate_id=cid,
+        entity_id=eid,
+        fact_type="power_system",
+        proposal_json=prop.model_dump_json(),
+        status="proposed",
+        risk_tier="low",
         source_chapter=chapter,
     )
 
 
 # ── 端到端核心验收 ─────────────────────────────────────────────────────────────
+
 
 class TestCommitPowerLandsInLog:
     def test_commit_power_lands_in_log_and_reads_back(self, conn):
@@ -117,9 +129,15 @@ class TestCommitPowerLandsInLog:
         eid = _seed_entity(conn)
         _seed_rank(conn, order=30)
         prop = BibleChangeProposal(
-            op="add", fact_type="power_rank", entity=eid,
-            new={"object": "金丹·初期", "system_name": "练气体系",
-                 "rank_name": "金丹·初期", "change_type": "breakthrough"},
+            op="add",
+            fact_type="power_rank",
+            entity=eid,
+            new={
+                "object": "金丹·初期",
+                "system_name": "练气体系",
+                "rank_name": "金丹·初期",
+                "change_type": "breakthrough",
+            },
             valid_from_chapter=5,
         )
         cid = new_id("cand")
@@ -130,19 +148,28 @@ class TestCommitPowerLandsInLog:
         )
         conn.commit()
         cand = FactCandidate(
-            candidate_id=cid, entity_id=eid, fact_type="power_rank",
-            proposal_json=prop.model_dump_json(), status="proposed", risk_tier="low",
+            candidate_id=cid,
+            entity_id=eid,
+            fact_type="power_rank",
+            proposal_json=prop.model_dump_json(),
+            status="proposed",
+            risk_tier="low",
             source_chapter=5,
         )
 
         fact_id = commit_canon(cand, conn, policy_mode="human_gate", actor="human:test")
 
-        fact = conn.execute("SELECT fact_type, detail_json FROM facts WHERE id=?", (fact_id,)).fetchone()
+        fact = conn.execute(
+            "SELECT fact_type, detail_json FROM facts WHERE id=?", (fact_id,)
+        ).fetchone()
         assert fact["fact_type"] == "power_system"
         assert json.loads(fact["detail_json"])["canon_kind"] == "power_rank"
-        assert conn.execute(
-            "SELECT COUNT(*) FROM character_power_log WHERE source_fact_id=?", (fact_id,)
-        ).fetchone()[0] == 1
+        assert (
+            conn.execute(
+                "SELECT COUNT(*) FROM character_power_log WHERE source_fact_id=?", (fact_id,)
+            ).fetchone()[0]
+            == 1
+        )
 
     def test_replay_power_filters_retconned_without_reproject(self, conn):
         """手工把 fact 置 retconned 但不跑级联 → replay 仍不读入（lazy 兜底）。"""
@@ -161,18 +188,24 @@ class TestCommitPowerLandsInLog:
 
 # ── 各 facet 正例 ──────────────────────────────────────────────────────────────
 
+
 class TestFacetKnowledge:
     def test_apply_knowledge_inserts_edge(self, conn):
         from novelforge.contracts import StateTransition
+
         eid = _seed_entity(conn)
         sfid = _stub_fact(conn, chapter=3)
 
         t = StateTransition(
-            entity_id=eid, facet="knowledge",
+            entity_id=eid,
+            facet="knowledge",
             to_value="反派真实身份",
             at_chapter=3,
-            payload={"facet": "knowledge", "secret_key": "反派真实身份",
-                     "knowledge_state": "knows"},
+            payload={
+                "facet": "knowledge",
+                "secret_key": "反派真实身份",
+                "knowledge_state": "knows",
+            },
         )
         with conn:
             apply_state_transition(t, sfid, conn)
@@ -191,15 +224,22 @@ class TestFacetKnowledge:
 class TestFacetNumeric:
     def test_apply_numeric_records_value_unit(self, conn):
         from novelforge.contracts import StateTransition
+
         eid = _seed_entity(conn)
         sfid = _stub_fact(conn, chapter=4)
 
         t = StateTransition(
-            entity_id=eid, facet="numeric",
+            entity_id=eid,
+            facet="numeric",
             to_value="1200",
             at_chapter=4,
-            payload={"facet": "numeric", "metric_key": "灵石", "value": 1200,
-                     "unit": "枚", "monotonic": "none"},
+            payload={
+                "facet": "numeric",
+                "metric_key": "灵石",
+                "value": 1200,
+                "unit": "枚",
+                "monotonic": "none",
+            },
         )
         with conn:
             apply_state_transition(t, sfid, conn)
@@ -214,17 +254,24 @@ class TestFacetNumeric:
 class TestFacetItem:
     def test_apply_item_updates_ownership_cursor(self, conn):
         from novelforge.contracts import StateTransition
+
         owner_eid = _seed_entity(conn, "叶凡")
         item_eid = _seed_entity(conn, "灵石", "item")
         sfid = _stub_fact(conn, chapter=2)
 
         t = StateTransition(
-            entity_id=item_eid, facet="item",
+            entity_id=item_eid,
+            facet="item",
             to_value="叶凡获得灵石×3",
             at_chapter=2,
-            payload={"facet": "item", "item_entity": item_eid,
-                     "from_owner": None, "to_owner": owner_eid,
-                     "quantity_delta": 3, "change_type": "acquire"},
+            payload={
+                "facet": "item",
+                "item_entity": item_eid,
+                "from_owner": None,
+                "to_owner": owner_eid,
+                "quantity_delta": 3,
+                "change_type": "acquire",
+            },
         )
         with conn:
             apply_state_transition(t, sfid, conn)
@@ -234,29 +281,42 @@ class TestFacetItem:
 
     def test_apply_item_double_spend_raises(self, conn):
         from novelforge.contracts import StateTransition
+
         owner_eid = _seed_entity(conn, "叶凡")
         item_eid = _seed_entity(conn, "灵石", "item")
 
         sfid1 = _stub_fact(conn, chapter=1)
         t_acquire = StateTransition(
-            entity_id=item_eid, facet="item",
+            entity_id=item_eid,
+            facet="item",
             to_value="acquire",
             at_chapter=1,
-            payload={"facet": "item", "item_entity": item_eid,
-                     "from_owner": None, "to_owner": owner_eid,
-                     "quantity_delta": 1, "change_type": "acquire"},
+            payload={
+                "facet": "item",
+                "item_entity": item_eid,
+                "from_owner": None,
+                "to_owner": owner_eid,
+                "quantity_delta": 1,
+                "change_type": "acquire",
+            },
         )
         with conn:
             apply_state_transition(t_acquire, sfid1, conn)
 
         sfid2 = _stub_fact(conn, chapter=2)
         t_consume = StateTransition(
-            entity_id=item_eid, facet="item",
+            entity_id=item_eid,
+            facet="item",
             to_value="consume",
             at_chapter=2,
-            payload={"facet": "item", "item_entity": item_eid,
-                     "from_owner": owner_eid, "to_owner": None,
-                     "quantity_delta": 5, "change_type": "consume"},
+            payload={
+                "facet": "item",
+                "item_entity": item_eid,
+                "from_owner": owner_eid,
+                "to_owner": None,
+                "quantity_delta": 5,
+                "change_type": "consume",
+            },
         )
         with pytest.raises(ProjectionError, match="ITEM_DOUBLE_SPEND"):
             with conn:
@@ -265,12 +325,15 @@ class TestFacetItem:
 
 # ── 软记忆不投影 ───────────────────────────────────────────────────────────────
 
+
 class TestPureLoreFact:
     def test_pure_lore_fact_no_log(self, conn):
         """world_rule fact → 0 行 *_log。"""
-        eid = _seed_entity(conn)
+        _seed_entity(conn)
         prop = BibleChangeProposal(
-            op="add", fact_type="world_rule", entity=None,
+            op="add",
+            fact_type="world_rule",
+            entity=None,
             new={"object": "弑父禁忌", "predicate": "world_rule"},
             valid_from_chapter=1,
         )
@@ -282,8 +345,12 @@ class TestPureLoreFact:
         )
         conn.commit()
         cand = FactCandidate(
-            candidate_id=cid, entity_id=None, fact_type="world_rule",
-            proposal_json=prop.model_dump_json(), status="proposed", risk_tier="low",
+            candidate_id=cid,
+            entity_id=None,
+            fact_type="world_rule",
+            proposal_json=prop.model_dump_json(),
+            status="proposed",
+            risk_tier="low",
             source_chapter=1,
         )
         commit_canon(cand, conn, policy_mode="human_gate", actor="human:test")
@@ -294,7 +361,9 @@ class TestPureLoreFact:
     def test_commit_legacy_appearance_alias_becomes_misc(self, conn):
         """appearance 不在 facts.fact_type 白名单内，应落为 misc 叙事 fact。"""
         prop = BibleChangeProposal(
-            op="add", fact_type="appearance", entity=None,
+            op="add",
+            fact_type="appearance",
+            entity=None,
             new={"subject": "主角", "predicate": "appears_in", "object": "chapter_1"},
             valid_from_chapter=1,
         )
@@ -306,20 +375,27 @@ class TestPureLoreFact:
         )
         conn.commit()
         cand = FactCandidate(
-            candidate_id=cid, entity_id=None, fact_type="appearance",
-            proposal_json=prop.model_dump_json(), status="proposed", risk_tier="low",
+            candidate_id=cid,
+            entity_id=None,
+            fact_type="appearance",
+            proposal_json=prop.model_dump_json(),
+            status="proposed",
+            risk_tier="low",
             source_chapter=1,
         )
 
         fact_id = commit_canon(cand, conn, policy_mode="human_gate", actor="human:test")
 
-        fact = conn.execute("SELECT fact_type, detail_json FROM facts WHERE id=?", (fact_id,)).fetchone()
+        fact = conn.execute(
+            "SELECT fact_type, detail_json FROM facts WHERE id=?", (fact_id,)
+        ).fetchone()
         assert fact["fact_type"] == "misc"
         assert json.loads(fact["detail_json"])["canon_kind"] == "appearance"
         assert conn.execute("SELECT COUNT(*) FROM knowledge_edges").fetchone()[0] == 0
 
 
 # ── retcon 级联 ──────────────────────────────────────────────────────────────
+
 
 class TestRetcon:
     def test_retcon_marks_old_retconned_appends_new(self, conn):
@@ -334,9 +410,16 @@ class TestRetcon:
 
         # retcon: actually 金丹 all along
         retcon_prop = BibleChangeProposal(
-            op="retcon", fact_type="power_system", entity=eid,
-            new={"facet": "power", "object": "金丹·初期", "system_name": "练气体系",
-                 "rank_name": "金丹·初期", "change_type": "breakthrough"},
+            op="retcon",
+            fact_type="power_system",
+            entity=eid,
+            new={
+                "facet": "power",
+                "object": "金丹·初期",
+                "system_name": "练气体系",
+                "rank_name": "金丹·初期",
+                "change_type": "breakthrough",
+            },
             valid_from_chapter=3,
             target_fact_id=old_fact_id,
         )
@@ -344,14 +427,28 @@ class TestRetcon:
         conn.execute(
             "INSERT INTO fact_candidates(candidate_id,entity_id,fact_type,proposal_json,op,target_fact_id,status,risk_tier,source_chapter)"
             " VALUES(?,?,?,?,?,?,?,?,?)",
-            (rcid, eid, "power_system", retcon_prop.model_dump_json(), "retcon",
-             old_fact_id, "proposed", "low", 3),
+            (
+                rcid,
+                eid,
+                "power_system",
+                retcon_prop.model_dump_json(),
+                "retcon",
+                old_fact_id,
+                "proposed",
+                "low",
+                3,
+            ),
         )
         conn.commit()
         rc_cand = FactCandidate(
-            candidate_id=rcid, entity_id=eid, fact_type="power_system",
-            proposal_json=retcon_prop.model_dump_json(), status="proposed",
-            risk_tier="low", source_chapter=3, target_fact_id=old_fact_id,
+            candidate_id=rcid,
+            entity_id=eid,
+            fact_type="power_system",
+            proposal_json=retcon_prop.model_dump_json(),
+            status="proposed",
+            risk_tier="low",
+            source_chapter=3,
+            target_fact_id=old_fact_id,
         )
         new_fact_id = commit_canon(rc_cand, conn, policy_mode="human_gate", actor="human:test")
 
@@ -370,9 +467,16 @@ class TestRetcon:
         old_fact_id = commit_canon(cand1, conn, policy_mode="human_gate", actor="human:test")
 
         retcon_prop = BibleChangeProposal(
-            op="retcon", fact_type="power_system", entity=eid,
-            new={"facet": "power", "object": "金丹·初期", "system_name": "练气体系",
-                 "rank_name": "金丹·初期", "change_type": "breakthrough"},
+            op="retcon",
+            fact_type="power_system",
+            entity=eid,
+            new={
+                "facet": "power",
+                "object": "金丹·初期",
+                "system_name": "练气体系",
+                "rank_name": "金丹·初期",
+                "change_type": "breakthrough",
+            },
             valid_from_chapter=3,
             target_fact_id=old_fact_id,
         )
@@ -380,14 +484,28 @@ class TestRetcon:
         conn.execute(
             "INSERT INTO fact_candidates(candidate_id,entity_id,fact_type,proposal_json,op,target_fact_id,status,risk_tier,source_chapter)"
             " VALUES(?,?,?,?,?,?,?,?,?)",
-            (rcid, eid, "power_system", retcon_prop.model_dump_json(), "retcon",
-             old_fact_id, "proposed", "low", 3),
+            (
+                rcid,
+                eid,
+                "power_system",
+                retcon_prop.model_dump_json(),
+                "retcon",
+                old_fact_id,
+                "proposed",
+                "low",
+                3,
+            ),
         )
         conn.commit()
         rc_cand = FactCandidate(
-            candidate_id=rcid, entity_id=eid, fact_type="power_system",
-            proposal_json=retcon_prop.model_dump_json(), status="proposed",
-            risk_tier="low", source_chapter=3, target_fact_id=old_fact_id,
+            candidate_id=rcid,
+            entity_id=eid,
+            fact_type="power_system",
+            proposal_json=retcon_prop.model_dump_json(),
+            status="proposed",
+            risk_tier="low",
+            source_chapter=3,
+            target_fact_id=old_fact_id,
         )
         commit_canon(rc_cand, conn, policy_mode="human_gate", actor="human:test")
 
@@ -407,6 +525,7 @@ class TestRetcon:
 
 # ── apply_gate_routes 路由 ────────────────────────────────────────────────────
 
+
 class _FakeGate:
     def __init__(self, routes):
         self.routes = routes
@@ -422,7 +541,9 @@ class TestGateRoutes:
         outcome = apply_gate_routes(ctx, gate, {})
         assert len(outcome.committed) == 1
         fact_id = outcome.committed[0][1]
-        row = conn.execute("SELECT source_fact_id FROM character_power_log WHERE entity_id=?", (eid,)).fetchone()
+        row = conn.execute(
+            "SELECT source_fact_id FROM character_power_log WHERE entity_id=?", (eid,)
+        ).fetchone()
         assert row["source_fact_id"] == fact_id
 
     def test_route_reject_marks_rejected(self, conn):
@@ -461,7 +582,9 @@ class TestGateRoutes:
         gate = _FakeGate([(cand, Route.COMMIT)])
         apply_gate_routes(ctx, gate, {})
 
-        row = conn.execute("SELECT * FROM promotion_log ORDER BY created_at DESC LIMIT 1").fetchone()
+        row = conn.execute(
+            "SELECT * FROM promotion_log ORDER BY created_at DESC LIMIT 1"
+        ).fetchone()
         assert row["decision"] is not None
         assert row["policy_mode"] == "human_gate"
         assert row["risk_tier"] == "low"
@@ -470,6 +593,7 @@ class TestGateRoutes:
 
 
 # ── resolve helpers ───────────────────────────────────────────────────────────
+
 
 class TestResolveEntity:
     def test_resolve_entity_by_id_name_alias(self, conn):

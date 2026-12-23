@@ -7,10 +7,13 @@ Usage:
     from novelforge.db.migrations import migrate, check_and_migrate
     old_v, new_v = migrate(conn)
 """
+
 from __future__ import annotations
+
 import sqlite3
-from novelforge.db.connection import get_meta, set_meta
+
 from novelforge import SCHEMA_VERSION
+from novelforge.db.connection import get_meta, set_meta
 
 # Registry: version string → migration function
 _MIGRATIONS: dict[str, callable] = {}
@@ -20,10 +23,12 @@ def register(version: str):
     def decorator(fn):
         _MIGRATIONS[version] = fn
         return fn
+
     return decorator
 
 
 # ── 公共辅助 ──────────────────────────────────────────────────────────────────
+
 
 def column_exists(conn: sqlite3.Connection, table: str, column: str) -> bool:
     rows = conn.execute(f"PRAGMA table_info({table})").fetchall()
@@ -44,6 +49,7 @@ def get_db_version(conn: sqlite3.Connection) -> str:
 
 # ── 核心运行器 ────────────────────────────────────────────────────────────────
 
+
 def migrate(conn: sqlite3.Connection) -> tuple[str, str]:
     """Apply all pending migrations.
 
@@ -51,7 +57,29 @@ def migrate(conn: sqlite3.Connection) -> tuple[str, str]:
         (old_version, new_version) — same string means nothing was applied.
     """
     # 延迟导入，确保所有版本模块已注册
-    from . import v3, v4, v5, v6, v7, v8, v9, v10, v11, v12, v13, v14, v15, v16, v17, v18, v19, v20, v21, v22, v23  # noqa: F401
+    from . import (  # noqa: F401
+        v3,
+        v4,
+        v5,
+        v6,
+        v7,
+        v8,
+        v9,
+        v10,
+        v11,
+        v12,
+        v13,
+        v14,
+        v15,
+        v16,
+        v17,
+        v18,
+        v19,
+        v20,
+        v21,
+        v22,
+        v23,
+    )
 
     current = get_meta(conn, "schema_version") or "1"
     applied = []
@@ -73,14 +101,12 @@ def migrate(conn: sqlite3.Connection) -> tuple[str, str]:
 def check_and_migrate(conn: sqlite3.Connection) -> None:
     """启动期门控：迁移失败或未到达当前版本时直接中断启动。"""
     import sys
+
     current = get_meta(conn, "schema_version") or "1"
     if current == SCHEMA_VERSION:
         return
     old, new = migrate(conn)
     if new != SCHEMA_VERSION:
-        raise RuntimeError(
-            f"DB 迁移未到达当前 schema 版本："
-            f"{old} → {new}，期望 {SCHEMA_VERSION}"
-        )
+        raise RuntimeError(f"DB 迁移未到达当前 schema 版本：{old} → {new}，期望 {SCHEMA_VERSION}")
     if old != new:
         print(f"[NovelForge] DB 迁移 {old} → {new}", file=sys.stderr)

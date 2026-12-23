@@ -1,4 +1,5 @@
 """M4 测试：④ volume_plan 卷级批量预规划。全部 FakeProvider，无网络。"""
+
 from __future__ import annotations
 
 import json
@@ -8,13 +9,14 @@ from fastapi.testclient import TestClient
 
 from novelforge.skills.volume_plan_skill import _parse_plans
 
-
 # ── fixtures ──────────────────────────────────────────────────────────────────
+
 
 @pytest.fixture
 def tmp_data(tmp_path, monkeypatch):
     monkeypatch.setenv("NOVELFORGE_DATA", str(tmp_path))
     import novelforge.app.deps as deps_mod
+
     deps_mod._registry = None
     yield tmp_path
     deps_mod._registry = None
@@ -23,6 +25,7 @@ def tmp_data(tmp_path, monkeypatch):
 @pytest.fixture
 def client(tmp_data):
     from novelforge.app.main import app
+
     with TestClient(app) as c:
         yield c
 
@@ -36,23 +39,26 @@ def project(client):
 
 def _open_conn(project_id):
     from novelforge.app.deps import get_registry
+
     return get_registry().open_conn(project_id)
 
 
 def _plans_response(chapters: list[int]) -> str:
     items = []
     for ch in chapters:
-        items.append({
-            "chapter": ch,
-            "title": f"第{ch}章标题",
-            "goal": f"第{ch}章目标：主角遭遇冲突并爆发爽点",
-            "hook_text": f"第{ch}章末黑影逼近",
-            "beats": [
-                {"beat_type": "setup", "summary": "铺垫", "value_axis": "平静→紧张"},
-                {"beat_type": "turn", "summary": "转折", "value_axis": "紧张→危机"},
-                {"beat_type": "hook", "summary": "钩子", "value_axis": "危机→悬念"},
-            ],
-        })
+        items.append(
+            {
+                "chapter": ch,
+                "title": f"第{ch}章标题",
+                "goal": f"第{ch}章目标：主角遭遇冲突并爆发爽点",
+                "hook_text": f"第{ch}章末黑影逼近",
+                "beats": [
+                    {"beat_type": "setup", "summary": "铺垫", "value_axis": "平静→紧张"},
+                    {"beat_type": "turn", "summary": "转折", "value_axis": "紧张→危机"},
+                    {"beat_type": "hook", "summary": "钩子", "value_axis": "危机→悬念"},
+                ],
+            }
+        )
     return "```plans\n" + json.dumps(items, ensure_ascii=False) + "\n```"
 
 
@@ -65,10 +71,12 @@ def _patch_gateway(monkeypatch, response_text: str, captured_cfg: dict | None = 
 
     def fake_build(cfg, ledger=None):
         if captured_cfg is not None:
-            captured_cfg.update({
-                "enable_l2": cfg.memory.enable_l2,
-                "l2_every_n_chapters": cfg.memory.l2_every_n_chapters,
-            })
+            captured_cfg.update(
+                {
+                    "enable_l2": cfg.memory.enable_l2,
+                    "l2_every_n_chapters": cfg.memory.l2_every_n_chapters,
+                }
+            )
         return LLMGateway(
             FakeProvider(responses=[response_text]),
             BudgetLedger(max_tokens=1_000_000, max_usd=10.0),
@@ -78,14 +86,21 @@ def _patch_gateway(monkeypatch, response_text: str, captured_cfg: dict | None = 
 
 
 def _create_volume(client, project, *, start=1, end=10):
-    r = client.post(f"/v1/{project}/volumes", json={
-        "volume_no": 1, "title": "初入宗门", "synopsis": "主角从凡人到外门弟子",
-        "start_chapter": start, "end_chapter": end,
-    })
+    r = client.post(
+        f"/v1/{project}/volumes",
+        json={
+            "volume_no": 1,
+            "title": "初入宗门",
+            "synopsis": "主角从凡人到外门弟子",
+            "start_chapter": start,
+            "end_chapter": end,
+        },
+    )
     assert r.status_code == 201
 
 
 # ── _parse_plans 单元测试 ─────────────────────────────────────────────────────
+
 
 class TestParsePlans:
     def test_normal_block(self):
@@ -99,17 +114,21 @@ class TestParsePlans:
         assert [p["chapter"] for p in plans] == [1, 2]
 
     def test_truncated_json_rescued(self):
-        full = json.dumps([{"chapter": 1, "title": "t", "goal": "g",
-                            "hook_text": "h", "beats": []}], ensure_ascii=False)
-        truncated = "```plans\n" + full[:-1]   # 去掉收尾 ]
+        full = json.dumps(
+            [{"chapter": 1, "title": "t", "goal": "g", "hook_text": "h", "beats": []}],
+            ensure_ascii=False,
+        )
+        truncated = "```plans\n" + full[:-1]  # 去掉收尾 ]
         plans = _parse_plans(truncated, 1, 3)
         assert len(plans) == 1
 
     def test_invalid_beat_type_dropped(self):
-        raw = ("```plans\n"
-               '[{"chapter":1,"title":"t","goal":"g","hook_text":"h",'
-               '"beats":[{"beat_type":"bogus","summary":"x"},'
-               '{"beat_type":"hook","summary":"y"}]}]\n```')
+        raw = (
+            "```plans\n"
+            '[{"chapter":1,"title":"t","goal":"g","hook_text":"h",'
+            '"beats":[{"beat_type":"bogus","summary":"x"},'
+            '{"beat_type":"hook","summary":"y"}]}]\n```'
+        )
         plans = _parse_plans(raw, 1, 1)
         assert len(plans[0]["beats"]) == 1
         assert plans[0]["beats"][0]["beat_type"] == "hook"
@@ -120,20 +139,24 @@ class TestParsePlans:
 
 # ── API 集成测试 ──────────────────────────────────────────────────────────────
 
+
 class TestVolumePlanAPI:
     def test_plan_honors_project_memory_settings_and_env(
-        self, client, project, monkeypatch,
+        self,
+        client,
+        project,
+        monkeypatch,
     ):
         _create_volume(client, project)
         patched = client.patch(
             f"/v1/{project}/memory/settings",
-            json={"enable_l2": False, "enable_summaries": False,
-                  "summary_window_chapters": 9},
+            json={"enable_l2": False, "enable_summaries": False, "summary_window_chapters": 9},
         )
         assert patched.status_code == 200
         monkeypatch.setenv("NOVELFORGE_L2_EVERY_N", "7")
 
         import novelforge.memory.recall as recall_mod
+
         original_gather = recall_mod.gather_hard_context
         recall_args: dict = {}
 
@@ -197,7 +220,7 @@ class TestVolumePlanAPI:
         conn = _open_conn(project)
         row = conn.execute("SELECT goal FROM chapter_cards WHERE chapter=2").fetchone()
         conn.close()
-        assert row["goal"] == "已写目标"   # 未被覆盖
+        assert row["goal"] == "已写目标"  # 未被覆盖
 
     def test_range_clamped_to_10_chapters(self, client, project, monkeypatch):
         _create_volume(client, project, start=1, end=50)
@@ -205,13 +228,14 @@ class TestVolumePlanAPI:
         r = client.post(f"/v1/{project}/volumes/1/plan", json={})
         body = r.json()
         assert body["from_chapter"] == 1
-        assert body["to_chapter"] == 10   # ≤10 章
+        assert body["to_chapter"] == 10  # ≤10 章
 
     def test_replan_overwrites_planned(self, client, project, monkeypatch):
         _create_volume(client, project)
         _patch_gateway(monkeypatch, _plans_response([1]))
-        assert client.post(f"/v1/{project}/volumes/1/plan",
-                           json={"to_chapter": 1}).json()["planned"]
+        assert client.post(f"/v1/{project}/volumes/1/plan", json={"to_chapter": 1}).json()[
+            "planned"
+        ]
 
         # 二次规划：同章 planned 卡可被覆盖，beats 不重复堆积
         _patch_gateway(monkeypatch, _plans_response([1]))
@@ -258,28 +282,112 @@ class TestListChapterCards:
         try:
             cards = [
                 (
-                    "cc1", 1, "第一章", "目标1", "钩子1", "planned",
-                    "紧张", "悬念", "反转", 4, 2, 1, "dec-1", None,
-                    json.dumps(["arc-a"]), json.dumps(["kr-1"]), json.dumps(["ms-1"]),
-                    json.dumps(["adv-1"]), json.dumps(["res-1"]), json.dumps(["ent-1"]),
-                    json.dumps(["no-rev-1"]), json.dumps(["no-res-1"]),
-                    json.dumps(["forbid-1"]), json.dumps({"hp": 80}), json.dumps(["ok-1"]),
+                    "cc1",
+                    1,
+                    "第一章",
+                    "目标1",
+                    "钩子1",
+                    "planned",
+                    "紧张",
+                    "悬念",
+                    "反转",
+                    4,
+                    2,
+                    1,
+                    "dec-1",
+                    None,
+                    json.dumps(["arc-a"]),
+                    json.dumps(["kr-1"]),
+                    json.dumps(["ms-1"]),
+                    json.dumps(["adv-1"]),
+                    json.dumps(["res-1"]),
+                    json.dumps(["ent-1"]),
+                    json.dumps(["no-rev-1"]),
+                    json.dumps(["no-res-1"]),
+                    json.dumps(["forbid-1"]),
+                    json.dumps({"hp": 80}),
+                    json.dumps(["ok-1"]),
                 ),
                 (
-                    "cc2", 2, "第二章", "目标2", "钩子2", "drafted",
-                    "燃", None, "悬念", 5, 1, 0, None, None,
-                    "[]", "[]", "[]", "[]", "[]", "[]", "[]", "[]", "[]", "{}", "[]",
+                    "cc2",
+                    2,
+                    "第二章",
+                    "目标2",
+                    "钩子2",
+                    "drafted",
+                    "燃",
+                    None,
+                    "悬念",
+                    5,
+                    1,
+                    0,
+                    None,
+                    None,
+                    "[]",
+                    "[]",
+                    "[]",
+                    "[]",
+                    "[]",
+                    "[]",
+                    "[]",
+                    "[]",
+                    "[]",
+                    "{}",
+                    "[]",
                 ),
                 (
-                    "cc3", 3, "第三章（无节拍）", "目标3", None, "planned",
-                    None, None, None, None, 1, 0, None, None,
-                    "[]", "[]", "[]", "[]", "[]", "[]", "[]", "[]", "[]", "{}", "[]",
+                    "cc3",
+                    3,
+                    "第三章（无节拍）",
+                    "目标3",
+                    None,
+                    "planned",
+                    None,
+                    None,
+                    None,
+                    None,
+                    1,
+                    0,
+                    None,
+                    None,
+                    "[]",
+                    "[]",
+                    "[]",
+                    "[]",
+                    "[]",
+                    "[]",
+                    "[]",
+                    "[]",
+                    "[]",
+                    "{}",
+                    "[]",
                 ),
                 (
-                    "cc5", 5, "第五章", "目标5", "钩子5", "planned",
-                    "压抑", "危机", "伏笔", 3, 1, 1, "dec-5", None,
-                    json.dumps(["arc-b"]), "[]", "[]", "[]", "[]", "[]",
-                    "[]", "[]", "[]", json.dumps({"loc": "山门"}), "[]",
+                    "cc5",
+                    5,
+                    "第五章",
+                    "目标5",
+                    "钩子5",
+                    "planned",
+                    "压抑",
+                    "危机",
+                    "伏笔",
+                    3,
+                    1,
+                    1,
+                    "dec-5",
+                    None,
+                    json.dumps(["arc-b"]),
+                    "[]",
+                    "[]",
+                    "[]",
+                    "[]",
+                    "[]",
+                    "[]",
+                    "[]",
+                    "[]",
+                    json.dumps({"loc": "山门"}),
+                    "[]",
                 ),
             ]
             conn.executemany(
@@ -296,8 +404,30 @@ class TestListChapterCards:
             )
             beats = [
                 # Chapter 1: 2 planned beats (inserted out of seq order) + 1 drafted beat
-                ("b1-2", 1, 2, "hook", "章末钩子", "紧张→悬念", "arc-a", "hard", "planned", '["林墨"]'),
-                ("b1-1", 1, 1, "setup", "开篇铺垫", "平静→紧张", "arc-a", "soft", "planned", '["师兄"]'),
+                (
+                    "b1-2",
+                    1,
+                    2,
+                    "hook",
+                    "章末钩子",
+                    "紧张→悬念",
+                    "arc-a",
+                    "hard",
+                    "planned",
+                    '["林墨"]',
+                ),
+                (
+                    "b1-1",
+                    1,
+                    1,
+                    "setup",
+                    "开篇铺垫",
+                    "平静→紧张",
+                    "arc-a",
+                    "soft",
+                    "planned",
+                    '["师兄"]',
+                ),
                 ("b1-3", 1, 3, "turn", "已成稿节拍不应出现", None, None, "soft", "drafted", "[]"),
                 # Chapter 2: only non-planned beats -> beats should be []
                 ("b2-1", 2, 1, "setup", "已满足", None, None, "soft", "satisfied", "[]"),
@@ -306,7 +436,18 @@ class TestListChapterCards:
                 # Chapter 4: orphan planned beat without a matching chapter_cards row
                 ("b4-1", 4, 1, "setup", "孤儿节拍不应出现", None, None, "soft", "planned", "[]"),
                 # Chapter 5: 1 planned beat
-                ("b5-1", 5, 1, "payoff_beat", "第五章爽点", "压抑→释放", "arc-b", "hard", "planned", '["长老"]'),
+                (
+                    "b5-1",
+                    5,
+                    1,
+                    "payoff_beat",
+                    "第五章爽点",
+                    "压抑→释放",
+                    "arc-b",
+                    "hard",
+                    "planned",
+                    '["长老"]',
+                ),
             ]
             conn.executemany(
                 "INSERT INTO beats("
@@ -336,7 +477,10 @@ class TestListChapterCards:
         return queries
 
     def test_batched_payload_matches_single_loader_and_uses_two_queries(
-        self, client, project, monkeypatch,
+        self,
+        client,
+        project,
+        monkeypatch,
     ):
         from novelforge.app.api.volumes import _load_chapter_card
 
@@ -348,8 +492,7 @@ class TestListChapterCards:
         try:
             conn.set_trace_callback(baseline_queries.append)
             ch_rows = conn.execute(
-                "SELECT chapter FROM chapter_cards WHERE chapter BETWEEN ? AND ?"
-                " ORDER BY chapter",
+                "SELECT chapter FROM chapter_cards WHERE chapter BETWEEN ? AND ? ORDER BY chapter",
                 (1, 10),
             ).fetchall()
             expected = [
@@ -365,7 +508,9 @@ class TestListChapterCards:
 
         # Batched endpoint (after): at most 2 queries with identical response payload
         queries = self._trace_open_conn(monkeypatch)
-        resp = client.get(f"/v1/{project}/chapter-cards", params={"from_chapter": 1, "to_chapter": 10})
+        resp = client.get(
+            f"/v1/{project}/chapter-cards", params={"from_chapter": 1, "to_chapter": 10}
+        )
         assert resp.status_code == 200
         body = resp.json()
 
@@ -389,7 +534,9 @@ class TestListChapterCards:
         self._seed_cards_and_beats(project)
         queries = self._trace_open_conn(monkeypatch)
 
-        resp = client.get(f"/v1/{project}/chapter-cards", params={"from_chapter": 100, "to_chapter": 200})
+        resp = client.get(
+            f"/v1/{project}/chapter-cards", params={"from_chapter": 100, "to_chapter": 200}
+        )
         assert resp.status_code == 200
         assert resp.json() == []
         assert len(queries) == 1
@@ -398,7 +545,9 @@ class TestListChapterCards:
         self._seed_cards_and_beats(project)
         queries = self._trace_open_conn(monkeypatch)
 
-        resp = client.get(f"/v1/{project}/chapter-cards", params={"from_chapter": 10, "to_chapter": 1})
+        resp = client.get(
+            f"/v1/{project}/chapter-cards", params={"from_chapter": 10, "to_chapter": 1}
+        )
         assert resp.status_code == 200
         assert resp.json() == []
         assert len(queries) == 1
@@ -407,11 +556,12 @@ class TestListChapterCards:
         self._seed_cards_and_beats(project)
         queries = self._trace_open_conn(monkeypatch)
 
-        resp = client.get(f"/v1/{project}/chapter-cards", params={"from_chapter": 3, "to_chapter": 3})
+        resp = client.get(
+            f"/v1/{project}/chapter-cards", params={"from_chapter": 3, "to_chapter": 3}
+        )
         assert resp.status_code == 200
         body = resp.json()
         assert len(body) == 1
         assert body[0]["chapter"] == 3
         assert body[0]["beats"] == []
         assert len(queries) == 2
-

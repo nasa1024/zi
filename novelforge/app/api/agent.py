@@ -1,14 +1,14 @@
 """Choice-driven Author Agent API."""
+
 from __future__ import annotations
 
 from fastapi import APIRouter, Depends, HTTPException
 
+from ...planning.repository import DecisionConflictError
 from ..agent_runtime import AgentRuntime
 from ..deps import ProjectRegistry, get_registry
-from ...planning.repository import DecisionConflictError
 from ..models import AgentChoiceRequest, AgentSessionResponse, AgentStartRequest
 from ..security import sanitize_user_text
-
 
 router = APIRouter(tags=["agent"])
 

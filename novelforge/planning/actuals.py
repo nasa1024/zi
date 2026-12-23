@@ -5,14 +5,15 @@ the *final* text, while proposal extraction remains a compatible optional
 channel.  A chapter with no world-state changes therefore has a valid empty
 proposal list instead of being treated as a failed draft.
 """
+
 from __future__ import annotations
 
 import json
 import re
 import sqlite3
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from typing import Any
-from collections.abc import Iterable, Sequence
 
 from ..ids import new_id
 from .context import PlanContext
@@ -25,7 +26,6 @@ from .models import (
     RevealEvidence,
     StateChange,
 )
-
 
 EXTRACTOR_VERSION = "deterministic-v1"
 _SENTENCE_RE = re.compile(r"[^\n\r。！？!?]+(?:[。！？!?]|$)")
@@ -76,7 +76,7 @@ def _terms(text: str) -> set[str]:
         if re.fullmatch(r"[\u3400-\u9fff]+", token):
             if len(token) <= 3:
                 terms.add(token)
-            terms.update(token[i:i + 2] for i in range(max(0, len(token) - 1)))
+            terms.update(token[i : i + 2] for i in range(max(0, len(token) - 1)))
         else:
             terms.add(token)
     return {term for term in terms if term}
@@ -125,7 +125,7 @@ def find_evidence_span(
         return EvidenceSpan(
             start_char=exact,
             end_char=exact + len(target),
-            text=text[exact:exact + len(target)],
+            text=text[exact : exact + len(target)],
             label=label,
         )
     best: tuple[float, int, int, str] | None = None
@@ -155,19 +155,20 @@ def _dedupe_spans(spans: Iterable[EvidenceSpan]) -> list[EvidenceSpan]:
 
 
 def _proposal_state_change(
-    proposal: dict[str, Any], draft_text: str,
+    proposal: dict[str, Any],
+    draft_text: str,
 ) -> StateChange | None:
     new = proposal.get("new") if isinstance(proposal.get("new"), dict) else {}
     subject = str(new.get("subject") or proposal.get("entity") or "").strip()
-    field = str(new.get("predicate") or new.get("facet") or proposal.get("fact_type") or "state").strip()
+    field = str(
+        new.get("predicate") or new.get("facet") or proposal.get("fact_type") or "state"
+    ).strip()
     after = new.get("object", new.get("value", new.get("after")))
     before = new.get("before", proposal.get("old"))
     if not subject and after is None:
         return None
     evidence_target = str(after if after is not None else subject)
-    evidence = find_evidence_span(
-        draft_text, evidence_target, label="state_change", threshold=0.25
-    )
+    evidence = find_evidence_span(draft_text, evidence_target, label="state_change", threshold=0.25)
     return StateChange(
         subject=subject or "unknown",
         field=field or "state",
@@ -179,7 +180,9 @@ def _proposal_state_change(
 
 
 def _proposal_evidence(
-    proposal: dict[str, Any], draft_text: str, target: str,
+    proposal: dict[str, Any],
+    draft_text: str,
+    target: str,
 ) -> EvidenceSpan | None:
     for ref in proposal.get("evidence_refs") or []:
         if not isinstance(ref, dict):
@@ -193,9 +196,7 @@ def _proposal_evidence(
                 text=quote,
                 label="proposal_evidence",
             )
-    return find_evidence_span(
-        draft_text, target, label="proposal_evidence", threshold=0.25
-    )
+    return find_evidence_span(draft_text, target, label="proposal_evidence", threshold=0.25)
 
 
 def _milestone_keywords(item: dict[str, Any]) -> list[str]:
@@ -230,21 +231,24 @@ def extract_chapter_actuals(
     events: list[ActualEvent] = []
     evidence_spans: list[EvidenceSpan] = []
     involved_entities = [
-        entity for entity in _strings(contract.get("must_include_entities"))
-        if entity in draft_text
+        entity for entity in _strings(contract.get("must_include_entities")) if entity in draft_text
     ]
     for label, target in targets:
         evidence = find_evidence_span(draft_text, target, label=label)
         if evidence is None:
             continue
         evidence_spans.append(evidence)
-        events.append(ActualEvent(
-            summary=target,
-            event_type="goal_progress" if label == "goal" else label,
-            involved_entities=[entity for entity in involved_entities if entity in evidence.text],
-            evidence_spans=[evidence],
-            confidence=0.95 if evidence.text == target else 0.72,
-        ))
+        events.append(
+            ActualEvent(
+                summary=target,
+                event_type="goal_progress" if label == "goal" else label,
+                involved_entities=[
+                    entity for entity in involved_entities if entity in evidence.text
+                ],
+                evidence_spans=[evidence],
+                confidence=0.95 if evidence.text == target else 0.72,
+            )
+        )
 
     for proposal in proposals:
         new = proposal.get("new") if isinstance(proposal.get("new"), dict) else {}
@@ -258,13 +262,15 @@ def extract_chapter_actuals(
         if evidence:
             evidence_spans.append(evidence)
         summary = " ".join(item for item in (subject, predicate, str(after or "")) if item).strip()
-        events.append(ActualEvent(
-            summary=summary or target,
-            event_type=str(proposal.get("fact_type") or "state_change"),
-            involved_entities=[subject] if subject else [],
-            evidence_spans=[evidence] if evidence else [],
-            confidence=0.92 if evidence else 0.5,
-        ))
+        events.append(
+            ActualEvent(
+                summary=summary or target,
+                event_type=str(proposal.get("fact_type") or "state_change"),
+                involved_entities=[subject] if subject else [],
+                evidence_spans=[evidence] if evidence else [],
+                confidence=0.92 if evidence else 0.5,
+            )
+        )
 
     # Always retain one observable narrative event for non-empty drafts.  This
     # keeps actuals useful even for legacy cards that have no expanded contract.
@@ -274,10 +280,14 @@ def extract_chapter_actuals(
             evidence = EvidenceSpan(
                 start_char=first[0], end_char=first[1], text=first[2], label="narrative_event"
             )
-            events.append(ActualEvent(
-                summary=first[2][:160], event_type="narrative", evidence_spans=[evidence],
-                confidence=0.65,
-            ))
+            events.append(
+                ActualEvent(
+                    summary=first[2][:160],
+                    event_type="narrative",
+                    evidence_spans=[evidence],
+                    confidence=0.65,
+                )
+            )
             evidence_spans.append(evidence)
 
     beats: list[BeatEvidence] = []
@@ -286,32 +296,40 @@ def extract_chapter_actuals(
         span = find_evidence_span(draft_text, summary, label="beat")
         if span:
             evidence_spans.append(span)
-        beats.append(BeatEvidence(
-            beat_seq=int(beat.get("seq") or fallback_seq),
-            completed=span is not None,
-            evidence_spans=[span] if span else [],
-            confidence=0.9 if span and span.text == summary else (0.68 if span else 0.62),
-        ))
+        beats.append(
+            BeatEvidence(
+                beat_seq=int(beat.get("seq") or fallback_seq),
+                completed=span is not None,
+                evidence_spans=[span] if span else [],
+                confidence=0.9 if span and span.text == summary else (0.68 if span else 0.62),
+            )
+        )
 
     target_arc_ids = set(_strings(contract.get("arc_targets")))
     active_arcs = context.get("active_arcs") or []
     arc_progress: list[ArcProgress] = []
     for arc in active_arcs:
         arc_id = str(arc.get("id") or arc.get("title") or "").strip()
-        if target_arc_ids and arc_id not in target_arc_ids and str(arc.get("title") or "") not in target_arc_ids:
+        if (
+            target_arc_ids
+            and arc_id not in target_arc_ids
+            and str(arc.get("title") or "") not in target_arc_ids
+        ):
             continue
         target = str(arc.get("objective") or arc.get("summary") or arc.get("title") or "").strip()
         span = find_evidence_span(draft_text, target, label="arc")
         score = text_match_score(target, span.text) if span else 0.0
         if span:
             evidence_spans.append(span)
-        arc_progress.append(ArcProgress(
-            arc_id=arc_id or "unknown",
-            summary=target,
-            progress_score=round(score, 4),
-            evidence_spans=[span] if span else [],
-            confidence=0.82 if span else 0.58,
-        ))
+        arc_progress.append(
+            ArcProgress(
+                arc_id=arc_id or "unknown",
+                summary=target,
+                progress_score=round(score, 4),
+                evidence_spans=[span] if span else [],
+                confidence=0.82 if span else 0.58,
+            )
+        )
 
     # Explicitly referenced arc ids can survive even when the active-arc row is
     # unavailable (e.g. an older partially migrated project).
@@ -320,13 +338,15 @@ def extract_chapter_actuals(
         span = find_evidence_span(draft_text, arc_id, label="arc")
         if span:
             evidence_spans.append(span)
-        arc_progress.append(ArcProgress(
-            arc_id=arc_id,
-            summary=arc_id,
-            progress_score=text_match_score(arc_id, span.text) if span else 0.0,
-            evidence_spans=[span] if span else [],
-            confidence=0.75 if span else 0.5,
-        ))
+        arc_progress.append(
+            ArcProgress(
+                arc_id=arc_id,
+                summary=arc_id,
+                progress_score=text_match_score(arc_id, span.text) if span else 0.0,
+                evidence_spans=[span] if span else [],
+                confidence=0.75 if span else 0.5,
+            )
+        )
 
     forbidden_targets = _strings(contract.get("must_not_reveal"))
     forbidden_targets += _strings(contract.get("must_not_resolve"))
@@ -343,13 +363,18 @@ def extract_chapter_actuals(
         span = EvidenceSpan(
             start_char=start,
             end_char=start + len(target),
-            text=draft_text[start:start + len(target)],
+            text=draft_text[start : start + len(target)],
             label="forbidden_reveal",
         )
         evidence_spans.append(span)
-        revealed.append(RevealEvidence(
-            information=target, forbidden=True, evidence_spans=[span], confidence=1.0,
-        ))
+        revealed.append(
+            RevealEvidence(
+                information=target,
+                forbidden=True,
+                evidence_spans=[span],
+                confidence=1.0,
+            )
+        )
 
     forbidden_set = set(forbidden_targets)
     for proposal in proposals:
@@ -364,20 +389,21 @@ def extract_chapter_actuals(
         span = _proposal_evidence(proposal, draft_text, information)
         if span:
             evidence_spans.append(span)
-        revealed.append(RevealEvidence(
-            information=information,
-            forbidden=False,
-            evidence_spans=[span] if span else [],
-            confidence=0.9 if span else 0.5,
-        ))
+        revealed.append(
+            RevealEvidence(
+                information=information,
+                forbidden=False,
+                evidence_spans=[span] if span else [],
+                confidence=0.9 if span else 0.5,
+            )
+        )
 
     state_changes = [
-        change for proposal in proposals
+        change
+        for proposal in proposals
         if (change := _proposal_state_change(proposal, draft_text)) is not None
     ]
-    evidence_spans.extend(
-        span for change in state_changes for span in change.evidence_spans
-    )
+    evidence_spans.extend(span for change in state_changes for span in change.evidence_spans)
 
     unresolved: list[str] = []
     for field in ("must_advance", "must_resolve", "success_criteria"):
@@ -400,6 +426,7 @@ def extract_chapter_actuals(
     )
     # v22：特性扩展回填（实际转向 / 非主角反应证据…），确定性、隔离失败。
     from ..craft.extensions import enrich_actuals
+
     enrich_actuals(actuals, draft_text, plan_context)
     return ActualsExtraction(actuals=actuals, proposals=proposals)
 

@@ -1,10 +1,10 @@
 """Project-scoped LLM runtime assembly must never cross-wire credentials."""
+
 from __future__ import annotations
 
 import pytest
 
 from novelforge.control_plane.llm.runtime import build_project_config
-
 
 _ENV_KEYS = (
     "NOVELFORGE_PROVIDER",
@@ -44,10 +44,18 @@ def test_explicit_provider_uses_only_its_matching_key(
     monkeypatch.setenv("NOVELFORGE_PROVIDER", requested)
     monkeypatch.setenv(key_name, "matching-key")
     # A higher-precedence unrelated key must not be paired with the request.
-    monkeypatch.setenv("GEMINI_API_KEY", "matching-key" if key_name == "GEMINI_API_KEY" else "wrong-key")
-    monkeypatch.setenv("DEEPSEEK_API_KEY", "matching-key" if key_name == "DEEPSEEK_API_KEY" else "wrong-key")
-    monkeypatch.setenv("ANTHROPIC_API_KEY", "matching-key" if key_name == "ANTHROPIC_API_KEY" else "wrong-key")
-    monkeypatch.setenv("OPENAI_API_KEY", "matching-key" if key_name == "OPENAI_API_KEY" else "wrong-key")
+    monkeypatch.setenv(
+        "GEMINI_API_KEY", "matching-key" if key_name == "GEMINI_API_KEY" else "wrong-key"
+    )
+    monkeypatch.setenv(
+        "DEEPSEEK_API_KEY", "matching-key" if key_name == "DEEPSEEK_API_KEY" else "wrong-key"
+    )
+    monkeypatch.setenv(
+        "ANTHROPIC_API_KEY", "matching-key" if key_name == "ANTHROPIC_API_KEY" else "wrong-key"
+    )
+    monkeypatch.setenv(
+        "OPENAI_API_KEY", "matching-key" if key_name == "OPENAI_API_KEY" else "wrong-key"
+    )
 
     cfg = build_project_config("project", "novel.db")
 

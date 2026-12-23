@@ -17,21 +17,22 @@
 纯函数、确定性、无 IO。``qcfg`` 既可以是 ``QualityConfig``，也可以是
 ``verdict_detail()`` 落库的 dict（看板/换稿按当时的阈值复算）。
 """
+
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass, field
-from typing import Any, Optional
 from collections.abc import Mapping
+from dataclasses import dataclass, field
+from typing import Any
 
 GATE_DIMENSIONS = "dimensions"
 GATE_TOTAL = "total"
 
 # QualityVerdict.mode：实际采用的判定依据
-MODE_DIMENSIONS = "dimensions"          # 按维度下限判定
-MODE_TOTAL = "total"                    # 配置为总分口径
+MODE_DIMENSIONS = "dimensions"  # 按维度下限判定
+MODE_TOTAL = "total"  # 配置为总分口径
 MODE_TOTAL_FALLBACK = "total_fallback"  # 配置为维度口径，但无可校验维度 → 总分兜底
-MODE_UNSCORED = "unscored"              # 既无总分也无维度：不判低分
+MODE_UNSCORED = "unscored"  # 既无总分也无维度：不判低分
 
 _DEFAULT_MIN_SCORE = 6.0
 
@@ -105,7 +106,8 @@ def evaluate_quality(
         if checked:
             reasons = [
                 f"{dim} {_fmt(value)}<{_fmt(threshold)}"
-                for dim, value, threshold in checked if value < threshold
+                for dim, value, threshold in checked
+                if value < threshold
             ]
             return QualityVerdict(low=bool(reasons), reasons=reasons, mode=MODE_DIMENSIONS)
     total = _num(score)

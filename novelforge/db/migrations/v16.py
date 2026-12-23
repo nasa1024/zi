@@ -4,12 +4,12 @@ Future plans are deliberately stored outside canon/world-state tables.  They are
 author intent consumed by PlanContext, while historical truth remains guarded by
 the existing as-of projection.
 """
+
 from __future__ import annotations
 
 import sqlite3
 
 from . import column_exists, register, table_exists
-
 
 _BEATS_V16 = """
 CREATE TABLE IF NOT EXISTS beats (
@@ -169,16 +169,24 @@ def migrate_v16(conn: sqlite3.Connection) -> None:
         conn.executescript(_BEATS_V16)
 
     for table, columns in (
-        ("chapter_cards", (
-            ("plan_version", "INTEGER NOT NULL DEFAULT 1"),
-            ("locked", "INTEGER NOT NULL DEFAULT 0"),
-            ("source_decision_id", "TEXT"),
-        )),
-        ("beats", (
-            ("source_decision_id", "TEXT"),
-            ("constraint_level", "TEXT NOT NULL DEFAULT 'soft' "
-             "CHECK(constraint_level IN ('soft','hard'))"),
-        )),
+        (
+            "chapter_cards",
+            (
+                ("plan_version", "INTEGER NOT NULL DEFAULT 1"),
+                ("locked", "INTEGER NOT NULL DEFAULT 0"),
+                ("source_decision_id", "TEXT"),
+            ),
+        ),
+        (
+            "beats",
+            (
+                ("source_decision_id", "TEXT"),
+                (
+                    "constraint_level",
+                    "TEXT NOT NULL DEFAULT 'soft' CHECK(constraint_level IN ('soft','hard'))",
+                ),
+            ),
+        ),
     ):
         for column, declaration in columns:
             if not column_exists(conn, table, column):

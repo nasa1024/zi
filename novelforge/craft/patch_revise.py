@@ -6,6 +6,7 @@
 - find 必须在草稿中**逐字出现且唯一**，否则该补丁作废（防错位污染）
 - 全部作废时调用方回退全文重写——行为永远不差于旧版
 """
+
 from __future__ import annotations
 
 import json
@@ -49,28 +50,44 @@ class PatchResult:
     reasons: list[str] = field(default_factory=list)
 
 
-def generate_patches(gateway, tier, *, stable_context: str, draft_text: str,
-                     issues_str: str, task_label: str,
-                     writing_profile: dict | None = None) -> list[dict]:
+def generate_patches(
+    gateway,
+    tier,
+    *,
+    stable_context: str,
+    draft_text: str,
+    issues_str: str,
+    task_label: str,
+    writing_profile: dict | None = None,
+) -> list[dict]:
     """单次 LLM 调用产出补丁列表。失败返回 []（调用方回退全文重写）。"""
     try:
         from ..control_plane.llm.provider import CacheHint, Message
+
         prefix = f"{stable_context}\n\n" if stable_context else ""
         system = _PATCH_SYSTEM
         if writing_profile:
             from ..writing_profiles import compile_system_prompt
+
             system = compile_system_prompt(
-                _PATCH_SYSTEM, writing_profile, english_system=_PATCH_SYSTEM_EN,
+                _PATCH_SYSTEM,
+                writing_profile,
+                english_system=_PATCH_SYSTEM_EN,
             )
         resp = gateway.generate(
             tier,
-            [Message(role="user", content=(
-                f"{prefix}## {task_label}\n"
-                f"待修订问题：\n{issues_str}\n\n"
-                f"草稿全文：\n{draft_text}"
-            ))],
+            [
+                Message(
+                    role="user",
+                    content=(
+                        f"{prefix}## {task_label}\n"
+                        f"待修订问题：\n{issues_str}\n\n"
+                        f"草稿全文：\n{draft_text}"
+                    ),
+                )
+            ],
             system=system,
-            max_tokens=4096,   # 补丁输出短；思考型模型推理也计入，留足余量
+            max_tokens=4096,  # 补丁输出短；思考型模型推理也计入，留足余量
             cache_hint=CacheHint(user_prefix_chars=len(stable_context)) if stable_context else None,
         )
         return parse_patches(resp.text)

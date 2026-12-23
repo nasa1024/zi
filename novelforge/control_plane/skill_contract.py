@@ -2,11 +2,11 @@
 
 Contract 是纯数据描述，不包含执行逻辑。
 """
+
 from __future__ import annotations
 
 from dataclasses import dataclass, field
 from enum import StrEnum
-from typing import Optional
 
 from .llm.tiers import ModelTier
 
@@ -23,6 +23,7 @@ class SkillTrigger(StrEnum):
 @dataclass
 class IOSpec:
     """输入/输出字段描述（文档用，运行时不强制类型）。"""
+
     fields: list[str] = field(default_factory=list)
     description: str = ""
 
@@ -30,6 +31,7 @@ class IOSpec:
 @dataclass
 class DoDCheck:
     """Definition-of-Done 检查项。"""
+
     name: str
     description: str
     required: bool = True
@@ -44,7 +46,7 @@ class SkillContract:
     inputs: IOSpec = field(default_factory=IOSpec)
     outputs: IOSpec = field(default_factory=IOSpec)
     dod: list[DoDCheck] = field(default_factory=list)
-    read_scopes: list[str] = field(default_factory=list)   # DB 表或逻辑域
+    read_scopes: list[str] = field(default_factory=list)  # DB 表或逻辑域
     write_scopes: list[str] = field(default_factory=list)
     cache_prefix_keys: list[str] = field(default_factory=list)
     description: str | None = None

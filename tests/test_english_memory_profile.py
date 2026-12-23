@@ -1,4 +1,5 @@
 """English writing-profile propagation through L2, L3 and continuity review."""
+
 from __future__ import annotations
 
 import json
@@ -83,31 +84,39 @@ class TestEnglishL2:
         assert "Locked Writing Profile" in call["system"]
         assert "en_progression_serial_v1" in call["system"]
         assert "Scene source" in str(call["messages"][-1].content)
-        summary = conn.execute(
-            "SELECT summary FROM l2_scenes WHERE chapter=1"
-        ).fetchone()["summary"]
+        summary = conn.execute("SELECT summary FROM l2_scenes WHERE chapter=1").fetchone()[
+            "summary"
+        ]
         assert summary.startswith("Mara reaches")
 
     def test_wrong_language_model_summary_falls_back_to_english_source(self, conn):
         gateway, _ = _gateway("这是错误语言的摘要。")
         source = "Mara opens the Aether Gate and discovers the city beyond it."
         aggregate_chapter_scenes(
-            conn, gateway, 2, source, writing_profile=_profile(),
+            conn,
+            gateway,
+            2,
+            source,
+            writing_profile=_profile(),
         )
-        summary = conn.execute(
-            "SELECT summary FROM l2_scenes WHERE chapter=2"
-        ).fetchone()["summary"]
+        summary = conn.execute("SELECT summary FROM l2_scenes WHERE chapter=2").fetchone()[
+            "summary"
+        ]
         assert summary == source
         assert "错误语言" not in summary
 
     def test_english_offline_fallback_uses_words_not_characters(self, conn):
         source = " ".join(f"word{i}" for i in range(100))
         aggregate_chapter_scenes(
-            conn, None, 3, source, writing_profile=_profile(),
+            conn,
+            None,
+            3,
+            source,
+            writing_profile=_profile(),
         )
-        summary = conn.execute(
-            "SELECT summary FROM l2_scenes WHERE chapter=3"
-        ).fetchone()["summary"]
+        summary = conn.execute("SELECT summary FROM l2_scenes WHERE chapter=3").fetchone()[
+            "summary"
+        ]
         assert count_words(summary) == 80
         assert len(summary) > 80
 
@@ -117,13 +126,16 @@ class TestEnglishL2:
             update_project_writing_profile,
         )
 
-        initialize_project_writing_profile(conn, {
-            "content_language": "en-US",
-            "target_market": "global_english",
-            "publication_format": "web_serial",
-            "primary_genre": "fantasy",
-            "writing_profile_id": "en_progression_serial_v1",
-        })
+        initialize_project_writing_profile(
+            conn,
+            {
+                "content_language": "en-US",
+                "target_market": "global_english",
+                "publication_format": "web_serial",
+                "primary_genre": "fantasy",
+                "writing_profile_id": "en_progression_serial_v1",
+            },
+        )
         update_project_writing_profile(
             conn,
             {
@@ -140,12 +152,15 @@ class TestEnglishL2:
                 (f"draft_{chapter}", chapter, 0, f"/tmp/{chapter}.md", "x"),
             )
         conn.commit()
-        provider = FakeProvider(responses=[
-            "Mara crosses the gate and gains a dangerous new rank.",
-            "Mara shares tea with the village baker and finds a home.",
-        ])
+        provider = FakeProvider(
+            responses=[
+                "Mara crosses the gate and gains a dangerous new rank.",
+                "Mara shares tea with the village baker and finds a home.",
+            ]
+        )
         gateway = LLMGateway(
-            provider, BudgetLedger(max_tokens=200_000, max_usd=5.0),
+            provider,
+            BudgetLedger(max_tokens=200_000, max_usd=5.0),
         )
         texts = {
             1: "Mara crossed the gate and gained a dangerous new rank.",
@@ -169,29 +184,38 @@ class TestEnglishL3:
             "They called Aether Gate the last safe passage."
         )
         signals = scan_canon_signals(
-            text, set(), writing_profile=_profile(),
+            text,
+            set(),
+            writing_profile=_profile(),
         )
         assert {signal["type"] for signal in signals} == {
-            "world_rule", "foreshadowing", "constraint", "new_entity",
+            "world_rule",
+            "foreshadowing",
+            "constraint",
+            "new_entity",
         }
         assert any(signal["anchor"] == "Aether Gate" for signal in signals)
 
     def test_known_english_entity_is_case_insensitive(self):
         text = "They called Aether Gate the last safe passage."
         signals = scan_canon_signals(
-            text, {"aether gate"}, writing_profile=_profile(),
+            text,
+            {"aether gate"},
+            writing_profile=_profile(),
         )
         assert not any(signal["type"] == "new_entity" for signal in signals)
 
     def test_auto_profile_propagates_to_prompt_and_preserves_evidence(self, conn):
         _persist_english_profile(conn)
         text = "The law of magic demanded one memory for every spell."
-        atoms = [{
-            "type": "world_rule",
-            "name": None,
-            "statement": "Every spell costs one memory.",
-            "evidence": "one memory for every spell",
-        }]
+        atoms = [
+            {
+                "type": "world_rule",
+                "name": None,
+                "statement": "Every spell costs one memory.",
+                "evidence": "one memory for every spell",
+            }
+        ]
         gateway, provider = _gateway(json.dumps(atoms))
         proposals = extract_canon_events(conn, gateway, 4, text)
         assert len(proposals) == 1
@@ -205,16 +229,25 @@ class TestEnglishL3:
 
     def test_wrong_language_normalized_statement_is_rejected(self, conn):
         text = "The law of magic demanded one memory for every spell."
-        atoms = [{
-            "type": "world_rule",
-            "name": None,
-            "statement": "每个法术消耗一段记忆。",
-            "evidence": "one memory for every spell",
-        }]
+        atoms = [
+            {
+                "type": "world_rule",
+                "name": None,
+                "statement": "每个法术消耗一段记忆。",
+                "evidence": "one memory for every spell",
+            }
+        ]
         gateway, _ = _gateway(json.dumps(atoms, ensure_ascii=False))
-        assert extract_canon_events(
-            conn, gateway, 5, text, writing_profile=_profile(),
-        ) == []
+        assert (
+            extract_canon_events(
+                conn,
+                gateway,
+                5,
+                text,
+                writing_profile=_profile(),
+            )
+            == []
+        )
 
 
 class TestEnglishContinuity:
@@ -224,8 +257,13 @@ class TestEnglishContinuity:
         gateway, provider = _gateway(response)
         draft = "Mara knew the sealed name, although nobody had told her."
         ctx = SkillContext(
-            project_id="english", target_chapter=2, mode="human_gate",
-            as_of_chapter=1, budget=gateway.ledger, llm=gateway, conn=conn,
+            project_id="english",
+            target_chapter=2,
+            mode="human_gate",
+            as_of_chapter=1,
+            budget=gateway.ledger,
+            llm=gateway,
+            conn=conn,
             workspace={
                 "draft_text": draft,
                 "proposals": [],
@@ -238,19 +276,22 @@ class TestEnglishContinuity:
     def test_english_soft_check_receives_profile_and_keeps_anchored_finding(self, conn):
         from novelforge.skills.continuity_check_skill import ContinuityCheckSkill
 
-        response = json.dumps([{
-            "category": "2.2-impossible_knowledge",
-            "severity": "block",
-            "issue": "Mara knows a secret she never learned.",
-            "evidence": "Mara knew the sealed name",
-            "fix": "Show how Mara learned the name before this moment.",
-            "repair_scope": "local",
-        }])
+        response = json.dumps(
+            [
+                {
+                    "category": "2.2-impossible_knowledge",
+                    "severity": "block",
+                    "issue": "Mara knows a secret she never learned.",
+                    "evidence": "Mara knew the sealed name",
+                    "fix": "Show how Mara learned the name before this moment.",
+                    "repair_scope": "local",
+                }
+            ]
+        )
         ctx, provider, draft = self._context(conn, response)
         ContinuityCheckSkill().run(ctx)
         findings = [
-            item for item in ctx.workspace["continuity_issues"]
-            if item.get("source") == "llm_soft"
+            item for item in ctx.workspace["continuity_issues"] if item.get("source") == "llm_soft"
         ]
         assert len(findings) == 1
         assert findings[0]["evidence"] in draft
@@ -262,19 +303,23 @@ class TestEnglishContinuity:
     def test_wrong_language_soft_finding_is_dropped(self, conn):
         from novelforge.skills.continuity_check_skill import ContinuityCheckSkill
 
-        response = json.dumps([{
-            "category": "2.2-impossible_knowledge",
-            "severity": "warn",
-            "issue": "角色知道了不该知道的秘密。",
-            "evidence": "Mara knew the sealed name",
-            "fix": "补充她获知秘密的过程。",
-            "repair_scope": "local",
-        }], ensure_ascii=False)
+        response = json.dumps(
+            [
+                {
+                    "category": "2.2-impossible_knowledge",
+                    "severity": "warn",
+                    "issue": "角色知道了不该知道的秘密。",
+                    "evidence": "Mara knew the sealed name",
+                    "fix": "补充她获知秘密的过程。",
+                    "repair_scope": "local",
+                }
+            ],
+            ensure_ascii=False,
+        )
         ctx, _, _ = self._context(conn, response)
         ContinuityCheckSkill().run(ctx)
         assert not any(
-            item.get("source") == "llm_soft"
-            for item in ctx.workspace["continuity_issues"]
+            item.get("source") == "llm_soft" for item in ctx.workspace["continuity_issues"]
         )
 
 
@@ -305,12 +350,14 @@ def test_english_recall_and_plan_renderers_do_not_inject_chinese_labels():
         lookahead=[{"chapter": 3, "goal": "Pay the cost"}],
     )
 
-    rendered = "\n".join([
-        recall.to_stable_context_str("en-US"),
-        recall.to_dynamic_context_str("en-US"),
-        plan.render_for_planner("en-US"),
-        plan.render_contract_for_draft("en-US"),
-    ])
+    rendered = "\n".join(
+        [
+            recall.to_stable_context_str("en-US"),
+            recall.to_dynamic_context_str("en-US"),
+            plan.render_for_planner("en-US"),
+            plan.render_contract_for_draft("en-US"),
+        ]
+    )
 
     assert "Core entities" in rendered
     assert "Recent chapter summaries" in rendered

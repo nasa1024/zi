@@ -7,12 +7,13 @@
 切分纯确定性（分隔线/空行分段 + 合并过短 + 封顶），不调 LLM；只有"场景摘要"调
 FAST 档。无 gateway 时降级为截断原文当摘要，仍可建语料/向量。
 """
+
 from __future__ import annotations
 
 import re
 import sqlite3
-from typing import Any, Optional
 from collections.abc import Callable, Mapping
+from typing import Any
 
 from ..ids import new_id
 from ..text_metrics import iter_words, language_matches
@@ -41,6 +42,7 @@ _TIER_MAP = {"fast": "FAST", "mid": "MID", "strong": "STRONG"}
 
 
 # ── 确定性切分 ────────────────────────────────────────────────────────────────
+
 
 def split_scenes(text: str, *, max_scenes: int = 6, min_chars: int = 40) -> list[str]:
     """把章正文切成 1..max_scenes 个场景块。确定性、无 LLM。
@@ -101,12 +103,13 @@ def _merge_short(blocks: list[str], min_chars: int) -> list[str]:
 def _cap(blocks: list[str], max_scenes: int) -> list[str]:
     if max_scenes >= 1 and len(blocks) > max_scenes:
         head = blocks[: max_scenes - 1]
-        tail = "\n".join(blocks[max_scenes - 1:])
+        tail = "\n".join(blocks[max_scenes - 1 :])
         return head + [tail]
     return blocks
 
 
 # ── 单章聚合 ──────────────────────────────────────────────────────────────────
+
 
 def aggregate_chapter_scenes(
     conn: sqlite3.Connection,
@@ -135,13 +138,15 @@ def aggregate_chapter_scenes(
         store = SceneVectorStore(conn, embedder) if embedder is not None else None
         for seq, scene_text in enumerate(scenes):
             existing = conn.execute(
-                "SELECT id, scene_text, summary FROM l2_scenes"
-                " WHERE chapter=? AND scene_seq=?",
+                "SELECT id, scene_text, summary FROM l2_scenes WHERE chapter=? AND scene_seq=?",
                 (chapter, seq),
             ).fetchone()
             if summarize and gateway is not None:
                 summary = _summarize(
-                    gateway, tier, scene_text, writing_profile=profile,
+                    gateway,
+                    tier,
+                    scene_text,
+                    writing_profile=profile,
                 ) or _fallback_summary(scene_text, language=language)
             elif (
                 preserve_existing_summaries
@@ -242,7 +247,8 @@ def _summarize(
     )
     user_content = (
         f"Scene source (preserve names and facts):\n\n{scene_text[:6000]}"
-        if english else f"场景原文：\n\n{scene_text[:4000]}"
+        if english
+        else f"场景原文：\n\n{scene_text[:4000]}"
     )
     try:
         resp = gateway.generate(
@@ -270,13 +276,17 @@ def _fallback_summary(
     if str(language or "").lower().replace("_", "-").startswith("en"):
         matches = list(iter_words(flat))
         if len(matches) > limit:
-            return flat[:matches[limit - 1].end()].rstrip()
+            return flat[: matches[limit - 1].end()].rstrip()
         return flat
     return flat[:limit]
 
 
 def _upsert_scene(
-    conn: sqlite3.Connection, chapter: int, seq: int, scene_text: str, summary: str,
+    conn: sqlite3.Connection,
+    chapter: int,
+    seq: int,
+    scene_text: str,
+    summary: str,
 ) -> str:
     """按 (chapter, scene_seq) 幂等写入，返回场景 id（已存在则复用其 id）。"""
     row = conn.execute(
@@ -291,8 +301,7 @@ def _upsert_scene(
         return sid
     sid = new_id("l2")
     conn.execute(
-        "INSERT INTO l2_scenes(id, chapter, scene_seq, scene_text, summary)"
-        " VALUES(?,?,?,?,?)",
+        "INSERT INTO l2_scenes(id, chapter, scene_seq, scene_text, summary) VALUES(?,?,?,?,?)",
         (sid, chapter, seq, scene_text, summary),
     )
     return sid
@@ -300,13 +309,17 @@ def _upsert_scene(
 
 # ── 触发判定 + 窗口回填 ───────────────────────────────────────────────────────
 
+
 def should_run_l2(chapter: int, *, every_n: int = 4) -> bool:
     """§06.2.2 每 N 章兜底触发（卷/弧线边界由 orchestrator 另行 OR）。"""
     return chapter > 0 and every_n > 0 and chapter % every_n == 0
 
 
 def pending_l2_chapters(
-    conn: sqlite3.Connection, up_to_chapter: int, *, force: bool = False,
+    conn: sqlite3.Connection,
+    up_to_chapter: int,
+    *,
+    force: bool = False,
 ) -> list[int]:
     """返回最新 draft 尚未完整聚合的章节；force=True 时返回全部最新章节。"""
     rows = conn.execute(
@@ -339,8 +352,7 @@ def run_l2_window(
 ) -> dict:
     """回填窗口内所有缺 L2 的章。draft_loader(chapter)→正文（None 则跳过）。"""
     explicit_profile = (
-        _normalize_explicit_profile(writing_profile)
-        if writing_profile is not None else None
+        _normalize_explicit_profile(writing_profile) if writing_profile is not None else None
     )
     processed = scenes = missing_files = 0
     for ch in pending_l2_chapters(conn, up_to_chapter, force=force):
@@ -359,14 +371,16 @@ def run_l2_window(
                 conn.rollback()
             continue
         n = aggregate_chapter_scenes(
-            conn, gateway, ch, text, max_scenes=max_scenes, tier=tier,
+            conn,
+            gateway,
+            ch,
+            text,
+            max_scenes=max_scenes,
+            tier=tier,
             embedder=embedder,
             preserve_existing_summaries=preserve_existing_summaries,
             invalidate_vectors=invalidate_vectors,
-            writing_profile=(
-                explicit_profile
-                or _resolve_writing_profile(conn, None, chapter=ch)
-            ),
+            writing_profile=(explicit_profile or _resolve_writing_profile(conn, None, chapter=ch)),
         )
         processed += 1
         scenes += n

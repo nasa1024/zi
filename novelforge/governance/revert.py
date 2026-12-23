@@ -3,13 +3,12 @@
 revert_fact(fact_id, conn, *, actor, reason) → 在 fact_revisions 追加 op="revert" 条目，
 facts 状态回到前一有效版本；promotion_log 追加回滚记录。物理行永不删除。
 """
+
 from __future__ import annotations
 
 import sqlite3
-from typing import Optional
 
-from ..ids import new_id
-from .commit import _insert_revision, _insert_promotion_log
+from .commit import _insert_promotion_log, _insert_revision
 
 
 def revert_fact(
@@ -56,7 +55,6 @@ def revert_fact(
     # 回退值
     old_object = target_rev["old_object"] or target_rev["new_object"] or fact["object"]
     old_status = target_rev["old_status"] or "canon"
-    revert_from_chapter = fact["valid_from_chapter"]
     revert_to_chapter = target_rev["valid_from_chapter"]
 
     # 最新修订号
@@ -67,7 +65,10 @@ def revert_fact(
 
     # ① 追加 revert 修订
     rev_id = _insert_revision(
-        conn, fact_id, max_rn + 1, "revert",
+        conn,
+        fact_id,
+        max_rn + 1,
+        "revert",
         new_status=old_status,
         valid_from_chapter=revert_to_chapter,
         reason=reason,

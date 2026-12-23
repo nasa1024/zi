@@ -6,6 +6,7 @@
 
 节拍器（pacing）建议由 generate_chapter 内部自动追加，此处不重复。
 """
+
 from __future__ import annotations
 
 import sqlite3
@@ -17,8 +18,7 @@ def next_chapter_no(conn: sqlite3.Connection, project_id: str) -> tuple[int, int
     last = 已完成生成（pipeline_run completed ∪ draft_index）的最大章；next = last + 1。
     """
     row = conn.execute(
-        "SELECT MAX(chapter) AS c FROM pipeline_run"
-        " WHERE project_id=? AND status='completed'",
+        "SELECT MAX(chapter) AS c FROM pipeline_run WHERE project_id=? AND status='completed'",
         (project_id,),
     ).fetchone()
     last = row["c"] if row and row["c"] is not None else 0
@@ -40,7 +40,8 @@ def assemble_chapter_goal(conn: sqlite3.Connection, chapter: int) -> tuple[str, 
     card = conn.execute(
         "SELECT title, goal, summary, target_emotion, opening_hook_type,"
         "       hook_type, expectation_score"
-        " FROM chapter_cards WHERE chapter=?", (chapter,)
+        " FROM chapter_cards WHERE chapter=?",
+        (chapter,),
     ).fetchone()
     if card and (card["goal"] or card["summary"]):
         prefix = f"本章《{card['title']}》：" if card["title"] else "本章目标："
@@ -50,6 +51,7 @@ def assemble_chapter_goal(conn: sqlite3.Connection, chapter: int) -> tuple[str, 
     # P1#7：细纲契约注入——目标情绪 + 钩子承诺，draft 照着写、评委照着验
     if card and (card["target_emotion"] or card["hook_type"]):
         from ..craft.hooks import hook_label
+
         parts = []
         if card["target_emotion"]:
             parts.append(f"目标情绪「{card['target_emotion']}」")
@@ -91,6 +93,7 @@ def assemble_chapter_goal(conn: sqlite3.Connection, chapter: int) -> tuple[str, 
         (chapter + 2,),
     ).fetchall()
     if fs_rows:
+
         def _fs_label(r, suffix: str) -> str:
             who = f"角色：{r['entity_name']}，" if r["entity_name"] else ""
             return f"{r['label']}（{who}第{r['due_chapter']}章{suffix}）"

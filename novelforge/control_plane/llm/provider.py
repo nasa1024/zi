@@ -4,16 +4,17 @@
 见同包其他模块。
 Gateway 仅依赖本文件，不直接依赖 SDK。
 """
+
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Any, Optional, Protocol, runtime_checkable
+from typing import Any, Protocol, runtime_checkable
 
 
 @dataclass
 class Message:
-    role: str                       # "user" | "assistant" | "system"
-    content: str | list             # 纯文本 或 content blocks 列表
+    role: str  # "user" | "assistant" | "system"
+    content: str | list  # 纯文本 或 content blocks 列表
 
 
 @dataclass
@@ -25,7 +26,8 @@ class CacheHint:
                         provider 将其切为独立 content block 并标记 cache_control；
                         0 = 不切。
     """
-    breakpoint: str = "ephemeral"   # "ephemeral" | "persistent"
+
+    breakpoint: str = "ephemeral"  # "ephemeral" | "persistent"
     user_prefix_chars: int = 0
 
 
@@ -62,8 +64,8 @@ class Response:
     text: str
     tool_calls: list[ToolCall] = field(default_factory=list)
     usage: Usage = field(default_factory=Usage)
-    stop_reason: str = "end_turn"    # "end_turn" | "tool_use" | "max_tokens"
-    raw: Any = None                  # 原始 SDK 响应（调试用）
+    stop_reason: str = "end_turn"  # "end_turn" | "tool_use" | "max_tokens"
+    raw: Any = None  # 原始 SDK 响应（调试用）
 
 
 @dataclass
@@ -71,8 +73,8 @@ class CapabilitySet:
     supports_tools: bool = True
     supports_cache: bool = False
     max_tokens_out: int = 8192
-    context_window: int = 128_000   # 上下文窗口大小（tokens）
-    long_output: bool = False       # 单次调用可稳定产出超长输出（如 Gemini 4 long decode 续接）
+    context_window: int = 128_000  # 上下文窗口大小（tokens）
+    long_output: bool = False  # 单次调用可稳定产出超长输出（如 Gemini 4 long decode 续接）
 
 
 @runtime_checkable

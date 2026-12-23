@@ -18,14 +18,16 @@ To resolve rank_label to rank_order:
   Look up power_ranks WHERE system_name=? AND rank_name=?
   If entity has no history for that system, fall back to any matching rank_name across systems.
 """
+
 from __future__ import annotations
+
 import sqlite3
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     from .types import WorldState
 
-from .types import Claim, ClaimType, Issue
+from .types import ClaimType, Issue
 
 LEGAL_DOWN_TYPES = {"injury_drop", "seal", "self_cripple"}
 MAX_JUMP_THRESHOLD = 1  # max big-boundary jumps per step (hundreds digit)
@@ -47,12 +49,17 @@ def validate_power_monotonicity(
         # Resolve rank_label to rank_order (try to match by rank_name across all systems)
         matches = [(sn, rn, ro) for (sn, rn), ro in rank_map.items() if rn == rank_label]
         if not matches:
-            issues.append(Issue(
-                code="POWER_UNKNOWN_RANK", severity="major", kind="hard",
-                claim_id=c.claim_id, chapter=c.chapter,
-                message=f"未知境界标签「{rank_label}」，不在 power_ranks 枚举中",
-                evidence_refs=[c.claim_id],
-            ))
+            issues.append(
+                Issue(
+                    code="POWER_UNKNOWN_RANK",
+                    severity="major",
+                    kind="hard",
+                    claim_id=c.claim_id,
+                    chapter=c.chapter,
+                    message=f"未知境界标签「{rank_label}」，不在 power_ranks 枚举中",
+                    evidence_refs=[c.claim_id],
+                )
+            )
             continue
 
         cur_order = matches[0][2]  # Use first match's rank_order
@@ -72,14 +79,21 @@ def validate_power_monotonicity(
             reason_tag = c.payload.get("reason_tag", "")
             if reason_tag in LEGAL_DOWN_TYPES or set(c.exempt_tags) & {"intentional_power_drop"}:
                 continue  # Legal drop, skip
-            issues.append(Issue(
-                code="POWER_REGRESSION", severity="critical", kind="hard",
-                claim_id=c.claim_id, chapter=c.chapter,
-                message=(f"{ent} 境界从 rank_order={prev_order}（第{prev_chapter}章）"
-                         f"倒退至「{rank_label}」(rank_order={cur_order})，无合法跌境标注"),
-                evidence_refs=[c.claim_id],
-                suggested_fix="若为重伤跌境，请在草稿 payload 填 reason_tag=injury_drop",
-            ))
+            issues.append(
+                Issue(
+                    code="POWER_REGRESSION",
+                    severity="critical",
+                    kind="hard",
+                    claim_id=c.claim_id,
+                    chapter=c.chapter,
+                    message=(
+                        f"{ent} 境界从 rank_order={prev_order}（第{prev_chapter}章）"
+                        f"倒退至「{rank_label}」(rank_order={cur_order})，无合法跌境标注"
+                    ),
+                    evidence_refs=[c.claim_id],
+                    suggested_fix="若为重伤跌境，请在草稿 payload 填 reason_tag=injury_drop",
+                )
+            )
 
         # Check for illegal skip (cur > prev by more than 1 big boundary)
         elif cur_order > prev_order:
@@ -88,15 +102,22 @@ def validate_power_monotonicity(
                 # Check for breakthrough aid (gimmick or item)
                 has_aid = _has_breakthrough_aid(conn, ent, c.chapter)
                 if not has_aid and "intentional_leap" not in c.exempt_tags:
-                    issues.append(Issue(
-                        code="POWER_LEVEL_SKIP", severity="major", kind="hard",
-                        claim_id=c.claim_id, chapter=c.chapter,
-                        message=(f"{ent} 从 rank_order={prev_order} 直跳「{rank_label}」"
-                                 f"(rank_order={cur_order})，跨越{big_jump}个大境界，"
-                                 f"且无丹药/外挂/顿悟佐证"),
-                        evidence_refs=[c.claim_id],
-                        suggested_fix="补突破辅助（gimmick_usage_log 或 item_log 消耗记录）",
-                    ))
+                    issues.append(
+                        Issue(
+                            code="POWER_LEVEL_SKIP",
+                            severity="major",
+                            kind="hard",
+                            claim_id=c.claim_id,
+                            chapter=c.chapter,
+                            message=(
+                                f"{ent} 从 rank_order={prev_order} 直跳「{rank_label}」"
+                                f"(rank_order={cur_order})，跨越{big_jump}个大境界，"
+                                f"且无丹药/外挂/顿悟佐证"
+                            ),
+                            evidence_refs=[c.claim_id],
+                            suggested_fix="补突破辅助（gimmick_usage_log 或 item_log 消耗记录）",
+                        )
+                    )
 
     return issues
 

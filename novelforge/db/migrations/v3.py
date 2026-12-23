@@ -1,6 +1,9 @@
 """Migration v2 → v3: Add source_fact_id to *_log tables (§10 R12/A4)."""
+
 from __future__ import annotations
+
 import sqlite3
+
 from . import register
 
 

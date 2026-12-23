@@ -2,6 +2,7 @@
 
 全部 FakeProvider，无网络。
 """
+
 from __future__ import annotations
 
 import json
@@ -11,13 +12,14 @@ import threading
 import pytest
 from fastapi.testclient import TestClient
 
-
 # ── fixtures ──────────────────────────────────────────────────────────────────
+
 
 @pytest.fixture
 def tmp_data(tmp_path, monkeypatch):
     monkeypatch.setenv("NOVELFORGE_DATA", str(tmp_path))
     import novelforge.app.deps as deps_mod
+
     deps_mod._registry = None
     yield tmp_path
     deps_mod._registry = None
@@ -26,6 +28,7 @@ def tmp_data(tmp_path, monkeypatch):
 @pytest.fixture
 def client(tmp_data):
     from novelforge.app.main import app
+
     with TestClient(app) as c:
         yield c
 
@@ -39,6 +42,7 @@ def project(client):
 
 def _open_conn(project_id):
     from novelforge.app.deps import get_registry
+
     return get_registry().open_conn(project_id)
 
 
@@ -63,8 +67,7 @@ def _build_orch(project, factory, *, n_candidates=1, quality=False):
     from novelforge.skills import register_default_skills
 
     fake = FakeProvider(factory=factory)
-    gw = LLMGateway(fake, BudgetLedger(max_tokens=10_000_000, max_usd=100.0,
-                                       max_revise_rounds=100))
+    gw = LLMGateway(fake, BudgetLedger(max_tokens=10_000_000, max_usd=100.0, max_revise_rounds=100))
     reg = SkillRegistry()
     register_default_skills(reg)
     cfg = NovelForgeConfig(project_id=project)
@@ -76,6 +79,7 @@ def _build_orch(project, factory, *, n_candidates=1, quality=False):
 
 
 # ── 候选并行生成 ──────────────────────────────────────────────────────────────
+
 
 class TestParallelCandidates:
     def test_three_candidates_run_concurrently(self, client, project):
@@ -104,12 +108,12 @@ class TestParallelCandidates:
         finally:
             conn.close()
         assert outcome.ok, f"并行候选生成失败（疑似回退串行）: {outcome.error}"
-        draft_calls = [c for c in fake.calls
-                       if "本章任务" in str(c["messages"][-1].content)]
+        draft_calls = [c for c in fake.calls if "本章任务" in str(c["messages"][-1].content)]
         assert len(draft_calls) == 3
 
     def test_one_failed_candidate_does_not_kill_others(self, client, project):
         """单个候选抛异常 → 该候选按失败计，其余候选照常参与择优。"""
+
         def factory(messages, model="", temperature=1.0):
             user = str(messages[-1].content) if messages else ""
             if "本章任务" in user:
@@ -138,6 +142,7 @@ class TestParallelCandidates:
 
 
 # ── 预算账本线程安全 ──────────────────────────────────────────────────────────
+
 
 class TestLedgerThreadSafety:
     def test_concurrent_charges_are_atomic(self):
@@ -170,6 +175,7 @@ class TestLedgerThreadSafety:
 
 
 # ── 逐章成本入库 ──────────────────────────────────────────────────────────────
+
 
 class TestCostPersisted:
     def _run_chapter(self, project, chapter=1):
@@ -220,23 +226,34 @@ class TestCostPersisted:
 
 # ── 质量分维度化 ──────────────────────────────────────────────────────────────
 
+
 class TestDimensionalScore:
     def _gw(self, responses):
         from novelforge.control_plane.budget import BudgetLedger
         from novelforge.control_plane.llm.fake_provider import FakeProvider
         from novelforge.control_plane.llm.gateway import LLMGateway
-        return LLMGateway(FakeProvider(responses=responses),
-                          BudgetLedger(max_tokens=10**7, max_usd=100.0))
+
+        return LLMGateway(
+            FakeProvider(responses=responses), BudgetLedger(max_tokens=10**7, max_usd=100.0)
+        )
 
     def test_detailed_parses_dimensions_and_clamps(self):
         from novelforge.craft.candidate_judge import score_chapter_detailed
 
-        gw = self._gw(['{"score": 7.5, "dimensions": {"hook": 8, "pacing": 7,'
-                       ' "character": 11.0, "prose": 6, "junk": 99}, "reason": "ok"}'])
+        gw = self._gw(
+            [
+                '{"score": 7.5, "dimensions": {"hook": 8, "pacing": 7,'
+                ' "character": 11.0, "prose": 6, "junk": 99}, "reason": "ok"}'
+            ]
+        )
         d = score_chapter_detailed(gw, "mid", "目标", "正文" * 500)
         assert d["score"] == 7.5
-        assert d["dimensions"] == {"hook": 8.0, "pacing": 7.0,
-                                   "character": 10.0, "prose": 6.0}  # 截到 10，junk 忽略
+        assert d["dimensions"] == {
+            "hook": 8.0,
+            "pacing": 7.0,
+            "character": 10.0,
+            "prose": 6.0,
+        }  # 截到 10，junk 忽略
         assert d["reason"] == "ok"
 
     def test_missing_score_falls_back_to_dimension_average(self):
@@ -260,8 +277,10 @@ class TestDimensionalScore:
             if "一致性问题" in user:
                 return "修订后：单稿正文。" * 150
             if "本章目标：" in user:  # 评分调用（_SCORE_SYSTEM 的 user 前缀）
-                return ('{"score": 8.5, "dimensions": {"hook": 9, "pacing": 8,'
-                        ' "character": 8.5, "prose": 8}, "reason": "钩子抓人"}')
+                return (
+                    '{"score": 8.5, "dimensions": {"hook": 9, "pacing": 8,'
+                    ' "character": 8.5, "prose": 8}, "reason": "钩子抓人"}'
+                )
             if "章正文：" in user:
                 return "本章摘要。"
             return "[]"
@@ -272,8 +291,12 @@ class TestDimensionalScore:
             outcome = orch.generate_chapter(1, conn, chapter_goal="入门")
             assert outcome.ok, outcome.error
             assert outcome.quality_score == 8.5
-            assert outcome.quality_dimensions == {"hook": 9.0, "pacing": 8.0,
-                                                  "character": 8.5, "prose": 8.0}
+            assert outcome.quality_dimensions == {
+                "hook": 9.0,
+                "pacing": 8.0,
+                "character": 8.5,
+                "prose": 8.0,
+            }
             row = conn.execute(
                 "SELECT detail_json FROM pipeline_run WHERE run_id=?",
                 (outcome.run_id,),
@@ -284,5 +307,9 @@ class TestDimensionalScore:
         assert detail["quality_dimensions"]["hook"] == 9.0
 
         body = client.get(f"/v1/{project}/pipeline/runs/{outcome.run_id}").json()
-        assert body["quality_dimensions"] == {"hook": 9.0, "pacing": 8.0,
-                                              "character": 8.5, "prose": 8.0}
+        assert body["quality_dimensions"] == {
+            "hook": 9.0,
+            "pacing": 8.0,
+            "character": 8.5,
+            "prose": 8.0,
+        }

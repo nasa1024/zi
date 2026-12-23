@@ -3,9 +3,8 @@
 覆盖：JSON 解析与截断抢救、多样性硬判据、degraded 确定性兜底、
 run() 全程不读 ctx.conn、单字段 reroll + avoid、锁定再生成保持锁定字段。
 """
-from __future__ import annotations
 
-import pytest
+from __future__ import annotations
 
 from novelforge.app.models import GENRE_VALUES
 from novelforge.control_plane.budget import BudgetLedger
@@ -13,9 +12,10 @@ from novelforge.control_plane.llm.fake_provider import FakeProvider
 from novelforge.control_plane.llm.gateway import LLMGateway
 from novelforge.control_plane.skill_base import SkillContext
 from novelforge.skills.setting_gen_skill import (
-    SettingGenSkill, _parse_candidates, _fallback_candidate,
+    SettingGenSkill,
+    _fallback_candidate,
+    _parse_candidates,
 )
-
 
 VALID_SETTINGS = """\
 ```settings
@@ -42,12 +42,19 @@ def _gateway(factory=None, responses=None) -> LLMGateway:
 
 def _ctx(gw: LLMGateway, ws: dict) -> SkillContext:
     return SkillContext(
-        project_id="setup", target_chapter=0, mode="human_gate",
-        as_of_chapter=0, budget=gw.ledger, llm=gw, conn=_ConnSpy(), workspace=ws,
+        project_id="setup",
+        target_chapter=0,
+        mode="human_gate",
+        as_of_chapter=0,
+        budget=gw.ledger,
+        llm=gw,
+        conn=_ConnSpy(),
+        workspace=ws,
     )
 
 
 # ── _parse_candidates ──────────────────────────────────────────────────────────
+
 
 class TestParseCandidates:
     def test_happy_array(self):
@@ -103,20 +110,30 @@ class TestParseCandidates:
 
     def test_field_reroll_merges_locked(self):
         """field reroll：只取目标字段，与 locked 合并成完整一条。"""
-        locked = {"genre": "xianxia", "premise": "原设定", "protagonist": "林尘",
-                  "main_conflict": "家族压迫", "power_system": "旧体系"}
+        locked = {
+            "genre": "xianxia",
+            "premise": "原设定",
+            "protagonist": "林尘",
+            "main_conflict": "家族压迫",
+            "power_system": "旧体系",
+        }
         text = """```settings
 [{"power_system":"全新剑道体系"}]
 ```"""
         out = _parse_candidates(text, n=1, field="power_system", locked=locked, avoid=["旧体系"])
         assert isinstance(out, list) and len(out) == 1
         assert out[0]["power_system"] == "全新剑道体系"
-        assert out[0]["protagonist"] == "林尘"          # locked 字段保留
+        assert out[0]["protagonist"] == "林尘"  # locked 字段保留
 
     def test_field_reroll_avoid_rejected(self):
         """field reroll 产出值落在 avoid 中 → 不合格（要求换一个）。"""
-        locked = {"genre": "xianxia", "premise": "p", "protagonist": "林尘",
-                  "main_conflict": "c", "power_system": "旧体系"}
+        locked = {
+            "genre": "xianxia",
+            "premise": "p",
+            "protagonist": "林尘",
+            "main_conflict": "c",
+            "power_system": "旧体系",
+        }
         text = """```settings
 [{"power_system":"旧体系"}]
 ```"""
@@ -133,13 +150,16 @@ class TestParseCandidates:
         }
         text = '```settings\n[{"power_system":"全新剑道体系"}]\n```'
 
-        assert _parse_candidates(
-            text,
-            n=1,
-            field="power_system",
-            locked=locked,
-            content_language="en-US",
-        ) is None
+        assert (
+            _parse_candidates(
+                text,
+                n=1,
+                field="power_system",
+                locked=locked,
+                content_language="en-US",
+            )
+            is None
+        )
 
     def test_english_candidate_rejects_any_cross_language_visible_field(self):
         text = """```settings
@@ -149,12 +169,18 @@ class TestParseCandidates:
 "main_conflict":"Each victory costs her a memory."}]
 ```"""
 
-        assert _parse_candidates(
-            text, n=1, content_language="en-US",
-        ) is None
+        assert (
+            _parse_candidates(
+                text,
+                n=1,
+                content_language="en-US",
+            )
+            is None
+        )
 
 
 # ── _fallback_candidate ──────────────────────────────────────────────────────
+
 
 class TestFallback:
     def test_legal_and_nonempty(self):
@@ -168,6 +194,7 @@ class TestFallback:
 
 
 # ── SettingGenSkill.run ──────────────────────────────────────────────────────
+
 
 class TestRun:
     def test_run_with_valid_provider(self):
@@ -184,7 +211,7 @@ class TestRun:
         """_ConnSpy 任意属性访问都抛错；run 正常完成即证明未碰 conn。"""
         gw = _gateway(factory=lambda messages, model: VALID_SETTINGS)
         ws = {"genre": "xianxia", "n": 3}
-        SettingGenSkill().run(_ctx(gw, ws))   # 不抛 AssertionError 即通过
+        SettingGenSkill().run(_ctx(gw, ws))  # 不抛 AssertionError 即通过
         assert ws["candidates"]
 
     def test_degraded_fallback(self):
@@ -215,11 +242,22 @@ class TestRun:
 
     def test_field_reroll_forces_single(self):
         """给 field 时强制 n=1。"""
-        gw = _gateway(factory=lambda messages, model: '```settings\n[{"power_system":"新体系"}]\n```')
-        ws = {"genre": "xianxia", "n": 3, "field": "power_system",
-              "locked": {"genre": "xianxia", "premise": "p", "protagonist": "甲",
-                         "main_conflict": "c", "power_system": "旧"},
-              "avoid": ["旧"]}
+        gw = _gateway(
+            factory=lambda messages, model: '```settings\n[{"power_system":"新体系"}]\n```'
+        )
+        ws = {
+            "genre": "xianxia",
+            "n": 3,
+            "field": "power_system",
+            "locked": {
+                "genre": "xianxia",
+                "premise": "p",
+                "protagonist": "甲",
+                "main_conflict": "c",
+                "power_system": "旧",
+            },
+            "avoid": ["旧"],
+        }
         SettingGenSkill().run(_ctx(gw, ws))
         assert len(ws["candidates"]) == 1
         assert ws["candidates"][0]["power_system"] == "新体系"
@@ -233,10 +271,18 @@ class TestRun:
 ]
 ```"""
         gw = _gateway(factory=lambda messages, model: payload)
-        ws = {"genre": "xianxia", "n": 2,
-              "locked": {"genre": "xianxia", "protagonist": "林尘", "premise": "x",
-                         "main_conflict": "y", "power_system": "z"},
-              "locked_fields": ["protagonist"]}
+        ws = {
+            "genre": "xianxia",
+            "n": 2,
+            "locked": {
+                "genre": "xianxia",
+                "protagonist": "林尘",
+                "premise": "x",
+                "main_conflict": "y",
+                "power_system": "z",
+            },
+            "locked_fields": ["protagonist"],
+        }
         SettingGenSkill().run(_ctx(gw, ws))
         cands = ws["candidates"]
         assert len(cands) == 2
@@ -251,11 +297,19 @@ class TestRun:
 ]
 ```"""
         gw = _gateway(factory=lambda messages, model: payload)
-        ws = {"genre": "xianxia", "n": 2,
-              "locked": {"genre": "xianxia", "power_system": "祖传剑道", "protagonist": "甲基",
-                         "premise": "p", "main_conflict": "mc"},
-              "locked_fields": ["power_system"]}
+        ws = {
+            "genre": "xianxia",
+            "n": 2,
+            "locked": {
+                "genre": "xianxia",
+                "power_system": "祖传剑道",
+                "protagonist": "甲基",
+                "premise": "p",
+                "main_conflict": "mc",
+            },
+            "locked_fields": ["power_system"],
+        }
         SettingGenSkill().run(_ctx(gw, ws))
         cands = ws["candidates"]
-        assert len(cands) == 2                       # 没被多样性误拒
+        assert len(cands) == 2  # 没被多样性误拒
         assert all(c["power_system"] == "祖传剑道" for c in cands)

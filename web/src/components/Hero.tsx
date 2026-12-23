@@ -2,8 +2,16 @@
 // "⚡ 立即开写" CTA calls onStart; "看它怎么救场 ↓" keeps href="#saga".
 // See SHARED CONTRACT.
 
+import type { CSSProperties } from 'react';
+
 export interface HeroProps {
   onStart: () => void;
+}
+
+type FloatCardStyle = CSSProperties & { '--r': string };
+
+function floatCardStyle(rotation: string): FloatCardStyle {
+  return { '--r': rotation };
 }
 
 export default function Hero({ onStart }: HeroProps) {
@@ -226,25 +234,25 @@ export default function Hero({ onStart }: HeroProps) {
           </svg>
 
           {/* 漂浮设定卡 */}
-          <div className="float-card fc1" style={{ ['--r' as any]: '-5deg' }}>
+          <div className="float-card fc1" style={floatCardStyle('-5deg')}>
             <span className="ic" style={{ background: 'var(--pink)' }}>
               ⚔️
             </span>{' '}
             境界 · 炼气→筑基
           </div>
-          <div className="float-card fc2" style={{ ['--r' as any]: '4deg' }}>
+          <div className="float-card fc2" style={floatCardStyle('4deg')}>
             <span className="ic" style={{ background: 'var(--lime)' }}>
               ✓
             </span>{' '}
             一致性通过
           </div>
-          <div className="float-card fc3" style={{ ['--r' as any]: '6deg' }}>
+          <div className="float-card fc3" style={floatCardStyle('6deg')}>
             <span className="ic" style={{ background: 'var(--orange)' }}>
               🧩
             </span>{' '}
             伏笔 #07 已回收
           </div>
-          <div className="float-card fc4" style={{ ['--r' as any]: '-4deg' }}>
+          <div className="float-card fc4" style={floatCardStyle('-4deg')}>
             <span className="ic" style={{ background: 'var(--blue)', color: '#fff' }}>
               🔥
             </span>{' '}

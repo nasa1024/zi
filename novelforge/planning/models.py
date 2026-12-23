@@ -1,7 +1,8 @@
 """Typed contracts used by planning generators and the Agent decision graph."""
+
 from __future__ import annotations
 
-from typing import Any, Literal, Optional
+from typing import Any, Literal
 
 from pydantic import BaseModel, Field, field_validator, model_validator
 
@@ -32,9 +33,9 @@ class MilestoneDraft(BaseModel):
 
 
 class StoryArcDraft(BaseModel):
-    arc_type: Literal[
-        "main", "character", "mystery", "romance", "foreshadow", "world", "other"
-    ] = "main"
+    arc_type: Literal["main", "character", "mystery", "romance", "foreshadow", "world", "other"] = (
+        "main"
+    )
     title: str
     summary: str
     objective: str | None = None
@@ -67,7 +68,12 @@ class BeatDraft(BaseModel):
     seq: int
     # v22: aftermath = 高潮后的平复/余韵（猫腻"小高潮、平复期和余韵"）
     beat_type: Literal[
-        "setup", "turn", "payoff_beat", "tension_point", "aftermath", "hook",
+        "setup",
+        "turn",
+        "payoff_beat",
+        "tension_point",
+        "aftermath",
+        "hook",
     ]
     summary: str
     value_axis: str | None = None

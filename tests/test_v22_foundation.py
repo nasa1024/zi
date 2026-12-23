@@ -1,4 +1,5 @@
 """v22 foundation: contract fields, extension registry and prompt plumbing."""
+
 from __future__ import annotations
 
 import json
@@ -22,12 +23,23 @@ from novelforge.skills.chapter_draft_skill import _fmt_beats
 
 
 class TestContractFields:
-    @pytest.mark.parametrize("raw,expected", [
-        ("+", "+"), ("Positive", "+"), ("扬", "+"),
-        ("-", "-"), ("负", "-"), ("虐", "-"),
-        ("±", "±"), ("+/-", "±"), ("得失参半", "±"),
-        ("sideways", None), ("", None), (None, None),
-    ])
+    @pytest.mark.parametrize(
+        "raw,expected",
+        [
+            ("+", "+"),
+            ("Positive", "+"),
+            ("扬", "+"),
+            ("-", "-"),
+            ("负", "-"),
+            ("虐", "-"),
+            ("±", "±"),
+            ("+/-", "±"),
+            ("得失参半", "±"),
+            ("sideways", None),
+            ("", None),
+            (None, None),
+        ],
+    )
     def test_polarity(self, raw, expected):
         assert normalize_polarity(raw) == expected
 
@@ -37,13 +49,15 @@ class TestContractFields:
         assert normalize_turning_point("vibes") is None
 
     def test_promise_actions_drop_unusable_items(self):
-        out = normalize_promise_actions([
-            {"label": "血仇", "action": "提醒"},
-            {"promise_id": "fs1", "action": "payoff", "note": "当众"},
-            {"label": "无动作"},
-            {"action": "advance"},
-            "garbage",
-        ])
+        out = normalize_promise_actions(
+            [
+                {"label": "血仇", "action": "提醒"},
+                {"promise_id": "fs1", "action": "payoff", "note": "当众"},
+                {"label": "无动作"},
+                {"action": "advance"},
+                "garbage",
+            ]
+        )
         assert out == [
             {"promise_id": None, "label": "血仇", "action": "remind", "note": None},
             {"promise_id": "fs1", "label": None, "action": "payoff", "note": "当众"},
@@ -57,10 +71,19 @@ class TestContractFields:
 
     def test_models_accept_lenient_values(self):
         plan = ChapterPlanDraft(
-            chapter=3, goal="g", polarity="负", turning_point="揭秘",
+            chapter=3,
+            goal="g",
+            polarity="负",
+            turning_point="揭秘",
             promise_actions=[{"label": "血仇", "action": "推进"}, {"action": "bad"}],
-            beats=[{"seq": 1, "beat_type": "aftermath", "summary": "余韵",
-                    "witnesses": "王长老, 赵师兄"}],
+            beats=[
+                {
+                    "seq": 1,
+                    "beat_type": "aftermath",
+                    "summary": "余韵",
+                    "witnesses": "王长老, 赵师兄",
+                }
+            ],
         )
         assert (plan.polarity, plan.turning_point) == ("-", "revelation")
         assert [a.action for a in plan.promise_actions] == ["advance"]
@@ -74,7 +97,8 @@ class TestContractFields:
 class TestRendering:
     def test_contract_lines(self):
         contract = {
-            "polarity": "+", "turning_point": "action",
+            "polarity": "+",
+            "turning_point": "action",
             "promise_actions": [{"promise_id": "fs1", "label": "血仇", "action": "remind"}],
         }
         assert _contract_turn_lines(contract, "zh")[0].startswith("- 本章转向：+")
@@ -85,7 +109,9 @@ class TestRendering:
         ctx = PlanContext(
             target_chapter=3,
             current_contract={
-                "chapter": 3, "goal": "夺回玉佩", "polarity": "-",
+                "chapter": 3,
+                "goal": "夺回玉佩",
+                "polarity": "-",
                 "promise_actions": [{"label": "血仇", "action": "remind"}],
             },
         )
@@ -95,31 +121,51 @@ class TestRendering:
         assert "Turn direction" in en and "remind: 血仇" in en
 
     def test_fmt_beats_renders_witnesses(self):
-        text = _fmt_beats([
-            {"beat_type": "payoff_beat", "summary": "当众打脸", "value_axis": "轻视→敬畏",
-             "witnesses": ["王长老"]},
-            {"beat_type": "hook", "summary": "黑影", "value_axis": ""},
-        ])
+        text = _fmt_beats(
+            [
+                {
+                    "beat_type": "payoff_beat",
+                    "summary": "当众打脸",
+                    "value_axis": "轻视→敬畏",
+                    "witnesses": ["王长老"],
+                },
+                {"beat_type": "hook", "summary": "黑影", "value_axis": ""},
+            ]
+        )
         assert "(witnesses: 王长老)" in text
         assert "黑影" in text and text.count("witnesses") == 1
 
     def test_fmt_beats_splits_string_witnesses_by_name(self):
         # LLM 常把 witnesses 回成分隔字符串：必须按名字拆，而不是逐字符展开
-        text = _fmt_beats([
-            {"beat_type": "payoff_beat", "summary": "打脸", "value_axis": "x",
-             "witnesses": "王长老、赵师兄"},
-        ])
+        text = _fmt_beats(
+            [
+                {
+                    "beat_type": "payoff_beat",
+                    "summary": "打脸",
+                    "value_axis": "x",
+                    "witnesses": "王长老、赵师兄",
+                },
+            ]
+        )
         assert "(witnesses: 王长老, 赵师兄)" in text
         assert "王, 长" not in text
 
     def test_planner_parse_canonicalizes_string_witnesses(self):
         from novelforge.skills.planner_skill import _parse_beats_strict
 
-        beats = _parse_beats_strict(json.dumps([
-            {"beat_type": "payoff_beat", "summary": "当众打脸",
-             "witnesses": "王长老、赵师兄"},
-            {"beat_type": "hook", "summary": "黑影"},
-        ], ensure_ascii=False))
+        beats = _parse_beats_strict(
+            json.dumps(
+                [
+                    {
+                        "beat_type": "payoff_beat",
+                        "summary": "当众打脸",
+                        "witnesses": "王长老、赵师兄",
+                    },
+                    {"beat_type": "hook", "summary": "黑影"},
+                ],
+                ensure_ascii=False,
+            )
+        )
         assert beats is not None
         assert beats[0]["witnesses"] == ["王长老", "赵师兄"]
         assert "witnesses" not in beats[1]
@@ -153,30 +199,46 @@ class TestExtensionRegistry:
         names = [name for name, _ in extensions.settle_steps()]
         assert "polarity" not in names and "promise_ledger" in names
         extensions.enrich_actuals(None, "", None)
-        assert len(calls) == 1          # 坏模块只尝试导入一次
+        assert len(calls) == 1  # 坏模块只尝试导入一次
 
     def test_issue_normalisation(self, monkeypatch):
         import novelforge.craft.promise_ledger as promise_mod
 
-        monkeypatch.setattr(promise_mod, "craft_checks", lambda _ctx: [
-            {"check": "promise_dormant", "severity": "fatal", "detail": "长线休眠",
-             "repair_scope": "galaxy"},
-            {"check": "empty"},
-            "junk",
-        ], raising=False)
+        monkeypatch.setattr(
+            promise_mod,
+            "craft_checks",
+            lambda _ctx: [
+                {
+                    "check": "promise_dormant",
+                    "severity": "fatal",
+                    "detail": "长线休眠",
+                    "repair_scope": "galaxy",
+                },
+                {"check": "empty"},
+                "junk",
+            ],
+            raising=False,
+        )
         issues = extensions.run_craft_checks(object())
-        assert issues == [{
-            "check": "promise_dormant", "severity": "warn", "detail": "长线休眠",
-            "span": "", "fix": "", "repair_scope": "local",
-            "category": "craft.promise_dormant",
-        }]
+        assert issues == [
+            {
+                "check": "promise_dormant",
+                "severity": "warn",
+                "detail": "长线休眠",
+                "span": "",
+                "fix": "",
+                "repair_scope": "local",
+                "category": "craft.promise_dormant",
+            }
+        ]
 
     def test_briefs_join_non_empty_blocks(self, monkeypatch):
         import novelforge.craft.payoff_reactions as payoff_mod
         import novelforge.craft.promise_ledger as promise_mod
 
-        monkeypatch.setattr(promise_mod, "draft_brief",
-                            lambda *a, **k: "## 承诺提醒\n- 血仇", raising=False)
+        monkeypatch.setattr(
+            promise_mod, "draft_brief", lambda *a, **k: "## 承诺提醒\n- 血仇", raising=False
+        )
         monkeypatch.setattr(payoff_mod, "draft_brief", lambda *a, **k: "  ", raising=False)
         out = extensions.build_draft_briefs(None, 3, {}, language="zh-CN", cfg=None)
         assert out == "## 承诺提醒\n- 血仇"
@@ -189,20 +251,33 @@ class TestExtensionRegistry:
         from novelforge.db.connection import init_db_from_conn
         from novelforge.skills.craft_check_skill import CraftCheckSkill
 
-        monkeypatch.setattr(dem_mod, "craft_checks", lambda _ctx: [
-            {"check": "deus_ex_machina", "severity": "warn", "detail": "天降外挂"},
-        ], raising=False)
+        monkeypatch.setattr(
+            dem_mod,
+            "craft_checks",
+            lambda _ctx: [
+                {"check": "deus_ex_machina", "severity": "warn", "detail": "天降外挂"},
+            ],
+            raising=False,
+        )
         conn = sqlite3.connect(":memory:")
         conn.row_factory = sqlite3.Row
         init_db_from_conn(conn)
         ctx = SkillContext(
-            project_id="p", target_chapter=2, mode="human_gate", as_of_chapter=1,
-            budget=None, llm=None, conn=conn,
-            workspace={"draft_text": "正文", "beats": [
-                {"beat_type": "setup", "summary": "开场", "value_axis": "平静→紧张"},
-                {"beat_type": "aftermath", "summary": "余韵", "value_axis": "紧→松"},
-                {"beat_type": "hook", "summary": "悬念", "value_axis": "悬念↑"},
-            ]},
+            project_id="p",
+            target_chapter=2,
+            mode="human_gate",
+            as_of_chapter=1,
+            budget=None,
+            llm=None,
+            conn=conn,
+            workspace={
+                "draft_text": "正文",
+                "beats": [
+                    {"beat_type": "setup", "summary": "开场", "value_axis": "平静→紧张"},
+                    {"beat_type": "aftermath", "summary": "余韵", "value_axis": "紧→松"},
+                    {"beat_type": "hook", "summary": "悬念", "value_axis": "悬念↑"},
+                ],
+            },
         )
         CraftCheckSkill().run(ctx)
         checks = [(i["check"], i["severity"]) for i in ctx.workspace["craft_issues"]]

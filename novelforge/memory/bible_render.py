@@ -3,6 +3,7 @@
 输出格式：markdown（默认）或 json。
 永不被 LLM 写回（硬原则 2）。
 """
+
 from __future__ import annotations
 
 import json
@@ -33,13 +34,15 @@ def render_bible(
     by_entity: dict[str, list[dict]] = defaultdict(list)
     for r in rows:
         name = r["canonical_name"] or r["subject"] or "全局"
-        by_entity[name].append({
-            "id": r["id"],
-            "fact_type": r["fact_type"],
-            "predicate": r["predicate"],
-            "object": r["object"],
-            "valid_from_chapter": r["valid_from_chapter"],
-        })
+        by_entity[name].append(
+            {
+                "id": r["id"],
+                "fact_type": r["fact_type"],
+                "predicate": r["predicate"],
+                "object": r["object"],
+                "valid_from_chapter": r["valid_from_chapter"],
+            }
+        )
 
     stats = {"facts": len(rows), "as_of_chapter": as_of_chapter, "entities": len(by_entity)}
 
@@ -58,7 +61,8 @@ def render_bible(
         for ft, flist in sorted(by_type.items()):
             lines.append(f"\n### {ft}\n")
             for f in flist:
-                lines.append(f"- **{f['predicate']}**: {f['object']}  "
-                              f"*(ch.{f['valid_from_chapter']})*\n")
+                lines.append(
+                    f"- **{f['predicate']}**: {f['object']}  *(ch.{f['valid_from_chapter']})*\n"
+                )
 
     return "".join(lines), stats

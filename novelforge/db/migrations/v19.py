@@ -4,13 +4,13 @@ v18 databases may have been produced by the earlier conditional memory
 bootstrap.  Re-running the idempotent v18 invariant first repairs those
 databases before adding the candidate provenance column.
 """
+
 from __future__ import annotations
 
 import sqlite3
 
 from . import column_exists, register, table_exists
 from .v18 import migrate_v18
-
 
 _FACT_CANDIDATES_V19 = """
 CREATE TABLE IF NOT EXISTS fact_candidates (
@@ -61,11 +61,9 @@ def migrate_v19(conn: sqlite3.Connection) -> None:
         conn.executescript(_FACT_CANDIDATES_V19)
     elif not column_exists(conn, "fact_candidates", "source_draft_id"):
         conn.execute(
-            "ALTER TABLE fact_candidates ADD COLUMN source_draft_id TEXT"
-            " REFERENCES draft_index(id)"
+            "ALTER TABLE fact_candidates ADD COLUMN source_draft_id TEXT REFERENCES draft_index(id)"
         )
 
     conn.execute(
-        "CREATE INDEX IF NOT EXISTS idx_cand_source_draft"
-        " ON fact_candidates(source_draft_id)"
+        "CREATE INDEX IF NOT EXISTS idx_cand_source_draft ON fact_candidates(source_draft_id)"
     )

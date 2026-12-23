@@ -1,13 +1,13 @@
 """FastAPI 端点共享 Pydantic 模型（§8.2）。"""
+
 from __future__ import annotations
 
-from datetime import datetime
-from typing import Literal, Optional
+from typing import Literal
 
 from pydantic import BaseModel, Field, field_validator
 
-
 # ── 通用 ──────────────────────────────────────────────────────────────────────
+
 
 class ErrorBody(BaseModel):
     code: str
@@ -24,21 +24,34 @@ class ErrorResponse(BaseModel):
 # Compatibility whitelist used by PlotSetting validation.  The user-facing
 # source of truth is GET /v1/catalogs/genres; the frontend must not copy it.
 GENRE_VALUES: tuple[str, ...] = (
-    "xuanhuan", "xianxia", "dushi", "kehuan", "lishi",
-    "wuxia", "yanqing", "xuanyi", "default",
-    "fantasy", "science_fiction", "romance", "mystery", "thriller",
-    "young_adult", "speculative_fiction",
+    "xuanhuan",
+    "xianxia",
+    "dushi",
+    "kehuan",
+    "lishi",
+    "wuxia",
+    "yanqing",
+    "xuanyi",
+    "default",
+    "fantasy",
+    "science_fiction",
+    "romance",
+    "mystery",
+    "thriller",
+    "young_adult",
+    "speculative_fiction",
 )
 GENRE_GENERATABLE: tuple[str, ...] = tuple(g for g in GENRE_VALUES if g != "default")
 
 
 class PlotSetting(BaseModel):
     """单份情节设定（手填或生成的候选；字段均可空便于局部填充）。"""
+
     genre: str = "xuanhuan"
-    premise: str | None = None              # 一句话设定
-    world_setting: str | None = None        # 世界观
-    power_system: str | None = None         # 力量体系名
-    power_ranks: list[str] = Field(default_factory=list)   # 有序阶梯（弱→强）
+    premise: str | None = None  # 一句话设定
+    world_setting: str | None = None  # 世界观
+    power_system: str | None = None  # 力量体系名
+    power_ranks: list[str] = Field(default_factory=list)  # 有序阶梯（弱→强）
     protagonist: str | None = None
     main_conflict: str | None = None
     opening_hook: str | None = None
@@ -69,7 +82,7 @@ class ProjectCreateRequest(WritingSelectionFields):
     genre: str = "xuanhuan"
     power_system: str | None = None
     config_overrides: dict | None = None
-    setting: PlotSetting | None = None      # 新增：最终确认的整套情节设定
+    setting: PlotSetting | None = None  # 新增：最终确认的整套情节设定
 
 
 class ProjectResponse(BaseModel):
@@ -81,8 +94,8 @@ class ProjectResponse(BaseModel):
     chapter_count: int = 0
     canon_fact_count: int = 0
     archived: bool = False
-    power_system: str | None = None         # 回显
-    premise: str | None = None              # 回显
+    power_system: str | None = None  # 回显
+    premise: str | None = None  # 回显
     content_language: str = "zh-CN"
     target_market: str = "cn_web"
     publication_format: str = "web_serial"
@@ -103,20 +116,21 @@ class SettingSuggestRequest(WritingSelectionFields):
     - field 非空 = 只对单字段 reroll（服务端强制 n=1）。
     - avoid = 针对当前生成目标的历史值列表（去重）。
     """
+
     name: str | None = None
     genre: str | None = None
-    hints: str | None = None                # 用户脑洞 / Braindump
-    n: int = Field(default=3, ge=1, le=5)      # 越界由 Pydantic 拒绝（422）
-    locked: PlotSetting | None = None       # 已锁定字段值
+    hints: str | None = None  # 用户脑洞 / Braindump
+    n: int = Field(default=3, ge=1, le=5)  # 越界由 Pydantic 拒绝（422）
+    locked: PlotSetting | None = None  # 已锁定字段值
     locked_fields: list[str] = Field(default_factory=list)  # 显式锁定的 key 集合
-    field: str | None = None                # 单字段 reroll 目标（如 'power_system'）
+    field: str | None = None  # 单字段 reroll 目标（如 'power_system'）
     avoid: list[str] = Field(default_factory=list)  # 该生成目标的历史值，避免重复
 
 
 class SettingSuggestResponse(BaseModel):
     candidates: list[PlotSetting]
-    degraded: bool = False                     # 无 key / 解析失败 → 兜底示例，前端明示
-    tier_used: str | None = None            # generate_validated 实际档位
+    degraded: bool = False  # 无 key / 解析失败 → 兜底示例，前端明示
+    tier_used: str | None = None  # generate_validated 实际档位
 
 
 class WritingProfilePatchRequest(BaseModel):
@@ -136,6 +150,7 @@ class WritingProfilePatchRequest(BaseModel):
 
 
 # ── Capture ───────────────────────────────────────────────────────────────────
+
 
 class ProposalItem(BaseModel):
     op: Literal["add", "update", "deprecate", "retcon"] = "add"
@@ -159,6 +174,7 @@ class CaptureResponse(BaseModel):
 
 
 # ── Recall ────────────────────────────────────────────────────────────────────
+
 
 class RecallRequest(BaseModel):
     entities: list[str] = Field(default_factory=list, max_length=100)
@@ -205,6 +221,7 @@ class RecallResponse(BaseModel):
 
 
 # ── Memory lifecycle / health ─────────────────────────────────────────────────
+
 
 class MemorySettingsPatch(BaseModel):
     enable_l2: bool | None = None
@@ -260,12 +277,14 @@ class MemoryRebuildResponse(BaseModel):
 
 # ── State ─────────────────────────────────────────────────────────────────────
 
+
 class StateQueryRequest(BaseModel):
     as_of_chapter: int
     entity_filter: list[str] | None = None
 
 
 # ── Bible ─────────────────────────────────────────────────────────────────────
+
 
 class BibleRenderResponse(BaseModel):
     content: str
@@ -274,6 +293,7 @@ class BibleRenderResponse(BaseModel):
 
 
 # ── Reviews ───────────────────────────────────────────────────────────────────
+
 
 class ReviewQueueItem(BaseModel):
     candidate_id: str
@@ -316,6 +336,7 @@ class BatchApproveResponse(BaseModel):
 
 # ── Revert ────────────────────────────────────────────────────────────────────
 
+
 class RevertRequest(BaseModel):
     actor: str
     reason: str
@@ -329,6 +350,7 @@ class RevertResponse(BaseModel):
 
 
 # ── Pipeline ──────────────────────────────────────────────────────────────────
+
 
 class PipelineRunRequest(BaseModel):
     chapter_no: int
@@ -365,7 +387,7 @@ class PipelineRunResponse(BaseModel):
     circuit_breaker_tripped: bool = False
     quality_score: float | None = None  # M5-⑦
     quality_dimensions: dict | None = None  # 维度分 {hook,pacing,character,prose}
-    cache_read_tokens: int = 0             # M1-⑥: 前缀缓存命中量
+    cache_read_tokens: int = 0  # M1-⑥: 前缀缓存命中量
     alignment_report: dict | None = None
     recommended_plan_action: Literal["keep", "patch", "replan", "pause"] | None = None
     error: str | None = None
@@ -373,6 +395,7 @@ class PipelineRunResponse(BaseModel):
 
 class PipelineRunRecord(BaseModel):
     """pipeline_run 历史列表条目（不含正文）。"""
+
     run_id: str
     chapter: int
     status: str
@@ -380,22 +403,25 @@ class PipelineRunRecord(BaseModel):
     finished_at: str | None = None
     word_count: int | None = None
     quality_score: float | None = None  # M5-⑦
-    tokens_spent: int | None = None     # 逐章成本（v11）
+    tokens_spent: int | None = None  # 逐章成本（v11）
     usd_spent: float | None = None
-    batch_id: str | None = None         # v22/F6: 多章连写批次；单章流程为 None
+    batch_id: str | None = None  # v22/F6: 多章连写批次；单章流程为 None
 
 
 class PipelineRunDetail(PipelineRunRecord):
     """pipeline_run 详情（含完整正文）。"""
+
     draft_text: str = ""
     candidates: list[CandidateInfo] = Field(default_factory=list)  # M6: 多候选时的全部候选
     winner_index: int | None = None
-    selected_by: str | None = None    # "auto" | "human"
-    patch_stats: dict | None = None   # M7: 补丁式修订统计 {revise|polish: {rounds,patches,applied,failed}}
+    selected_by: str | None = None  # "auto" | "human"
+    patch_stats: dict | None = (
+        None  # M7: 补丁式修订统计 {revise|polish: {rounds,patches,applied,failed}}
+    )
     quality_dimensions: dict | None = None  # 维度分 {hook,pacing,character,prose}
-    state_degraded: bool = False         # P1#11: 结算降级（正文已落袋，世界状态待修复）
-    foreshadow_settle: dict | None = None   # P1#6: 伏笔结算报告
-    plan_reconcile: dict | None = None      # v16: 未来计划完成/延期/偏航对账
+    state_degraded: bool = False  # P1#11: 结算降级（正文已落袋，世界状态待修复）
+    foreshadow_settle: dict | None = None  # P1#6: 伏笔结算报告
+    plan_reconcile: dict | None = None  # v16: 未来计划完成/延期/偏航对账
     alignment_report: dict | None = None
     recommended_plan_action: Literal["keep", "patch", "replan", "pause"] | None = None
     # v22/F4: 质量门结论 {low, reasons, mode, gate_mode, min_score, dimension_min}
@@ -405,6 +431,7 @@ class PipelineRunDetail(PipelineRunRecord):
 
 class CandidateInfo(BaseModel):
     """M6: 单个候选稿（3 选 1 换稿用）。"""
+
     index: int
     draft_text: str
     length: int
@@ -425,15 +452,17 @@ class SelectCandidateRequest(BaseModel):
 
 # ── v22/F6 多章连写（Batch drafting）─────────────────────────────────────────
 
+
 class BatchRunRequest(BaseModel):
     """一次长输出调用起草连续多章，再逐章校验提交（非长输出模型退化为逐章顺序写）。"""
-    start_chapter: int | None = Field(default=None, ge=1)   # 缺省 = 下一章
+
+    start_chapter: int | None = Field(default=None, ge=1)  # 缺省 = 下一章
     chapters: int | None = Field(default=None, ge=1, le=30)  # 缺省 = cfg.batch.max_chapters
     chapter_goals: dict[str, str] = Field(default_factory=dict)  # {章号: 目标}；缺省逐章自动拼装
     interaction_mode: Literal["guided", "copilot", "autonomous"] | None = None
     # 与 PipelineRunRequest 同义的逐章设置（复用 _make_cfg）
     mode: Literal["human_gate", "auto_promote", "hybrid"] | None = None
-    budget_max_tokens: int | None = None    # 单章预算；连写调用按章数放大
+    budget_max_tokens: int | None = None  # 单章预算；连写调用按章数放大
     budget_max_usd: float | None = None
     n_candidates: int | None = Field(default=None, ge=1, le=3)  # 仅顺序模式生效
     quality_check: bool | None = None
@@ -445,9 +474,9 @@ class BatchChapterResult(BaseModel):
     run_id: str | None = None
     batch_id: str | None = None
     issues: int = 0
-    blocks: int = 0               # 修订后仍残留的 hard block
+    blocks: int = 0  # 修订后仍残留的 hard block
     quality_score: float | None = None
-    tokens: int = 0               # 本章流水线 + 摊入的连写调用成本
+    tokens: int = 0  # 本章流水线 + 摊入的连写调用成本
     usd: float = 0.0
     state_degraded: bool = False
     error: str | None = None
@@ -460,7 +489,7 @@ class BatchDiscardedChapter(BaseModel):
 
 
 class BatchRunResponse(BaseModel):
-    batch_id: str | None = None       # 首个 draft_batches 行；顺序模式为 None
+    batch_id: str | None = None  # 首个 draft_batches 行；顺序模式为 None
     batch_ids: list[str] = Field(default_factory=list)
     mode: Literal["batch", "sequential"]
     status: Literal["completed", "partial", "failed", "canceled"]
@@ -480,11 +509,11 @@ class BatchRunResponse(BaseModel):
 class DraftBatchChapterInfo(BaseModel):
     chapter: int
     seq: int
-    status: str                          # pending | accepted | rejected | discarded
+    status: str  # pending | accepted | rejected | discarded
     run_id: str | None = None
     reason: str | None = None
-    length: int = 0                      # 正文字符数（len）
-    draft_text: str | None = None     # 仅 include_text=true 时返回
+    length: int = 0  # 正文字符数（len）
+    draft_text: str | None = None  # 仅 include_text=true 时返回
     updated_at: str | None = None
 
 
@@ -492,7 +521,7 @@ class DraftBatchInfo(BaseModel):
     batch_id: str
     start_chapter: int
     end_chapter: int
-    status: str                          # running | completed | partial | failed | canceled
+    status: str  # running | completed | partial | failed | canceled
     origin: str
     model_id: str | None = None
     tokens_spent: int = 0
@@ -500,7 +529,7 @@ class DraftBatchInfo(BaseModel):
     created_at: str
     updated_at: str | None = None
     detail: dict = Field(default_factory=dict)
-    counts: dict[str, int] = Field(default_factory=dict)   # 各状态章数
+    counts: dict[str, int] = Field(default_factory=dict)  # 各状态章数
 
 
 class DraftBatchDetail(DraftBatchInfo):
@@ -509,18 +538,19 @@ class DraftBatchDetail(DraftBatchInfo):
 
 # ── Pipeline stats（M6: 质量趋势看板）─────────────────────────────────────────
 
+
 class ChapterStat(BaseModel):
     chapter: int
     word_count: int | None = None
     quality_score: float | None = None
     finished_at: str | None = None
-    tokens_spent: int | None = None   # 逐章成本（v11）
+    tokens_spent: int | None = None  # 逐章成本（v11）
     usd_spent: float | None = None
-    payoff_closed: bool = False          # P1#10: 本章有确定性爽点闭环证据
+    payoff_closed: bool = False  # P1#10: 本章有确定性爽点闭环证据
     # v22/F4：分维度质量门结论（None=未评分）+ 未过线项（如 "hook 4<5"）
     quality_low: bool | None = None
     quality_gate_reasons: list[str] = Field(default_factory=list)
-    judge_disagreement: bool | None = None   # v22/F4：评委正反两序胜者不一致（None=未做两序校验）
+    judge_disagreement: bool | None = None  # v22/F4：评委正反两序胜者不一致（None=未做两序校验）
 
 
 class PipelineStats(BaseModel):
@@ -529,43 +559,46 @@ class PipelineStats(BaseModel):
     连写 50 章时「第几章开始崩」一眼可见——ConStory 实证错误高发于中段，
     分数趋势是最直接的监控信号。
     """
+
     series: list[ChapterStat] = Field(default_factory=list)
     chapters_completed: int = 0
     total_words: int = 0
     avg_quality_score: float | None = None
-    low_quality_count: int = 0      # 未过质量门的章数（v22/F4：分维度下限；无维度分时 < min_score）
+    low_quality_count: int = 0  # 未过质量门的章数（v22/F4：分维度下限；无维度分时 < min_score）
     min_score_threshold: float = 6.0
-    total_tokens_spent: int = 0     # 成本曲线汇总（v11；旧数据无成本列时为 0）
+    total_tokens_spent: int = 0  # 成本曲线汇总（v11；旧数据无成本列时为 0）
     total_usd_spent: float = 0.0
-    payoff_loop_rate: float | None = None   # P1#10: 闭环章/完成章（≥0.7 高 0.5-0.7 中 <0.5 低）
+    payoff_loop_rate: float | None = None  # P1#10: 闭环章/完成章（≥0.7 高 0.5-0.7 中 <0.5 低）
     # v22/F4：评委去偏看板（LongJudgeBench：换序改判率 10.6%–78.7%）
-    judge_runs: int = 0                        # 做过正反两序校验的章数
-    judge_disagreements: int = 0               # 两序胜者不一致 → 确定性回落的章数
+    judge_runs: int = 0  # 做过正反两序校验的章数
+    judge_disagreements: int = 0  # 两序胜者不一致 → 确定性回落的章数
     judge_disagreement_rate: float | None = None
 
 
 # ── Foreshadow health（M5-⑧ 伏笔回收健康度，inkos hookAgenda 思路）────────────
 
+
 class ForeshadowHealth(BaseModel):
-    open_count: int = 0          # 未回收（planted/reinforced/misled/overdue）
+    open_count: int = 0  # 未回收（planted/reinforced/misled/overdue）
     overdue_count: int = 0
-    oldest_overdue_chapter: int | None = None   # 最早到期且仍未回收的章号
+    oldest_overdue_chapter: int | None = None  # 最早到期且仍未回收的章号
     due_soon: list[dict] = Field(default_factory=list)  # 3 章内到期 [{label, due_chapter}]
-    status: str = "green"        # green(无逾期) / yellow(≤2) / red(>2)
-    dormant_count: int = 0       # v22/F1: 下一章时已休眠的读者可见长/短线承诺数
+    status: str = "green"  # green(无逾期) / yellow(≤2) / red(>2)
+    dormant_count: int = 0  # v22/F1: 下一章时已休眠的读者可见长/短线承诺数
 
 
 # ── Pacing（v22/F3 极性序列与抑扬上限）──────────────────────────────────────────
+
 
 class PacingCursorView(BaseModel):
     chapters_since_big_payoff: int = 0
     kchars_since_small_payoff: float = 0.0
     buildup: int = 0
     recent_high_streak: int = 0
-    low_streak: int = 0                    # 连续低谷（转向 -）章数
-    polarity_streak: int = 0               # 与 last_polarity 同向的连续章数
+    low_streak: int = 0  # 连续低谷（转向 -）章数
+    polarity_streak: int = 0  # 与 last_polarity 同向的连续章数
     last_polarity: Literal["+", "-", "±"] | None = None
-    needs_turn: bool = False               # 连续低谷已达上限：下一章必须安排转机
+    needs_turn: bool = False  # 连续低谷已达上限：下一章必须安排转机
     needs_cooldown: bool = False
     needs_small_payoff: bool = False
     needs_big_payoff: bool = False
@@ -573,25 +606,26 @@ class PacingCursorView(BaseModel):
 
 class PacingChapterView(BaseModel):
     chapter: int
-    tension_level: int                     # 1 平缓 … 4 大爽点 / 5 大高潮
-    pace: str | None = None             # slow / steady / fast / climax
+    tension_level: int  # 1 平缓 … 4 大爽点 / 5 大高潮
+    pace: str | None = None  # slow / steady / fast / climax
     polarity: Literal["+", "-", "±"] | None = None
     turning_point: Literal["action", "revelation"] | None = None
-    detail: dict = Field(default_factory=dict)   # notes JSON（来源 / beat 类型 / 是否余韵）
+    detail: dict = Field(default_factory=dict)  # notes JSON（来源 / beat 类型 / 是否余韵）
 
 
 class PacingOverview(BaseModel):
     cursor: PacingCursorView
-    chapters: list[PacingChapterView] = Field(default_factory=list)   # 最近 20 章，按章号升序
+    chapters: list[PacingChapterView] = Field(default_factory=list)  # 最近 20 章，按章号升序
     max_same_polarity_streak: int = 3
     max_low_streak: int = 3
 
 
 # ── Volume plan（M4-④ 卷级批量预规划）─────────────────────────────────────────
 
+
 class VolumePlanRequest(BaseModel):
-    from_chapter: int | None = None   # 缺省 = max(卷起始章, 已完成最大章+1)
-    to_chapter: int | None = None     # 缺省 = min(卷末章, from+9)；单次 ≤10 章（长输出模型 ≤30 章）
+    from_chapter: int | None = None  # 缺省 = max(卷起始章, 已完成最大章+1)
+    to_chapter: int | None = None  # 缺省 = min(卷末章, from+9)；单次 ≤10 章（长输出模型 ≤30 章）
 
 
 class PlannedBeat(BaseModel):
@@ -601,7 +635,7 @@ class PlannedBeat(BaseModel):
     value_axis: str | None = None
     arc_id: str | None = None
     constraint_level: Literal["soft", "hard"] = "soft"
-    witnesses: list[str] = Field(default_factory=list)   # v22/F5
+    witnesses: list[str] = Field(default_factory=list)  # v22/F5
 
 
 class ChapterCardModel(BaseModel):
@@ -671,6 +705,7 @@ class NextChapterSuggestion(BaseModel):
     suggested_goal 由章节卡 / 上一章钩子 / 卷大纲 / 待回收伏笔 / 已计划节拍拼装，
     sources 标注每段建议的来源，便于前端展示依据。
     """
+
     next_chapter: int
     last_completed_chapter: int = 0
     suggested_goal: str = ""
@@ -678,6 +713,7 @@ class NextChapterSuggestion(BaseModel):
 
 
 # ── Check ─────────────────────────────────────────────────────────────────────
+
 
 class CheckRequest(BaseModel):
     draft_text: str
@@ -688,6 +724,7 @@ class CheckRequest(BaseModel):
 
 # ── Autopilot ─────────────────────────────────────────────────────────────────
 
+
 class AutopilotStartRequest(BaseModel):
     from_chapter: int
     to_chapter: int
@@ -695,8 +732,8 @@ class AutopilotStartRequest(BaseModel):
     mode: Literal["auto_promote", "hybrid"] = "auto_promote"
     budget_max_tokens_per_chapter: int | None = None
     budget_max_usd_per_chapter: float | None = None
-    budget_session_max_tokens: int | None = None   # E4: 会话级跨章 token 封顶
-    budget_session_max_usd: float | None = None    # E4: 会话级跨章 USD 封顶
+    budget_session_max_tokens: int | None = None  # E4: 会话级跨章 token 封顶
+    budget_session_max_usd: float | None = None  # E4: 会话级跨章 USD 封顶
     auto_degrade_after_consecutive_issues: int = 2  # 连续 N 章有 hard issue → 降级
     # P0#1: auto_promote 连续失败自动降级为 human_gate 时暂停挂机（status='paused'，
     # 可 resume）；False = 旧行为（转 human_gate 后继续连写）
@@ -733,6 +770,7 @@ class AutopilotDegradeRequest(BaseModel):
 
 # ── Seed ──────────────────────────────────────────────────────────────────────
 
+
 class SeedProposal(BaseModel):
     op: Literal["add", "update", "deprecate", "retcon"] = "add"
     fact_type: str
@@ -744,6 +782,7 @@ class SeedProposal(BaseModel):
 
 class SeedRequest(BaseModel):
     """Bible seed：批量录入世界观 facts 进 staging，可选自动批准低风险条目。"""
+
     proposals: list[SeedProposal]
     auto_approve_low_risk: bool = False
     actor: str = "seed"
@@ -756,6 +795,7 @@ class SeedResponse(BaseModel):
 
 
 # ── Volumes ───────────────────────────────────────────────────────────────────
+
 
 class VolumeCreateRequest(BaseModel):
     volume_no: int = Field(..., ge=1)
@@ -794,6 +834,7 @@ class VolumeResponse(BaseModel):
 
 # ── Setting → Volume 向导（POST-v15 P2#6）────────────────────────────────────
 
+
 class VolumeWizardRequest(BaseModel):
     """从项目锁定的情节设定一键生成首卷大纲 + 前几章细纲。
 
@@ -801,19 +842,21 @@ class VolumeWizardRequest(BaseModel):
     生成卷 title/synopsis/objective/KRs 并建卷，随后复用卷规划管线预填
     chapter_cards + beats——「设定即细纲」。
     """
-    volume_span: int = Field(default=20, ge=5, le=200)   # 本卷章数
-    plan_chapters: int = Field(default=5, ge=1, le=10)   # 预填细纲的章数
-    hints: str | None = None                          # 额外方向提示
+
+    volume_span: int = Field(default=20, ge=5, le=200)  # 本卷章数
+    plan_chapters: int = Field(default=5, ge=1, le=10)  # 预填细纲的章数
+    hints: str | None = None  # 额外方向提示
 
 
 class VolumeWizardResponse(BaseModel):
     volume: VolumeResponse
     plan: VolumePlanResponse | None = None
     tier_used: str | None = None
-    degraded: bool = False          # 无 key / 解析失败 → 确定性兜底大纲
+    degraded: bool = False  # 无 key / 解析失败 → 确定性兜底大纲
 
 
 # ── Branches ──────────────────────────────────────────────────────────────────
+
 
 class BranchCreateRequest(BaseModel):
     branch_name: str = Field(..., min_length=1)
@@ -839,6 +882,7 @@ class BranchResponse(BaseModel):
 
 # ── Cold Start ────────────────────────────────────────────────────────────────
 
+
 class ColdStartChapter(BaseModel):
     chapter_no: int = Field(..., ge=1)
     text: str = Field(..., min_length=1)
@@ -846,6 +890,7 @@ class ColdStartChapter(BaseModel):
 
 class ColdStartRequest(BaseModel):
     """从已有正文中反向抽取 fact_candidates（全部进 staging，永不自动 canon）。"""
+
     chapters: list[ColdStartChapter] = Field(..., min_length=1)
     actor: str = "cold_start"
 
@@ -862,9 +907,10 @@ class ColdStartImportRequest(BaseModel):
     full_text 与 chapters 二选一：full_text 自动按「第N章」切章；
     dry_run=True 只返回切章预览，不启动抽取。
     """
+
     full_text: str | None = None
     chapters: list[ColdStartChapter] | None = None
-    auto_promote_low_risk: bool = False        # 低风险条目由程序直接晋升 canon
+    auto_promote_low_risk: bool = False  # 低风险条目由程序直接晋升 canon
     max_concurrency: int = Field(default=4, ge=1, le=8)
     dry_run: bool = False
     actor: str = "cold_start"
@@ -872,13 +918,13 @@ class ColdStartImportRequest(BaseModel):
 
 class ColdStartSplitPreview(BaseModel):
     chapters_total: int
-    chapters: list[dict]                       # [{chapter_no, title, chars}]
+    chapters: list[dict]  # [{chapter_no, title, chars}]
 
 
 class ColdStartJobInfo(BaseModel):
     job_id: str
     project_id: str
-    status: str                                # running / completed / error
+    status: str  # running / completed / error
     chapters_total: int
     chapters_done: int
     proposals_extracted: int = 0
@@ -894,12 +940,13 @@ class ColdStartJobInfo(BaseModel):
 
 # ── 三层摘要看板（POST-v15 P2#7）──────────────────────────────────────────────
 
+
 class SummaryChapterItem(BaseModel):
     chapter: int
     summary: str
     volume_no: int | None = None
-    title: str | None = None           # chapter_cards.title（有细纲时）
-    word_count: int | None = None      # draft_index 最新修订字数
+    title: str | None = None  # chapter_cards.title（有细纲时）
+    word_count: int | None = None  # draft_index 最新修订字数
     created_at: str | None = None
 
 
@@ -914,6 +961,7 @@ class SummaryVolumeItem(BaseModel):
 
 class SummaryBoardResponse(BaseModel):
     """全书至此的三层摘要：章摘要 → 卷滚动摘要 → 全局梗概（meta_kv）。"""
+
     global_synopsis: str | None = None
     volumes: list[SummaryVolumeItem] = Field(default_factory=list)
     chapters: list[SummaryChapterItem] = Field(default_factory=list)
@@ -933,9 +981,12 @@ class GlobalSynopsisUpdateRequest(BaseModel):
 
 # ── Consistency Exemptions ────────────────────────────────────────────────────
 
+
 class ExemptionCreateRequest(BaseModel):
     scope: Literal["fact", "entity", "chapter", "global"] = "fact"
-    scope_ref: str = Field(..., description="scope 对应的引用 ID（fact_id / entity_id / chapter_no / '*'）")
+    scope_ref: str = Field(
+        ..., description="scope 对应的引用 ID（fact_id / entity_id / chapter_no / '*'）"
+    )
     exempt_tag: str = Field(..., description="豁免标签，如 'power_decrease' / 'timeline_jump'")
     rule_codes: list[str] | None = None
     reason: str = Field(..., min_length=1)
@@ -959,6 +1010,7 @@ class ExemptionResponse(BaseModel):
 
 # ── Foreshadow ────────────────────────────────────────────────────────────────
 
+
 class ForeshadowCreateRequest(BaseModel):
     label: str = Field(..., min_length=1)
     description: str = Field(..., min_length=1)
@@ -967,11 +1019,11 @@ class ForeshadowCreateRequest(BaseModel):
     related_entity_id: str | None = None
     importance: int = Field(3, ge=1, le=5)
     # v22/F1 读者承诺账本
-    promise_kind: str | None = Field(None, max_length=40)   # 推荐词表见 craft.promise_ledger
+    promise_kind: str | None = Field(None, max_length=40)  # 推荐词表见 craft.promise_ledger
     line_type: Literal["long", "short", "micro"] = "long"
     visibility: Literal["reader", "hidden"] = "reader"
-    parent_id: str | None = None          # 嵌套的外层承诺（后开先关）
-    remind_every: int | None = Field(None, ge=1, le=1000)   # 提醒周期（章）；空=按线型默认
+    parent_id: str | None = None  # 嵌套的外层承诺（后开先关）
+    remind_every: int | None = Field(None, ge=1, le=1000)  # 提醒周期（章）；空=按线型默认
 
 
 class ForeshadowUpdateRequest(BaseModel):
@@ -1014,18 +1066,20 @@ class ForeshadowResponse(BaseModel):
 
 class ForeshadowDormantResponse(ForeshadowResponse):
     """v22/F1: a dormant reader promise (``GET /foreshadow/dormant``)."""
-    last_touch_chapter: int              # max(埋设, 最近提及, 最近推进)
+
+    last_touch_chapter: int  # max(埋设, 最近提及, 最近推进)
     chapters_since_touch: int
-    effective_remind_every: int          # 显式 remind_every 或按线型的默认值
-    dormant_after: int                   # 超过此章数未触及即休眠
+    effective_remind_every: int  # 显式 remind_every 或按线型的默认值
+    dormant_after: int  # 超过此章数未触及即休眠
 
 
 # ── Style anchors（P1#9 文风锚点 few-shot）────────────────────────────────────
 
+
 class StyleAnchorCreate(BaseModel):
     emotion: str = Field(min_length=1, max_length=50)
     title: str | None = Field(default=None, max_length=200)
-    content: str = Field(min_length=50, max_length=2000)   # 300-500 字最佳，硬限 50-2000
+    content: str = Field(min_length=50, max_length=2000)  # 300-500 字最佳，硬限 50-2000
     language: Literal["zh-CN", "en-US", "en-GB"] = "zh-CN"
     source_type: Literal["user", "official", "licensed", "legacy"] = "user"
     source_note: str | None = Field(default=None, max_length=500)
@@ -1060,6 +1114,7 @@ class StyleAnchorResponse(BaseModel):
 
 
 # ── Sessions / Turns / SSE ────────────────────────────────────────────────────
+
 
 class SessionCreateRequest(BaseModel):
     client: Literal["cli", "web", "chat", "api"] = "api"
@@ -1113,6 +1168,7 @@ class TurnEventItem(BaseModel):
 
 
 # ── Choice-driven Author Agent (v16) ─────────────────────────────────────────
+
 
 class AgentStartRequest(BaseModel):
     interaction_mode: Literal["guided", "copilot", "autonomous"] = "guided"

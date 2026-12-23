@@ -4,10 +4,10 @@ The legacy Chinese pipeline treats Python code points as its content unit.  We
 keep that behaviour for compatibility while giving English projects a real
 Unicode-aware word count (contractions and hyphenated compounds count once).
 """
+
 from __future__ import annotations
 
 import re
-
 
 # ``[^\W\d_]`` is a Unicode letter without depending on a third-party regex
 # package.  Apostrophes inside contractions and hyphens inside compounds stay
@@ -22,18 +22,79 @@ _LATIN_RE = re.compile(r"[A-Za-zÀ-ÖØ-öø-ÿĀ-ž]")
 _CJK_RE = re.compile(r"[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]")
 _OTHER_LETTER_RE = re.compile(r"[^\W\d_]", re.UNICODE)
 _ENGLISH_MARKERS = {
-    "a", "an", "and", "are", "as", "at", "be", "but", "by", "for", "from",
-    "had", "has", "he", "her", "his", "i", "in", "is", "it", "not", "of",
-    "on", "or", "she", "that", "the", "their", "they", "this", "to", "was",
-    "we", "were", "with", "you",
+    "a",
+    "an",
+    "and",
+    "are",
+    "as",
+    "at",
+    "be",
+    "but",
+    "by",
+    "for",
+    "from",
+    "had",
+    "has",
+    "he",
+    "her",
+    "his",
+    "i",
+    "in",
+    "is",
+    "it",
+    "not",
+    "of",
+    "on",
+    "or",
+    "she",
+    "that",
+    "the",
+    "their",
+    "they",
+    "this",
+    "to",
+    "was",
+    "we",
+    "were",
+    "with",
+    "you",
 }
 _OTHER_LATIN_MARKERS = {
     # High-frequency Spanish/French/German function words.  They are used only
     # as a strong negative signal (three or more), never to identify a locale.
-    "avec", "dans", "das", "del", "der", "des", "die", "du", "el", "elle", "est",
-    "et", "hacia", "la", "las", "le", "les", "los", "mais", "nicht", "para",
-    "pero", "por", "pour", "que", "qui", "seine", "un", "una", "une", "und",
-    "von", "zur",
+    "avec",
+    "dans",
+    "das",
+    "del",
+    "der",
+    "des",
+    "die",
+    "du",
+    "el",
+    "elle",
+    "est",
+    "et",
+    "hacia",
+    "la",
+    "las",
+    "le",
+    "les",
+    "los",
+    "mais",
+    "nicht",
+    "para",
+    "pero",
+    "por",
+    "pour",
+    "que",
+    "qui",
+    "seine",
+    "un",
+    "una",
+    "une",
+    "und",
+    "von",
+    "zur",
 }
 
 
