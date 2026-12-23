@@ -27,6 +27,7 @@ export default function Saga() {
 
   return (
     <section className="saga" id="saga">
+      <h2 className="sr-only">三幕创作叙事：从混乱到和谐</h2>
       <div className="saga-track" ref={trackRef}>
         <div className="saga-sticky">
           <div className="saga-progress">
@@ -64,7 +65,7 @@ export default function Saga() {
             <div className="saga-vis">
               {/* 场景0：焦头烂额的作者 */}
               <div className={`saga-scene-vis${curScene === 0 ? ' on' : ''}`} data-n="0">
-                <svg viewBox="0 0 420 360" fill="none">
+                <svg viewBox="0 0 420 360" fill="none" aria-hidden="true" focusable="false">
                   {/* 散乱矛盾纸张 */}
                   <g stroke="#181624" strokeWidth="3">
                     <rect x="20" y="40" width="74" height="54" rx="6" fill="#FF6A2C" transform="rotate(-14 57 67)" />
@@ -99,7 +100,7 @@ export default function Saga() {
               </div>
               {/* 场景1：引擎接管 */}
               <div className={`saga-scene-vis${curScene === 1 ? ' on' : ''}`} data-n="1">
-                <svg viewBox="0 0 420 360" fill="none">
+                <svg viewBox="0 0 420 360" fill="none" aria-hidden="true" focusable="false">
                   {/* 收纳整齐的账本 */}
                   <g stroke="#181624" strokeWidth="3.5">
                     <rect x="250" y="70" width="140" height="210" rx="14" fill="#FBF1E3" />
@@ -139,7 +140,7 @@ export default function Saga() {
               </div>
               {/* 场景2：读者追更 */}
               <div className={`saga-scene-vis${curScene === 2 ? ' on' : ''}`} data-n="2">
-                <svg viewBox="0 0 420 360" fill="none">
+                <svg viewBox="0 0 420 360" fill="none" aria-hidden="true" focusable="false">
                   <ellipse cx="210" cy="334" rx="170" ry="16" fill="#181624" opacity=".1" />
                   {/* 读者1 */}
                   <g>
