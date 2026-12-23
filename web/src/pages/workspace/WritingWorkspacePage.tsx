@@ -31,8 +31,13 @@ import AccessibleModal, {
   AccessibleModalTitle,
 } from '../../components/ui/AccessibleModal';
 import StorySpine from '../../components/workspace/StorySpine';
+import WorkspaceErrorState from '../../components/workspace/WorkspaceErrorState';
+import { resolveWorkspaceViewState } from '../../components/workspace/workspaceLoadState';
 import { useWorkspaceOutlet } from '../../components/workspace/WorkspaceShell';
 import { sessionStatusLabel, userFacingError } from '../../utils/uiText';
+
+export const INITIAL_WRITING_SAVE_MESSAGE = '正在同步章节状态…';
+export const FAILED_WRITING_SAVE_MESSAGE = '章节加载失败，尚未与服务端同步';
 
 const EMPTY_MAP: StoryMap = { plan: null, arcs: [], volumes: [], chapters: [] };
 
@@ -128,12 +133,62 @@ function mapCards(cards: ChapterCard[]): StoryMapChapter[] {
   }));
 }
 
+export interface WritingWorkspaceMainBodyProps {
+  chapter: number;
+  loading: boolean;
+  hasLoaded: boolean;
+  loadError: string | null;
+  actionError: string | null;
+  onRetry: () => void;
+  editor: JSX.Element;
+  candidates: JSX.Element;
+}
+
+export function WritingWorkspaceMainBody({
+  chapter,
+  loading,
+  hasLoaded,
+  loadError,
+  actionError,
+  onRetry,
+  editor,
+  candidates,
+}: WritingWorkspaceMainBodyProps): JSX.Element {
+  const viewState = resolveWorkspaceViewState({ loading, hasLoaded, loadError });
+  const inlineError = actionError ?? (hasLoaded ? loadError : null);
+
+  if (viewState === 'loading') {
+    return <div className="workspace-loading"><span className="nf-spin" /> 正在铺开第 {chapter} 章稿纸…</div>;
+  }
+
+  if (viewState === 'error' && loadError) {
+    return (
+      <WorkspaceErrorState
+        title={`第 ${chapter} 章暂时无法打开`}
+        message={loadError}
+        retrying={loading}
+        onRetry={onRetry}
+        showStudioLink
+      />
+    );
+  }
+
+  return (
+    <>
+      {inlineError && <div className="workspace-banner" role="alert">{inlineError}</div>}
+      {editor}
+      {candidates}
+    </>
+  );
+}
+
 export default function WritingWorkspacePage(): JSX.Element {
   const { project } = useWorkspaceOutlet();
   const { chapter: chapterParam = '1' } = useParams();
   const navigate = useNavigate();
   const location = useLocation();
   const chapter = Math.max(1, Number.parseInt(chapterParam, 10) || 1);
+  const chapterKey = `${project.project_id}:${chapter}`;
   const editorRef = useRef<HTMLTextAreaElement>(null);
   const generationAbortRef = useRef<AbortController | null>(null);
   const knownRunIdsRef = useRef<Set<string>>(new Set());
@@ -149,10 +204,13 @@ export default function WritingWorkspacePage(): JSX.Element {
   const [draft, setDraft] = useState<ChapterDraft | null>(null);
   const [text, setText] = useState('');
   const [dirty, setDirty] = useState(false);
+  const [loadedKey, setLoadedKey] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
-  const [saveMessage, setSaveMessage] = useState('正文已与服务端同步');
+  const [saveMessage, setSaveMessage] = useState(INITIAL_WRITING_SAVE_MESSAGE);
+  const hasLoaded = loadedKey === chapterKey;
   const [generating, setGenerating] = useState(false);
   const [awaitingGenerationSettlement, setAwaitingGenerationSettlement] = useState(false);
   const [generationFinished, setGenerationFinished] = useState(false);
@@ -167,7 +225,6 @@ export default function WritingWorkspacePage(): JSX.Element {
 
   const load = useCallback(async (): Promise<boolean> => {
     setLoading(true);
-    setError(null);
     setRunDetail(null);
     try {
       const [map, chapterCards, serverDraft, serverContract, report, planVersions, runs] = await Promise.all([
@@ -236,6 +293,8 @@ export default function WritingWorkspacePage(): JSX.Element {
       setAlignment(report);
       setVersions(planVersions ?? []);
       setDirty(false);
+      setLoadError(null);
+      setLoadedKey(chapterKey);
       setSaveMessage(
         activeRun
           ? '已恢复后台生成对账；本章暂不可重复运行'
@@ -246,15 +305,21 @@ export default function WritingWorkspacePage(): JSX.Element {
               : '尚无正文修订；先生成候选再编辑保存',
       );
       return true;
-    } catch (loadError) {
-      setError(errorMessage(loadError, '写作工作区加载失败'));
+    } catch (err) {
+      setLoadError(errorMessage(err, '写作工作区加载失败，请稍后重试。'));
+      setSaveMessage(FAILED_WRITING_SAVE_MESSAGE);
       return false;
     } finally {
       setLoading(false);
     }
-  }, [chapter, project.project_id]);
+  }, [chapter, chapterKey, project.project_id]);
 
-  useEffect(() => { void load(); }, [load]);
+  useEffect(() => {
+    setLoadError(null);
+    setActionError(null);
+    setSaveMessage(INITIAL_WRITING_SAVE_MESSAGE);
+    void load();
+  }, [load]);
 
   useEffect(() => {
     if (location.hash === '#proofread' || location.hash === '#continue') {
@@ -303,12 +368,12 @@ export default function WritingWorkspacePage(): JSX.Element {
   const save = async (): Promise<void> => {
     if (!dirty || saving) return;
     if (!revisionId) {
-      setError('当前正文还没有可用于安全保存的修订版本。请先生成候选，或刷新页面同步最新修订后再保存。');
+      setActionError('当前正文还没有可用于安全保存的修订版本。请先生成候选，或刷新页面同步最新修订后再保存。');
       setSaveMessage('缺少修订版本，未发送保存请求');
       return;
     }
     setSaving(true);
-    setError(null);
+    setActionError(null);
     try {
       const saved = await api.updateChapterDraft(project.project_id, chapter, {
         draft_text: text,
@@ -343,7 +408,7 @@ export default function WritingWorkspacePage(): JSX.Element {
           hint += ' 最新修订版本同步失败，请刷新页面。';
         }
       }
-      setError(hint);
+      setActionError(hint);
       setSaveMessage('保存失败，正文仍保留在当前页面');
     } finally {
       setSaving(false);
@@ -607,11 +672,14 @@ export default function WritingWorkspacePage(): JSX.Element {
       />
 
       <div className="writing-center">
-        {error && <div className="workspace-banner" role="alert">{error}</div>}
-        {loading ? (
-          <div className="workspace-loading"><span className="nf-spin" /> 正在铺开第 {chapter} 章稿纸…</div>
-        ) : (
-          <>
+        <WritingWorkspaceMainBody
+          chapter={chapter}
+          loading={loading}
+          hasLoaded={hasLoaded}
+          loadError={loadError}
+          actionError={actionError}
+          onRetry={() => { void load(); }}
+          editor={(
             <ChapterEditor
               chapter={chapter}
               title={title}
@@ -636,6 +704,8 @@ export default function WritingWorkspacePage(): JSX.Element {
               onSave={() => void save()}
               onGenerate={() => void generate()}
             />
+          )}
+          candidates={(
             <CandidateProofs
               detail={runDetail}
               contentLanguage={project.content_language}
@@ -643,8 +713,8 @@ export default function WritingWorkspacePage(): JSX.Element {
               readOnlyReason={candidateReadOnlyReason}
               onSelect={(index) => void selectCandidate(index)}
             />
-          </>
-        )}
+          )}
+        />
       </div>
 
       <aside className="chapter-inspector" id="proofread" aria-label="章节契约与偏航检查">

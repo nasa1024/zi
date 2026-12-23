@@ -1,12 +1,12 @@
 import { Link, NavLink, Outlet, useLocation, useOutletContext, useParams } from 'react-router-dom';
-import { useHealth, useProject } from '../../api/hooks';
+import { type ProjectErrorKind, useHealth, useProject } from '../../api/hooks';
 import type { ProjectResponse } from '../../api/types';
 import {
   contentLanguageLabel,
-  userFacingError,
   writingProfileLabel,
 } from '../../utils/uiText';
 import StoryFlowRail, { type StoryFlowStepKey } from './StoryFlowRail';
+import WorkspaceErrorBoundary from './WorkspaceErrorBoundary';
 
 export interface WorkspaceOutletContext {
   project: ProjectResponse;
@@ -36,13 +36,60 @@ function projectProfileLabel(project: ProjectResponse): string {
   return writingProfileLabel(project.writing_profile_id ?? summary?.id, localizedDisplayName);
 }
 
+export interface WorkspaceShellRouteFallbackProps {
+  error: string | null;
+  errorKind: ProjectErrorKind | null;
+  retrying: boolean;
+  onRetry: () => void;
+}
+
+export function WorkspaceShellRouteFallback({
+  error,
+  errorKind,
+  retrying,
+  onRetry,
+}: WorkspaceShellRouteFallbackProps): JSX.Element {
+  const isNotFound = errorKind === 'not_found' || !error;
+  if (isNotFound) {
+    return (
+      <main className="workspace-route-state">
+        <span className="workspace-route-mark">未找到</span>
+        <h1>这本书不在书架上</h1>
+        <p>{error ?? '没有找到这本书，请返回书架重新选择。'}</p>
+        <div className="workspace-route-actions">
+          <Link className="nf-btn" to="/studio">返回项目书架</Link>
+        </div>
+      </main>
+    );
+  }
+
+  return (
+    <main className="workspace-route-state" role="alert">
+      <span className="workspace-route-mark">加载失败</span>
+      <h1>工作区暂时无法打开</h1>
+      <p>{error}</p>
+      <div className="workspace-route-actions">
+        <button
+          type="button"
+          className="nf-btn"
+          onClick={onRetry}
+          disabled={retrying}
+        >
+          {retrying ? '正在重试…' : '重新加载'}
+        </button>
+        <Link className="nf-btn ghost" to="/studio">返回项目书架</Link>
+      </div>
+    </main>
+  );
+}
+
 export default function WorkspaceShell(): JSX.Element {
   const { projectId = '', chapter: chapterParam } = useParams();
   const location = useLocation();
-  const { project, loading, error, refetch } = useProject(projectId);
+  const { project, loading, error, errorKind, refetch } = useProject(projectId);
   const { online } = useHealth();
 
-  if (loading) {
+  if (loading && !project && !error) {
     return (
       <main className="workspace-route-state" aria-live="polite">
         <span className="nf-spin" /> 正在装订创作现场…
@@ -52,12 +99,12 @@ export default function WorkspaceShell(): JSX.Element {
 
   if (error || !project) {
     return (
-      <main className="workspace-route-state">
-        <span className="workspace-route-mark">未找到</span>
-        <h1>{error ? '工作区暂时无法打开' : '这本书不在书架上'}</h1>
-        <p>{error ? userFacingError(new Error(error), '加载这本书失败，请稍后重试。') : '没有找到这本书，请返回书架重新选择。'}</p>
-        <Link className="nf-btn" to="/studio">返回项目书架</Link>
-      </main>
+      <WorkspaceShellRouteFallback
+        error={error}
+        errorKind={errorKind}
+        retrying={loading}
+        onRetry={() => { refetch(); }}
+      />
     );
   }
 
@@ -130,7 +177,9 @@ export default function WorkspaceShell(): JSX.Element {
         workspaceSearch={workspaceSearch}
       />
 
-      <Outlet context={{ project, refetchProjects: refetch } satisfies WorkspaceOutletContext} />
+      <WorkspaceErrorBoundary resetKey={location.pathname}>
+        <Outlet context={{ project, refetchProjects: refetch } satisfies WorkspaceOutletContext} />
+      </WorkspaceErrorBoundary>
     </div>
   );
 }
