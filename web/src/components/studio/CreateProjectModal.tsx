@@ -1013,7 +1013,7 @@ export default function CreateProjectModal({
                 <Tabs.Root className="wizard-tabs" value={mode} onValueChange={(value) => { setAdvancedUsed(true); setMode(value as Mode); }}>
                   <div className="nf-field full">
                     <span id="cp-plot-mode-label" className="nf-field-label">情节设定<span className="setting-optional">（均为选填）</span></span>
-                    <Tabs.List className="setup-mode-seg" aria-labelledby="cp-plot-mode-label">
+                    <Tabs.List className="setup-mode-seg" aria-label="设定模式" aria-describedby="cp-plot-mode-label">
                       <Tabs.Trigger value="manual" className={mode === 'manual' ? 'active' : ''} disabled={busy}>✍️ 自己填</Tabs.Trigger>
                       <Tabs.Trigger value="generate" className={mode === 'generate' ? 'active' : ''} disabled={busy}>✨ 系统生成选项</Tabs.Trigger>
                     </Tabs.List>
