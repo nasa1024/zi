@@ -1,9 +1,11 @@
 """Unit tests for validate_numeric_conservation."""
+
 import pytest
+
 from novelforge.db.connection import connect, init_db_from_conn
-from novelforge.validators.types import Claim, ClaimType, WorldState
-from novelforge.validators.numeric import validate_numeric_conservation
 from novelforge.ids import new_id
+from novelforge.validators.numeric import validate_numeric_conservation
+from novelforge.validators.types import Claim, ClaimType, WorldState
 
 
 @pytest.fixture

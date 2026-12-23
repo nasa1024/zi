@@ -1,4 +1,5 @@
 """Deterministic English metrics, craft checks and candidate selection."""
+
 from __future__ import annotations
 
 import sqlite3
@@ -79,8 +80,11 @@ class TestEnglishQuality:
         findings = check_english_quality(text, _profile())
         categories = {finding["category"] for finding in findings}
         assert {
-            "pov_consistency", "tense_consistency", "spelling_variant",
-            "style_adherence", "content_warning_match",
+            "pov_consistency",
+            "tense_consistency",
+            "spelling_variant",
+            "style_adherence",
+            "content_warning_match",
         } <= categories
         for finding in findings:
             assert finding["evidence"]
@@ -91,9 +95,13 @@ class TestEnglishQuality:
         chinese = "这是中文正文，不应被误认为英文。"
         chinese_findings = check_english_quality(chinese, profile)
         assert {f["category"] for f in chinese_findings} >= {
-            "language_match", "word_count_range",
+            "language_match",
+            "word_count_range",
         }
-        assert next(f for f in chinese_findings if f["category"] == "language_match")["severity"] == "block"
+        assert (
+            next(f for f in chinese_findings if f["category"] == "language_match")["severity"]
+            == "block"
+        )
 
         text = (
             "The old sentinel waited. The old sentinel listened. "
@@ -130,8 +138,10 @@ class TestEnglishQuality:
         findings = check_english_quality(
             text,
             _profile(
-                chapter_word_range=[5, 30], hard_min_words=3,
-                requires_progress_event=False, readability_min_words=100,
+                chapter_word_range=[5, 30],
+                hard_min_words=3,
+                requires_progress_event=False,
+                readability_min_words=100,
             ),
         )
         dialogue = [f for f in findings if f["category"] == "dialogue_format"]
@@ -171,14 +181,15 @@ class TestEnglishVoice:
 class TestEnglishCandidateSelection:
     def test_target_range_beats_longer_out_of_range_candidate(self):
         profile = _profile(
-            chapter_word_range=[20, 30], hard_min_words=10,
-            requires_progress_event=False, readability_min_words=100,
+            chapter_word_range=[20, 30],
+            hard_min_words=10,
+            requires_progress_event=False,
+            readability_min_words=100,
         )
         in_range = " ".join(["river"] * 25)
         overlong = " ".join(["mountain"] * 60)
         report = select_best(
-            [{"draft_text": in_range, "proposals": []},
-             {"draft_text": overlong, "proposals": []}],
+            [{"draft_text": in_range, "proposals": []}, {"draft_text": overlong, "proposals": []}],
             writing_profile=profile,
         )
         assert report["winner"] == 0
@@ -189,13 +200,16 @@ class TestEnglishCandidateSelection:
         import novelforge.craft.candidate_judge as judge
 
         profile = _profile(
-            chapter_word_range=[20, 30], hard_min_words=10,
-            requires_progress_event=False, readability_min_words=100,
+            chapter_word_range=[20, 30],
+            hard_min_words=10,
+            requires_progress_event=False,
+            readability_min_words=100,
         )
         in_range_with_conflict = "dirty " + " ".join(["river"] * 24)
         just_outside_clean = "clean " + " ".join(["road"] * 18)
         monkeypatch.setattr(
-            judge, "_count_hard_blocks",
+            judge,
+            "_count_hard_blocks",
             lambda text, world: 1 if "dirty" in text else 0,
         )
 
@@ -204,7 +218,8 @@ class TestEnglishCandidateSelection:
                 {"draft_text": in_range_with_conflict, "proposals": []},
                 {"draft_text": just_outside_clean, "proposals": []},
             ],
-            world=object(), writing_profile=profile,
+            world=object(),
+            writing_profile=profile,
         )
 
         assert report["eligible"] == [0, 1]
@@ -213,14 +228,15 @@ class TestEnglishCandidateSelection:
 
     def test_judge_absence_does_not_pick_longest_english_draft(self):
         profile = _profile(
-            chapter_word_range=[20, 30], hard_min_words=10,
-            requires_progress_event=False, readability_min_words=100,
+            chapter_word_range=[20, 30],
+            hard_min_words=10,
+            requires_progress_event=False,
+            readability_min_words=100,
         )
         shorter = " ".join(["river"] * 24)
         longer = " ".join(["mountain"] * 29)
         report = select_best(
-            [{"draft_text": shorter, "proposals": []},
-             {"draft_text": longer, "proposals": []}],
+            [{"draft_text": shorter, "proposals": []}, {"draft_text": longer, "proposals": []}],
             writing_profile=profile,
         )
         assert report["winner"] == 0
@@ -228,14 +244,19 @@ class TestEnglishCandidateSelection:
 
     def test_profile_adherence_breaks_tie(self):
         profile = _profile(
-            chapter_word_range=[10, 30], hard_min_words=5,
-            requires_progress_event=False, readability_min_words=100,
+            chapter_word_range=[10, 30],
+            hard_min_words=5,
+            requires_progress_event=False,
+            readability_min_words=100,
         )
-        clean = "He advanced past the color gate, and the watchman stepped aside. What waited beyond?"
-        mixed = "He advanced past the colour gate, and the watchman stepped aside. What waited beyond?"
+        clean = (
+            "He advanced past the color gate, and the watchman stepped aside. What waited beyond?"
+        )
+        mixed = (
+            "He advanced past the colour gate, and the watchman stepped aside. What waited beyond?"
+        )
         report = select_best(
-            [{"draft_text": clean, "proposals": []},
-             {"draft_text": mixed, "proposals": []}],
+            [{"draft_text": clean, "proposals": []}, {"draft_text": mixed, "proposals": []}],
             writing_profile=profile,
         )
         assert report["winner"] == 0
@@ -244,14 +265,18 @@ class TestEnglishCandidateSelection:
 
     def test_all_failed_english_prefers_language_fit_not_longest(self):
         profile = _profile(
-            chapter_word_range=[20, 30], hard_min_words=10,
-            requires_progress_event=False, readability_min_words=100,
+            chapter_word_range=[20, 30],
+            hard_min_words=10,
+            requires_progress_event=False,
+            readability_min_words=100,
         )
         english_short = "Only eight English words remain before the final gate."
         chinese_long = "这是更长的中文候选稿。" * 50
         report = select_best(
-            [{"draft_text": english_short, "proposals": []},
-             {"draft_text": chinese_long, "proposals": []}],
+            [
+                {"draft_text": english_short, "proposals": []},
+                {"draft_text": chinese_long, "proposals": []},
+            ],
             writing_profile=profile,
         )
         assert report["winner"] == 0
@@ -262,10 +287,12 @@ class TestEnglishCandidateSelection:
         from novelforge.control_plane.llm.fake_provider import FakeProvider
         from novelforge.control_plane.llm.gateway import LLMGateway
 
-        provider = FakeProvider(responses=[
-            '{"score":8.2,"dimensions":{"hook":8,"pacing":8,'
-            '"character":8,"prose":8.8},"reason":"Strong fit"}',
-        ])
+        provider = FakeProvider(
+            responses=[
+                '{"score":8.2,"dimensions":{"hook":8,"pacing":8,'
+                '"character":8,"prose":8.8},"reason":"Strong fit"}',
+            ]
+        )
         gateway = LLMGateway(provider, BudgetLedger(max_tokens=10_000, max_usd=1))
 
         detail = score_chapter_detailed(
@@ -306,8 +333,10 @@ def _fake_gateway():
             @staticmethod
             def capabilities(model):
                 return CapabilitySet(
-                    supports_tools=False, supports_cache=False,
-                    max_tokens_out=4096, context_window=8192,
+                    supports_tools=False,
+                    supports_cache=False,
+                    max_tokens_out=4096,
+                    context_window=8192,
                 )
 
     return Gateway()
@@ -319,8 +348,13 @@ def test_craft_skill_emits_english_findings_and_skips_legacy_payoff(conn):
 
     profile = _profile(chapter_word_range=[20, 30], hard_min_words=10)
     ctx = SkillContext(
-        project_id="english", target_chapter=1, mode="human_gate", as_of_chapter=0,
-        budget=None, llm=_fake_gateway(), conn=conn,
+        project_id="english",
+        target_chapter=1,
+        mode="human_gate",
+        as_of_chapter=0,
+        budget=None,
+        llm=_fake_gateway(),
+        conn=conn,
         workspace={
             "draft_text": "He stopped at the gate.",
             "beats": [
@@ -344,16 +378,24 @@ def test_craft_skill_resolves_effective_profile_from_project_db(conn):
     from novelforge.skills.craft_check_skill import CraftCheckSkill
     from novelforge.writing_profiles import initialize_project_writing_profile
 
-    initialize_project_writing_profile(conn, {
-        "content_language": "en-US",
-        "target_market": "global_english",
-        "publication_format": "web_serial",
-        "primary_genre": "fantasy",
-        "writing_profile_id": "en_progression_serial_v1",
-    })
+    initialize_project_writing_profile(
+        conn,
+        {
+            "content_language": "en-US",
+            "target_market": "global_english",
+            "publication_format": "web_serial",
+            "primary_genre": "fantasy",
+            "writing_profile_id": "en_progression_serial_v1",
+        },
+    )
     ctx = SkillContext(
-        project_id="english", target_chapter=1, mode="human_gate", as_of_chapter=0,
-        budget=None, llm=_fake_gateway(), conn=conn,
+        project_id="english",
+        target_chapter=1,
+        mode="human_gate",
+        as_of_chapter=0,
+        budget=None,
+        llm=_fake_gateway(),
+        conn=conn,
         workspace={
             "draft_text": "这是错误语言的正文。",
             "beats": [
@@ -382,18 +424,27 @@ def test_chapter_draft_retries_wrong_language_before_accepting(conn):
         "Mara advanced through the gate and chose the dangerous road before dawn".split()
         + ["forward"] * 10
     )
-    provider = FakeProvider(responses=[
-        "```draft\n这是长度足够但语言错误的中文草稿。\n```",
-        f"```draft\n{valid}\n```",
-    ])
+    provider = FakeProvider(
+        responses=[
+            "```draft\n这是长度足够但语言错误的中文草稿。\n```",
+            f"```draft\n{valid}\n```",
+        ]
+    )
     ledger = BudgetLedger(max_tokens=100_000, max_usd=10)
     profile = _profile(
-        chapter_word_range=[20, 40], hard_min_words=10,
-        requires_progress_event=False, readability_min_words=100,
+        chapter_word_range=[20, 40],
+        hard_min_words=10,
+        requires_progress_event=False,
+        readability_min_words=100,
     )
     ctx = SkillContext(
-        project_id="english", target_chapter=1, mode="human_gate", as_of_chapter=0,
-        budget=ledger, llm=LLMGateway(provider, ledger), conn=conn,
+        project_id="english",
+        target_chapter=1,
+        mode="human_gate",
+        as_of_chapter=0,
+        budget=ledger,
+        llm=LLMGateway(provider, ledger),
+        conn=conn,
         workspace={
             "writing_profile": profile,
             "beats": [
@@ -420,13 +471,16 @@ def test_orchestrator_never_persists_last_wrong_language_response(conn):
     from novelforge.skills import register_default_skills
     from novelforge.writing_profiles import initialize_project_writing_profile
 
-    initialize_project_writing_profile(conn, {
-        "content_language": "en-US",
-        "target_market": "global_english",
-        "publication_format": "web_serial",
-        "primary_genre": "fantasy",
-        "writing_profile_id": "en_progression_serial_v1",
-    })
+    initialize_project_writing_profile(
+        conn,
+        {
+            "content_language": "en-US",
+            "target_market": "global_english",
+            "publication_format": "web_serial",
+            "primary_genre": "fantasy",
+            "writing_profile_id": "en_progression_serial_v1",
+        },
+    )
 
     def response_for(messages, **_kwargs):
         user = str(messages[-1].content)
@@ -454,7 +508,9 @@ def test_orchestrator_never_persists_last_wrong_language_response(conn):
     cfg.quality.enabled = False
     cfg.settle.enabled = False
     outcome = Orchestrator(
-        LLMGateway(provider, ledger), registry, cfg,
+        LLMGateway(provider, ledger),
+        registry,
+        cfg,
     ).generate_chapter(1, conn)
 
     assert not outcome.ok

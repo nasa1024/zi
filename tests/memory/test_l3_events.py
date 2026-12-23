@@ -3,6 +3,7 @@
 确定性信号扫描（保不漏）→ 有信号才 LLM 归一化 → 证据校验 → 去重 → BibleChangeProposal。
 FakeProvider 注入 JSON，无网络。
 """
+
 from __future__ import annotations
 
 import json
@@ -33,6 +34,7 @@ def _gw(provider):
 
 
 # ── scan_canon_signals ───────────────────────────────────────────────────────
+
 
 class TestScan:
     def test_no_signals(self):
@@ -69,6 +71,7 @@ class TestScan:
 
 # ── extract_canon_events ─────────────────────────────────────────────────────
 
+
 class TestExtract:
     def test_no_signal_no_llm_call(self, conn):
         """无信号 → 直接返回 []，且不调用 LLM（零成本，绝大多数章走这里）。"""
@@ -76,15 +79,23 @@ class TestExtract:
         text = "他挥剑斩出，妖兽轰然倒地。"
         out = extract_canon_events(conn, _gw(provider), 1, text)
         assert out == []
-        assert provider.calls == []        # 未触达 LLM
+        assert provider.calls == []  # 未触达 LLM
 
     def test_signal_produces_proposals(self, conn):
         text = "自灵气复苏，天地多了一条法则。长老严令剑诀绝不得外传。"
         atoms = [
-            {"type": "world_rule", "name": None,
-             "statement": "灵气复苏后凡人可修炼", "evidence": "灵气复苏"},
-            {"type": "constraint", "name": None,
-             "statement": "剑诀不得外传", "evidence": "绝不得外传"},
+            {
+                "type": "world_rule",
+                "name": None,
+                "statement": "灵气复苏后凡人可修炼",
+                "evidence": "灵气复苏",
+            },
+            {
+                "type": "constraint",
+                "name": None,
+                "statement": "剑诀不得外传",
+                "evidence": "绝不得外传",
+            },
         ]
         provider = FakeProvider(responses=[json.dumps(atoms, ensure_ascii=False)])
         out = extract_canon_events(conn, _gw(provider), 7, text)
@@ -100,10 +111,13 @@ class TestExtract:
         """证据 quote 不在正文中的原子被丢弃（§06.3.1 防幻觉）。"""
         text = "自灵气复苏，天地多了一条法则。"
         atoms = [
-            {"type": "world_rule", "name": None,
-             "statement": "真实的", "evidence": "灵气复苏"},
-            {"type": "world_rule", "name": None,
-             "statement": "编造的", "evidence": "魔神降临血洗大陆"},   # 不在正文
+            {"type": "world_rule", "name": None, "statement": "真实的", "evidence": "灵气复苏"},
+            {
+                "type": "world_rule",
+                "name": None,
+                "statement": "编造的",
+                "evidence": "魔神降临血洗大陆",
+            },  # 不在正文
         ]
         provider = FakeProvider(responses=[json.dumps(atoms, ensure_ascii=False)])
         out = extract_canon_events(conn, _gw(provider), 2, text)
@@ -121,20 +135,34 @@ class TestExtract:
             (json.dumps({"fact_type": "entity", "entity": "苍冥剑宗"}, ensure_ascii=False),),
         )
         conn.commit()
-        atoms = [{"type": "new_entity", "name": "苍冥剑宗",
-                  "statement": "新宗门", "evidence": "苍冥剑宗"}]
+        atoms = [
+            {
+                "type": "new_entity",
+                "name": "苍冥剑宗",
+                "statement": "新宗门",
+                "evidence": "苍冥剑宗",
+            }
+        ]
         provider = FakeProvider(responses=[json.dumps(atoms, ensure_ascii=False)])
         out = extract_canon_events(conn, _gw(provider), 3, text)
-        assert out == []        # 去重
+        assert out == []  # 去重
 
     def test_new_entity_and_foreshadow_are_schema_legal_misc(self, conn):
         """new_entity/foreshadowing 不在 facts.fact_type 白名单内，L3 应转成 misc 叙事 fact。"""
         text = "崛起了《苍冥剑宗》，石碑谶语预示三百年后大劫降临。"
         atoms = [
-            {"type": "new_entity", "name": "苍冥剑宗",
-             "statement": "苍冥剑宗首次登场", "evidence": "苍冥剑宗"},
-            {"type": "foreshadowing", "name": None,
-             "statement": "三百年后会有大劫", "evidence": "三百年后大劫"},
+            {
+                "type": "new_entity",
+                "name": "苍冥剑宗",
+                "statement": "苍冥剑宗首次登场",
+                "evidence": "苍冥剑宗",
+            },
+            {
+                "type": "foreshadowing",
+                "name": None,
+                "statement": "三百年后会有大劫",
+                "evidence": "三百年后大劫",
+            },
         ]
         provider = FakeProvider(responses=[json.dumps(atoms, ensure_ascii=False)])
         out = extract_canon_events(conn, _gw(provider), 8, text)
@@ -145,7 +173,7 @@ class TestExtract:
     def test_bad_llm_output_degrades(self, conn):
         """LLM 返回不可解析（如 echo）→ 返回 []，不抛。"""
         text = "自灵气复苏，天地多了一条法则。"
-        provider = FakeProvider()        # 默认 echo，非 JSON
+        provider = FakeProvider()  # 默认 echo，非 JSON
         out = extract_canon_events(conn, _gw(provider), 4, text)
         assert out == []
 

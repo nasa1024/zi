@@ -3,6 +3,7 @@
 单一真相源 = novel.db。facts_fts 是可重建派生索引：从 status='canon' 的 facts
 逐行 jieba(或回退)预分词后重灌。tokenizer_version 入 meta_kv 以支持按版本重建。
 """
+
 from __future__ import annotations
 
 import json
@@ -10,7 +11,7 @@ import sqlite3
 from pathlib import Path
 
 from .. import SCHEMA_VERSION
-from ..tokenizer import tokenize, tokenizer_version, add_user_terms
+from ..tokenizer import add_user_terms, tokenize, tokenizer_version
 
 _SCHEMA_PATH = Path(__file__).with_name("schema.sql")
 
@@ -19,7 +20,7 @@ def connect(db_path: str | Path) -> sqlite3.Connection:
     """打开连接并应用 §2.1 PRAGMA（每次开库执行）。"""
     conn = sqlite3.connect(str(db_path))
     conn.row_factory = sqlite3.Row
-    conn.execute("PRAGMA journal_mode = WAL")     # 内存库会回落为 memory，无害
+    conn.execute("PRAGMA journal_mode = WAL")  # 内存库会回落为 memory，无害
     conn.execute("PRAGMA synchronous  = NORMAL")
     conn.execute("PRAGMA foreign_keys = ON")
     conn.execute("PRAGMA busy_timeout = 5000")
@@ -40,12 +41,14 @@ def init_db(db_path: str | Path) -> sqlite3.Connection:
         conn.commit()
     else:
         from .migrations import check_and_migrate
+
         check_and_migrate(conn)
         # 启动期 sweep：清理崩溃写入残留（F6/F7）
-        from .l0 import sweep_orphans, sweep_crashed_runs, sweep_stale_batches
+        from .l0 import sweep_crashed_runs, sweep_orphans, sweep_stale_batches
+
         sweep_orphans(conn, db_path.parent / "l0")
         sweep_crashed_runs(conn)
-        sweep_stale_batches(conn)   # v22/F6：崩溃残留的连写批次
+        sweep_stale_batches(conn)  # v22/F6：崩溃残留的连写批次
     return conn
 
 
@@ -135,10 +138,13 @@ def rebuild_facts_fts(conn: sqlite3.Connection) -> int:
         conn.execute(
             "INSERT INTO facts_fts(fact_id, subject_tok, predicate_tok, object_tok, detail_tok) "
             "VALUES(?, ?, ?, ?, ?)",
-            (r["id"], tokenize(r["subject"], language, user_terms=terms),
-             tokenize(r["predicate"], language, user_terms=terms),
-             tokenize(r["object"], language, user_terms=terms),
-             tokenize(r["detail"], language, user_terms=terms)),
+            (
+                r["id"],
+                tokenize(r["subject"], language, user_terms=terms),
+                tokenize(r["predicate"], language, user_terms=terms),
+                tokenize(r["object"], language, user_terms=terms),
+                tokenize(r["detail"], language, user_terms=terms),
+            ),
         )
         n += 1
     conn.commit()
@@ -173,9 +179,7 @@ def index_draft_fts(
 ) -> int:
     """把一章最新 L0 正文写入 drafts_fts；调用方控制事务。"""
     language, terms = (
-        project_tokenizer_context(conn)
-        if tokenizer_context is None
-        else tokenizer_context
+        project_tokenizer_context(conn) if tokenizer_context is None else tokenizer_context
     )
     # Recall 只应看到当前修订，换稿时移除同章旧版本索引，避免过期内容混入。
     conn.execute("DELETE FROM drafts_fts WHERE chapter_no=?", (chapter,))

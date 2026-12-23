@@ -3,15 +3,16 @@
 Route.decide() remains a pure function; all side-effects land here.
 policy_mode / actor come from ctx (runtime config), not from the candidate.
 """
+
 from __future__ import annotations
 
 from dataclasses import dataclass, field
 from enum import Enum
 
+from ..db.write import with_retry
 from ..ids import new_id
 from ..world.projection import ProjectionError
-from ..db.write import with_retry
-from .commit import commit_canon, _insert_promotion_log
+from .commit import _insert_promotion_log, commit_canon
 
 
 class Route(Enum):
@@ -24,9 +25,9 @@ class Route(Enum):
 @dataclass
 class GateOutcome:
     committed: list = field(default_factory=list)  # [(candidate_id, fact_id)]
-    queued: list = field(default_factory=list)      # [candidate_id]
-    held: list = field(default_factory=list)        # [candidate_id]
-    rejected: list = field(default_factory=list)    # [candidate_id]
+    queued: list = field(default_factory=list)  # [candidate_id]
+    held: list = field(default_factory=list)  # [candidate_id]
+    rejected: list = field(default_factory=list)  # [candidate_id]
 
 
 def apply_gate_routes(ctx, gate, chapter_meta: dict) -> GateOutcome:

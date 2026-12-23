@@ -1,4 +1,5 @@
 """v20 chapter contract models and append-only planning schema."""
+
 from __future__ import annotations
 
 import json
@@ -110,22 +111,28 @@ class TestChapterRouteContract:
 
 class TestActualsAndAlignmentModels:
     def test_actuals_keep_structured_evidence(self):
-        actuals = ChapterActuals.model_validate({
-            "chapter": 21,
-            "draft_id": "draft-21",
-            "events": [{
-                "summary": "主角找到族谱",
-                "event_type": "discovery",
-                "involved_entities": ["protagonist"],
-                "evidence_spans": [{
-                    "start_char": 12,
-                    "end_char": 20,
-                    "text": "翻出被涂改的族谱",
-                }],
-                "confidence": 0.92,
-            }],
-            "extractor_version": "actuals-v1",
-        })
+        actuals = ChapterActuals.model_validate(
+            {
+                "chapter": 21,
+                "draft_id": "draft-21",
+                "events": [
+                    {
+                        "summary": "主角找到族谱",
+                        "event_type": "discovery",
+                        "involved_entities": ["protagonist"],
+                        "evidence_spans": [
+                            {
+                                "start_char": 12,
+                                "end_char": 20,
+                                "text": "翻出被涂改的族谱",
+                            }
+                        ],
+                        "confidence": 0.92,
+                    }
+                ],
+                "extractor_version": "actuals-v1",
+            }
+        )
         assert actuals.events[0].evidence_spans[0].start_char == 12
         assert actuals.events[0].confidence == pytest.approx(0.92)
 
@@ -193,8 +200,7 @@ def _legacy_v19_connection() -> sqlite3.Connection:
         " VALUES('card-21',21,'族谱','寻找族谱','出现新疑点','planned',3,1,'dec-1')"
     )
     conn.executemany(
-        "INSERT INTO beats(id,chapter,seq,beat_type,summary,constraint_level)"
-        " VALUES(?,?,?,?,?,?)",
+        "INSERT INTO beats(id,chapter,seq,beat_type,summary,constraint_level) VALUES(?,?,?,?,?,?)",
         [
             ("beat-1", 21, 1, "setup", "进入藏书阁", "hard"),
             ("beat-2", 21, 2, "hook", "发现涂改痕迹", "hard"),
@@ -257,22 +263,24 @@ class TestPlanningV20Migration:
         assert version["status"] == "active"
         assert version["source_decision_id"] == "dec-1"
         assert json.loads(version["payload_json"])["goal"] == "寻找族谱"
-        assert conn.execute(
-            "SELECT COUNT(*) AS n FROM chapter_plan_version_beats"
-            " WHERE plan_version_id='cpv_legacy_21_3'"
-        ).fetchone()["n"] == 2
+        assert (
+            conn.execute(
+                "SELECT COUNT(*) AS n FROM chapter_plan_version_beats"
+                " WHERE plan_version_id='cpv_legacy_21_3'"
+            ).fetchone()["n"]
+            == 2
+        )
         conn.close()
 
     def test_migration_failure_rolls_back_tables_and_contract_columns(
-        self, monkeypatch,
+        self,
+        monkeypatch,
     ):
         import novelforge.db.migrations.v20 as v20
         from novelforge.db.migrations import column_exists, table_exists
 
         conn = _legacy_v19_connection()
-        legacy_columns = {
-            row["name"] for row in conn.execute("PRAGMA table_info(chapter_cards)")
-        }
+        legacy_columns = {row["name"] for row in conn.execute("PRAGMA table_info(chapter_cards)")}
 
         def fail_backfill(_conn):
             raise RuntimeError("forced v20 backfill failure")
@@ -306,9 +314,10 @@ class TestPlanningV20Migration:
         assert {
             row["name"] for row in conn.execute("PRAGMA table_info(chapter_cards)")
         } == legacy_columns
-        assert conn.execute(
-            "SELECT goal FROM chapter_cards WHERE chapter=21"
-        ).fetchone()["goal"] == "寻找族谱"
+        assert (
+            conn.execute("SELECT goal FROM chapter_cards WHERE chapter=21").fetchone()["goal"]
+            == "寻找族谱"
+        )
         conn.close()
 
     def test_only_one_current_actuals_and_alignment_report_per_chapter(self):
@@ -317,8 +326,7 @@ class TestPlanningV20Migration:
         conn = _legacy_v19_connection()
         migrate_v20(conn)
         conn.executemany(
-            "INSERT INTO draft_index(id,chapter,revision_round,file_path,sha256)"
-            " VALUES(?,?,?,?,?)",
+            "INSERT INTO draft_index(id,chapter,revision_round,file_path,sha256) VALUES(?,?,?,?,?)",
             [
                 ("draft-a", 21, 0, "a.md", "sha-a"),
                 ("draft-b", 21, 1, "b.md", "sha-b"),
@@ -364,8 +372,19 @@ class TestPlanningV20Migration:
             " volume_score,reveal_score,divergence_score,divergence_level,detail_json,"
             " evaluator_version) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
             (
-                "report-a", 21, "cpv_legacy_21_3", "actual-b",
-                0.8, 0.8, 0.7, 0.9, 1.0, 0.17, "minor", "{}", "v1",
+                "report-a",
+                21,
+                "cpv_legacy_21_3",
+                "actual-b",
+                0.8,
+                0.8,
+                0.7,
+                0.9,
+                1.0,
+                0.17,
+                "minor",
+                "{}",
+                "v1",
             ),
         )
         with pytest.raises(sqlite3.IntegrityError):
@@ -375,8 +394,19 @@ class TestPlanningV20Migration:
                 " volume_score,reveal_score,divergence_score,divergence_level,detail_json,"
                 " evaluator_version) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
                 (
-                    "report-b", 21, "cpv_legacy_21_3", "actual-b",
-                    0.9, 0.9, 0.9, 0.9, 1.0, 0.08, "normal", "{}", "v2",
+                    "report-b",
+                    21,
+                    "cpv_legacy_21_3",
+                    "actual-b",
+                    0.9,
+                    0.9,
+                    0.9,
+                    0.9,
+                    1.0,
+                    0.08,
+                    "normal",
+                    "{}",
+                    "v2",
                 ),
             )
         conn.close()

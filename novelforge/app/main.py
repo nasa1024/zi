@@ -3,31 +3,33 @@
 基址：http://127.0.0.1:8787
 前缀：/v1
 """
+
 from __future__ import annotations
 
+import os
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
-from .deps import get_registry
-from .security import _BYPASS_PATHS, check_api_key
-from .api.projects import router as projects_router
-from .api.memory import router as memory_router
-from .api.governance import router as governance_router
-from .api.orchestrator import router as orchestrator_router
+from .api.admin import router as admin_router
+from .api.agent import router as agent_router
 from .api.autopilot import router as autopilot_router
-from .api.volumes import router as volumes_router
+from .api.catalogs import router as catalogs_router
 from .api.cold_start import router as cold_start_router
 from .api.craft import router as craft_router
-from .api.sessions import router as sessions_router
-from .api.admin import router as admin_router
-from .api.summaries import router as summaries_router
-from .api.agent import router as agent_router
+from .api.governance import router as governance_router
+from .api.memory import router as memory_router
+from .api.orchestrator import router as orchestrator_router
 from .api.planning import router as planning_router
-from .api.catalogs import router as catalogs_router
+from .api.projects import router as projects_router
+from .api.sessions import router as sessions_router
+from .api.summaries import router as summaries_router
+from .api.volumes import router as volumes_router
 from .api.writing_profiles import router as writing_profiles_router
+from .deps import get_registry
+from .security import _BYPASS_PATHS, check_api_key
 
 
 @asynccontextmanager
@@ -65,13 +67,16 @@ async def api_key_middleware(request: Request, call_next):
 # CORS：允许 Vite 前端（dev :5173 / preview :4173）跨源调用。
 # 在 api_key 中间件之后注册 → CORS 处于最外层，预检与错误响应都会带 CORS 头。
 # 生产可经 NOVELFORGE_CORS_ORIGINS（逗号分隔）覆盖。
-import os as _os
-_cors_env = _os.environ.get("NOVELFORGE_CORS_ORIGINS")
+_cors_env = os.environ.get("NOVELFORGE_CORS_ORIGINS")
 _cors_origins = (
     [o.strip() for o in _cors_env.split(",") if o.strip()]
-    if _cors_env else
-    ["http://localhost:5173", "http://127.0.0.1:5173",
-     "http://localhost:4173", "http://127.0.0.1:4173"]
+    if _cors_env
+    else [
+        "http://localhost:5173",
+        "http://127.0.0.1:5173",
+        "http://localhost:4173",
+        "http://127.0.0.1:4173",
+    ]
 )
 app.add_middleware(
     CORSMiddleware,
@@ -85,8 +90,9 @@ app.add_middleware(
 # 统一错误格式
 @app.exception_handler(404)
 async def not_found(request, exc):
-    return JSONResponse(status_code=404,
-                        content={"error": {"code": "not_found", "message": str(exc.detail)}})
+    return JSONResponse(
+        status_code=404, content={"error": {"code": "not_found", "message": str(exc.detail)}}
+    )
 
 
 @app.exception_handler(409)
@@ -97,8 +103,7 @@ async def conflict(request, exc):
         code = str(detail.get("code") or "conflict")
         params = detail.get("params") if isinstance(detail.get("params"), dict) else {}
         details = {
-            key: value for key, value in detail.items()
-            if key not in {"message", "code", "params"}
+            key: value for key, value in detail.items() if key not in {"message", "code", "params"}
         }
     else:
         message = str(detail)

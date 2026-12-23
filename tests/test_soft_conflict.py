@@ -6,6 +6,7 @@
 - 硬问题（severity=block）阻断流程（ok=False）
 - LLM 出错时降级为空列表（graceful fallback）
 """
+
 from __future__ import annotations
 
 import json
@@ -17,6 +18,7 @@ import pytest
 @pytest.fixture
 def conn():
     from novelforge.db.connection import init_db_from_conn
+
     c = sqlite3.connect(":memory:")
     c.row_factory = sqlite3.Row
     init_db_from_conn(c)
@@ -25,14 +27,20 @@ def conn():
 
 
 def _make_ctx(conn, draft_text: str, proposals: list, llm_response: str):
-    from novelforge.control_plane.skill_base import SkillContext
     from novelforge.control_plane.budget import BudgetLedger
-    from novelforge.control_plane.llm.gateway import LLMGateway
     from novelforge.control_plane.llm.fake_provider import FakeProvider
+    from novelforge.control_plane.llm.gateway import LLMGateway
+    from novelforge.control_plane.skill_base import SkillContext
 
     gw = LLMGateway(FakeProvider(responses=[llm_response]), BudgetLedger())
     return SkillContext(
-        "proj", 1, "auto_promote", 0, BudgetLedger(), gw, conn,
+        "proj",
+        1,
+        "auto_promote",
+        0,
+        BudgetLedger(),
+        gw,
+        conn,
         workspace={"draft_text": draft_text, "proposals": proposals},
     )
 
@@ -41,9 +49,18 @@ class TestSoftConflict:
     def test_soft_warn_does_not_block(self, conn):
         """severity=warn 的软问题不阻断 → skill ok=True。"""
         from novelforge.skills.continuity_check_skill import ContinuityCheckSkill
-        issues_json = json.dumps([
-            {"type": "soft", "severity": "warn", "desc": "人物情绪跳跃过快", "span": "他突然大笑"}
-        ], ensure_ascii=False)
+
+        issues_json = json.dumps(
+            [
+                {
+                    "type": "soft",
+                    "severity": "warn",
+                    "desc": "人物情绪跳跃过快",
+                    "span": "他突然大笑",
+                }
+            ],
+            ensure_ascii=False,
+        )
         ctx = _make_ctx(conn, "草稿内容。他突然大笑。", [], issues_json)
         result = ContinuityCheckSkill().run(ctx)
         assert result.ok  # warn 不阻断
@@ -58,10 +75,19 @@ class TestSoftConflict:
         非法 severity（info）宽容归一为 warn。
         """
         from novelforge.skills.continuity_check_skill import ContinuityCheckSkill
-        issues_json = json.dumps([
-            {"type": "soft", "severity": "info", "desc": "可以加强人物动机描写", "span": "他沉默不语"},
-            {"type": "soft", "severity": "warn", "desc": "道具出现未铺垫", "span": "神秘宝物"},
-        ], ensure_ascii=False)
+
+        issues_json = json.dumps(
+            [
+                {
+                    "type": "soft",
+                    "severity": "info",
+                    "desc": "可以加强人物动机描写",
+                    "span": "他沉默不语",
+                },
+                {"type": "soft", "severity": "warn", "desc": "道具出现未铺垫", "span": "神秘宝物"},
+            ],
+            ensure_ascii=False,
+        )
         ctx = _make_ctx(conn, "章节草稿正文。他沉默不语，掏出神秘宝物。", [], issues_json)
         ContinuityCheckSkill().run(ctx)
         issues = ctx.workspace.get("continuity_issues", [])
@@ -71,6 +97,7 @@ class TestSoftConflict:
     def test_empty_llm_response_no_issues(self, conn):
         """LLM 返回空数组 → 无软问题（baseline）。"""
         from novelforge.skills.continuity_check_skill import ContinuityCheckSkill
+
         ctx = _make_ctx(conn, "平静的一章。", [], "[]")
         result = ContinuityCheckSkill().run(ctx)
         assert result.ok
@@ -81,6 +108,7 @@ class TestSoftConflict:
     def test_llm_error_graceful_fallback(self, conn):
         """LLM 返回无效 JSON → 降级为空（不崩溃）。"""
         from novelforge.skills.continuity_check_skill import ContinuityCheckSkill
+
         ctx = _make_ctx(conn, "草稿正文。", [], "invalid json {{{{")
         result = ContinuityCheckSkill().run(ctx)
         # 不崩溃，soft issues 不会存在（fallback=[]）
@@ -88,8 +116,8 @@ class TestSoftConflict:
 
     def test_hard_block_from_validator_still_blocks(self, conn):
         """确定性 validator 发现 block 级问题 → ok=False（不受 LLM 软检查影响）。"""
-        from novelforge.skills.continuity_check_skill import ContinuityCheckSkill
         from novelforge.ids import new_id
+        from novelforge.skills.continuity_check_skill import ContinuityCheckSkill
 
         # 建立一个境界 canon fact：陆天 境界=炼气
         eid = new_id("ent")
@@ -118,6 +146,7 @@ class TestSoftConflict:
     def test_skill_result_payload_has_issues_key(self, conn):
         """skill result.payload 包含 'issues' 键。"""
         from novelforge.skills.continuity_check_skill import ContinuityCheckSkill
+
         ctx = _make_ctx(conn, "草稿。", [], "[]")
         result = ContinuityCheckSkill().run(ctx)
         assert "issues" in result.payload
@@ -125,6 +154,7 @@ class TestSoftConflict:
     def test_multiple_soft_issues_all_preserved(self, conn):
         """多条软问题全部保留（不去重/截断）。"""
         from novelforge.skills.continuity_check_skill import ContinuityCheckSkill
+
         issues = [
             {"type": "soft", "severity": "warn", "desc": f"问题{i}", "span": "草稿内容"}
             for i in range(5)

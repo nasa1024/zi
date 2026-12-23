@@ -6,11 +6,11 @@ v22/F3 极性序列：``low_streak`` / ``polarity_streak`` / ``last_polarity`` �
 ``craft/polarity.settle`` 按 ``pacing_state`` 逐章历史**重算**写入（重写章节也安全）；
 ``update`` 只维护旧的累积计数，``_upsert_cursor`` 不触碰这三列。
 """
+
 from __future__ import annotations
 
 import sqlite3
 from dataclasses import dataclass
-from typing import Optional
 
 from ..config import PolarityConfig
 
@@ -26,23 +26,23 @@ class PacingState:
     buildup: int = 0
     recent_high_streak: int = 0
     # v22/F3：截至最新已结算章的极性序列（见 recompute_polarity_streaks）
-    low_streak: int = 0                    # 连续低谷（转向为 -）章数
-    polarity_streak: int = 0               # 与 last_polarity 同向的连续章数
-    last_polarity: str | None = None    # 最新已结算章的实际转向 + / - / ±
+    low_streak: int = 0  # 连续低谷（转向为 -）章数
+    polarity_streak: int = 0  # 与 last_polarity 同向的连续章数
+    last_polarity: str | None = None  # 最新已结算章的实际转向 + / - / ±
     # needs_turn 的阈值；get_state(max_low_streak=…) 可覆盖，默认取 PolarityConfig
     max_low_streak: int = PolarityConfig.max_low_streak
 
     @property
     def needs_small_payoff(self) -> bool:
-        return self.kchars_since_small_payoff >= 3.0   # 每 3k 字一次小爽点
+        return self.kchars_since_small_payoff >= 3.0  # 每 3k 字一次小爽点
 
     @property
     def needs_big_payoff(self) -> bool:
-        return self.chapters_since_big_payoff >= 10    # 每卷（约10章）一次大爽点
+        return self.chapters_since_big_payoff >= 10  # 每卷（约10章）一次大爽点
 
     @property
     def needs_cooldown(self) -> bool:
-        return self.recent_high_streak >= 3             # 连续3章高潮要回落防麻木
+        return self.recent_high_streak >= 3  # 连续3章高潮要回落防麻木
 
     @property
     def needs_turn(self) -> bool:
@@ -58,13 +58,14 @@ class PacingController:
         max_low_streak: int | None = None,
     ) -> PacingState:
         limit = (
-            max(1, int(max_low_streak)) if max_low_streak is not None
+            max(1, int(max_low_streak))
+            if max_low_streak is not None
             else PolarityConfig.max_low_streak
         )
         row = conn.execute("SELECT * FROM pacing_cursor WHERE id=1").fetchone()
         if row is None:
             return PacingState(max_low_streak=limit)
-        keys = set(row.keys())   # v22 之前的库没有极性列 → 取默认值
+        keys = set(row.keys())  # v22 之前的库没有极性列 → 取默认值
 
         def _int(name: str) -> int:
             return int(row[name] or 0) if name in keys else 0
@@ -101,12 +102,8 @@ class PacingController:
         state = self.get_state(conn)
 
         has_big_payoff = any(b.get("beat_type") == "payoff_beat" for b in beats)
-        has_small_payoff = any(
-            b.get("beat_type") in ("turn", "payoff_beat") for b in beats
-        )
-        is_high_tension = any(
-            b.get("beat_type") in ("tension_point", "payoff_beat") for b in beats
-        )
+        has_small_payoff = any(b.get("beat_type") in ("turn", "payoff_beat") for b in beats)
+        is_high_tension = any(b.get("beat_type") in ("tension_point", "payoff_beat") for b in beats)
         has_aftermath = any(b.get("beat_type") == "aftermath" for b in beats)
 
         # 大爽点计数

@@ -4,6 +4,7 @@ LangGraph can replay a node after a process failure.  Domain writes therefore
 need stable source keys so replay can reuse existing decisions/plans instead of
 silently duplicating them.
 """
+
 from __future__ import annotations
 
 import sqlite3

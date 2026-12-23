@@ -1,0 +1,24 @@
+repos:
+  - repo: local
+    hooks:
+      - id: ruff-check
+        name: ruff check
+        entry: uv run ruff check
+        language: system
+        types: [python]
+        files: ^(novelforge|tests)/
+      - id: ruff-format
+        name: ruff format --check
+        entry: uv run ruff format --check
+        language: system
+        types: [python]
+        files: ^(novelforge|tests)/
+      - id: eslint
+        name: eslint (web)
+        entry: >-
+          node -e "const { execFileSync } = require('node:child_process');
+          const files = process.argv.slice(1).map((f) => f.replace(/^web[\\/]/, ''));
+          execFileSync(process.execPath, ['node_modules/eslint/bin/eslint.js', '--max-warnings=0', ...files], { cwd: 'web', stdio: 'inherit' });"
+        language: system
+        files: ^web/.*\.(ts|tsx|js|jsx|mjs|cjs)$
+        exclude: ^web/(dist|node_modules|playwright-report|test-results)/|\.d\.ts$

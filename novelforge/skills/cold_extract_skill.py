@@ -10,17 +10,20 @@
 
 所有结果进 staging（fact_candidates），永不自动 canon，由人工审核。
 """
+
 from __future__ import annotations
 
 import json
 import re
 
+from ..control_plane.llm.tiers import ModelTier
 from ..control_plane.skill_base import DoDOutcome, SkillContext, SkillResult
 from ..control_plane.skill_contract import (
-    DoDCheck, IOSpec, SkillContract, SkillTrigger,
+    DoDCheck,
+    IOSpec,
+    SkillContract,
+    SkillTrigger,
 )
-from ..control_plane.llm.tiers import ModelTier
-
 
 _CONTRACT = SkillContract(
     name="cold_extract",
@@ -145,7 +148,8 @@ class ColdExtractSkill:
                 from ..writing_profiles import get_project_writing_profile
 
                 profile = get_project_writing_profile(
-                    ctx.conn, chapter=ctx.target_chapter,
+                    ctx.conn,
+                    chapter=ctx.target_chapter,
                 )
             else:
                 from ..writing_profiles import normalize_writing_selection
@@ -159,15 +163,15 @@ class ColdExtractSkill:
                 skill_name="cold_extract",
                 ok=False,
                 payload={"proposals": []},
-                dod_outcomes=[DoDOutcome("has_proposals", passed=False,
-                                        detail="source_text 为空")],
+                dod_outcomes=[DoDOutcome("has_proposals", passed=False, detail="source_text 为空")],
                 usage_summary="skipped",
             )
 
         is_english = str(profile.get("content_language") or "").startswith("en")
         user_msg = (
             f"Source text for Chapter {chapter_no}:\n\n{source_text[:8000]}"
-            if is_english else f"第 {chapter_no} 章正文如下：\n\n{source_text[:8000]}"
+            if is_english
+            else f"第 {chapter_no} 章正文如下：\n\n{source_text[:8000]}"
         )
 
         from ..control_plane.llm.provider import Message
@@ -175,7 +179,9 @@ class ColdExtractSkill:
 
         messages = [Message(role="user", content=user_msg)]
         system = compile_system_prompt(
-            _SYSTEM, profile, english_system=_EN_SYSTEM,
+            _SYSTEM,
+            profile,
+            english_system=_EN_SYSTEM,
         )
         if is_english:
             # English projects need value-level validation, not just an English
@@ -216,8 +222,9 @@ class ColdExtractSkill:
         ctx.workspace["raw_response"] = resp.text
 
         dod = [
-            DoDOutcome("has_proposals", passed=bool(proposals),
-                       detail=f"proposals={len(proposals)}"),
+            DoDOutcome(
+                "has_proposals", passed=bool(proposals), detail=f"proposals={len(proposals)}"
+            ),
         ]
         return SkillResult(
             skill_name="cold_extract",
@@ -273,7 +280,9 @@ def _parse_proposals_validated(
     if str(content_language or "").startswith("en"):
         if not all(
             _english_proposal_values_match(
-                p, content_language, source_text=source_text,
+                p,
+                content_language,
+                source_text=source_text,
             )
             for p in proposals
         ):
@@ -303,7 +312,8 @@ def _english_proposal_values_match(
             if not value.strip() or not any(char.isalpha() for char in value):
                 return True
             if not _CJK_VALUE_RE.search(value) and language_matches(
-                value, content_language,
+                value,
+                content_language,
             ):
                 return True
             # English fiction may deliberately preserve a CJK proper noun or

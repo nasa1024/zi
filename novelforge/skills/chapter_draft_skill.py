@@ -4,20 +4,22 @@
     workspace["draft_text"]    原始草稿正文
     workspace["proposals"]     兼容旧模型输出的可选提案；允许空列表
 """
+
 from __future__ import annotations
 
 import json
 import re
-from typing import Optional
 
-from ..control_plane.skill_base import DoDOutcome, Skill, SkillContext, SkillResult
-from ..control_plane.skill_contract import (
-    DoDCheck, IOSpec, SkillContract, SkillTrigger,
-)
 from ..control_plane.llm.tiers import ModelTier
+from ..control_plane.skill_base import DoDOutcome, SkillContext, SkillResult
+from ..control_plane.skill_contract import (
+    DoDCheck,
+    IOSpec,
+    SkillContract,
+    SkillTrigger,
+)
 from ..planning.contract_fields import normalize_witnesses
 from ..writing_profiles import compile_system_prompt, get_project_writing_profile
-
 
 _CONTRACT = SkillContract(
     name="chapter_draft",
@@ -77,7 +79,8 @@ class ChapterDraftSkill:
         chapter_goal: str = ctx.workspace.get("chapter_goal", "")
         target_chars: int = ctx.extra.get("draft_target_chars", 3000)
         profile = ctx.workspace.get("writing_profile") or get_project_writing_profile(
-            ctx.conn, chapter=ctx.target_chapter,
+            ctx.conn,
+            chapter=ctx.target_chapter,
         )
         language = str(profile.get("content_language") or "zh-CN")
         is_english = language.startswith("en")
@@ -94,29 +97,32 @@ class ChapterDraftSkill:
             _s = recall.to_stable_context_str(language)
             if _s:
                 stable = (
-                    f"## Stable world context\n{_s}" if is_english
-                    else f"## 世界设定（稳定）\n{_s}"
+                    f"## Stable world context\n{_s}" if is_english else f"## 世界设定（稳定）\n{_s}"
                 )
             else:
                 stable = ""
             dynamic = recall.to_dynamic_context_str(language)
         context_block = "\n\n".join(
-            p for p in (
+            p
+            for p in (
                 stable or "",
                 (
-                    f"## Current world state\n{dynamic}" if is_english
+                    f"## Current world state\n{dynamic}"
+                    if is_english
                     else f"## 世界状态（当前）\n{dynamic}"
-                ) if dynamic else "",
-            ) if p
+                )
+                if dynamic
+                else "",
+            )
+            if p
         ) or ("(No recalled context)" if is_english else "(无召回上下文)")
         beats_str = _fmt_beats(beats)
 
         # Prompt 顺序固定为：稳定世界 → 当前状态 → 计划契约 → 文风 →
         # 本章任务/Beat Sheet。同章多候选间字节一致，前缀缓存不受影响。
         anchor_block = ctx.workspace.get("style_anchor_block", "")
-        contract_block = (
-            ctx.workspace.get("chapter_contract_context")
-            or ctx.workspace.get("future_guardrails", "")
+        contract_block = ctx.workspace.get("chapter_contract_context") or ctx.workspace.get(
+            "future_guardrails", ""
         )
         # v22：特性扩展动态提示（承诺提醒/转机要求/信息差机会），紧跟契约之后。
         craft_brief = ctx.workspace.get("craft_brief", "")
@@ -129,7 +135,7 @@ class ChapterDraftSkill:
                 + "## Chapter Task\n"
                 + f"Chapter {ctx.target_chapter}\n"
                 + f"Target length: {target_range[0]}-{target_range[1]} words "
-                  f"(aim for about {target_words})\n"
+                f"(aim for about {target_words})\n"
                 + f"Chapter goal: {chapter_goal or 'Advance the story according to the profile.'}\n\n"
                 + f"## Beat Sheet\n{beats_str}"
             )
@@ -147,6 +153,7 @@ class ChapterDraftSkill:
             )
 
         from ..control_plane.llm.provider import CacheHint, Message
+
         # 根据 provider 能力动态选 max_tokens：取模型上限的一半（留余量），最少 8192
         model_id = ctx.llm.model_for(ModelTier.STRONG)
         caps = ctx.llm._provider.capabilities(model_id)
@@ -164,6 +171,7 @@ class ChapterDraftSkill:
         # 空文）、语言错误或未达到 profile 硬下限时在同档重采样一次。把这些
         # 硬约束放进 parser，避免“有文本但 DoD 失败”的稿件绕过 validated 重试。
         from ..text_metrics import count_content_units, language_matches
+
         hard_min = int(quality_rules.get("hard_min_words") or 1000)
 
         def _parse_draft(text: str):
@@ -208,18 +216,24 @@ class ChapterDraftSkill:
         proposal_output_valid = _proposal_output_valid(raw_text)
         dod = [
             DoDOutcome(
-                "min_length", passed=content_count >= hard_min,
+                "min_length",
+                passed=content_count >= hard_min,
                 detail=(
                     f"words={content_count}; hard_min={hard_min}"
-                    if is_english else f"字数={content_count}"
+                    if is_english
+                    else f"字数={content_count}"
                 ),
             ),
             DoDOutcome(
-                "language_match", passed=language_ok,
+                "language_match",
+                passed=language_ok,
                 detail=f"expected={language}",
             ),
-            DoDOutcome("proposal_output_valid", passed=proposal_output_valid,
-                       detail=f"proposals={len(proposals)}; valid={proposal_output_valid}"),
+            DoDOutcome(
+                "proposal_output_valid",
+                passed=proposal_output_valid,
+                detail=f"proposals={len(proposals)}; valid={proposal_output_valid}",
+            ),
         ]
 
         return SkillResult(

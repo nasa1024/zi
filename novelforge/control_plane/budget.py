@@ -2,11 +2,11 @@
 
 每章一个 Ledger 实例；CircuitBreaker 在 generate 前 guard() 检查剩余预算。
 """
+
 from __future__ import annotations
 
 import threading
 from dataclasses import dataclass, field
-
 
 # 粗略定价（$/1M tokens），按各平台公开价（cache_hit 价仅对 _CACHED_INPUT_PRICING 中的模型生效）
 _PRICING: dict[str, tuple[float, float]] = {
@@ -18,8 +18,8 @@ _PRICING: dict[str, tuple[float, float]] = {
     "deepseek-chat": (0.27, 1.10),
     "deepseek-reasoner": (0.55, 2.19),
     # DeepSeek V4
-    "deepseek-v4-flash": (0.27, 1.10),   # V4 Flash（参考 V3 价格，官方未公布时用此估算）
-    "deepseek-v4-pro": (0.55, 2.19),     # V4 Pro（参考 R1 价格，官方未公布时用此估算）
+    "deepseek-v4-flash": (0.27, 1.10),  # V4 Flash（参考 V3 价格，官方未公布时用此估算）
+    "deepseek-v4-pro": (0.55, 2.19),  # V4 Pro（参考 R1 价格，官方未公布时用此估算）
     # Google Gemini 4：2026-11-30 前推广价 $2/$10，之后标准价 $4/$20。
     # 熔断按标准价保守估算；思考 token 按输出计费（provider 已并入 output）。
     "gemini-4-argon": (4.0, 20.0),
@@ -28,7 +28,7 @@ _PRICING: dict[str, tuple[float, float]] = {
 # 隐式缓存命中的输入单价（$/1M）。仅列出 Usage.input 已包含缓存命中量的模型；
 # 未列出的模型保持旧口径（cache_read 不参与计价）。
 _CACHED_INPUT_PRICING: dict[str, float] = {
-    "gemini-4-argon": 0.20,   # 95% 折扣（推广期 $0.10）
+    "gemini-4-argon": 0.20,  # 95% 折扣（推广期 $0.10）
 }
 
 
@@ -40,16 +40,12 @@ def _estimate_cost(tokens_in: int, tokens_out: int, model: str, cached_in: int =
     if cached_p is None or cached_in <= 0:
         return (tokens_in * in_p + tokens_out * out_p) / 1_000_000
     cached_in = min(cached_in, tokens_in)
-    return (
-        (tokens_in - cached_in) * in_p + cached_in * cached_p + tokens_out * out_p
-    ) / 1_000_000
+    return ((tokens_in - cached_in) * in_p + cached_in * cached_p + tokens_out * out_p) / 1_000_000
 
 
 class CircuitTripped(Exception):
     def __init__(self, reason: str, spent: float, cap: float) -> None:
-        super().__init__(
-            f"circuit_tripped:{reason} spent={spent:.4f} cap={cap:.4f}"
-        )
+        super().__init__(f"circuit_tripped:{reason} spent={spent:.4f} cap={cap:.4f}")
         self.reason = reason
         self.spent = spent
         self.cap = cap

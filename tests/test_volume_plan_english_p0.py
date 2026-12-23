@@ -108,10 +108,12 @@ def test_volume_plan_retries_when_any_nested_visible_value_is_not_english():
     wrong = [_english_plan(1), _english_plan(2)]
     wrong[1]["beats"][1]["summary"] = "危机继续加剧"
     valid = [_english_plan(1), _english_plan(2)]
-    context, provider = _skill_context([
-        _plans_response(wrong),
-        _plans_response(valid),
-    ])
+    context, provider = _skill_context(
+        [
+            _plans_response(wrong),
+            _plans_response(valid),
+        ]
+    )
 
     result = VolumePlanSkill().run(context)
 
@@ -127,20 +129,32 @@ def test_volume_plan_retries_when_any_nested_visible_value_is_not_english():
 def test_strict_volume_parser_rejects_extra_chapters_outside_exact_window():
     from novelforge.skills.volume_plan_skill import _parse_plans_validated
 
-    response = _plans_response([
-        _english_plan(1), _english_plan(2), _english_plan(99),
-    ])
+    response = _plans_response(
+        [
+            _english_plan(1),
+            _english_plan(2),
+            _english_plan(99),
+        ]
+    )
 
-    assert _parse_plans_validated(
-        response, 1, 2, content_language="en-US",
-    ) is None
+    assert (
+        _parse_plans_validated(
+            response,
+            1,
+            2,
+            content_language="en-US",
+        )
+        is None
+    )
 
 
 def test_volume_plan_uses_complete_deterministic_english_fallback_after_retries():
     from novelforge.skills.volume_plan_skill import VolumePlanSkill
 
     context, provider = _skill_context(
-        ["not json", "still not json"], plan_from=3, plan_to=5,
+        ["not json", "still not json"],
+        plan_from=3,
+        plan_to=5,
     )
 
     result = VolumePlanSkill().run(context)
@@ -161,13 +175,13 @@ def test_volume_plan_uses_complete_deterministic_english_fallback_after_retries(
 def test_english_volume_service_localizes_route_rationale_and_missing_key_error(
     monkeypatch,
 ):
+    import novelforge.planning.service as service_module
     from novelforge.control_plane.budget import BudgetLedger
     from novelforge.control_plane.llm.fake_provider import FakeProvider
     from novelforge.control_plane.llm.gateway import LLMGateway
     from novelforge.db.connection import init_db_from_conn
     from novelforge.planning.service import PlanningService
     from novelforge.writing_profiles import initialize_project_writing_profile
-    import novelforge.planning.service as service_module
 
     conn = sqlite3.connect(":memory:")
     conn.row_factory = sqlite3.Row
@@ -177,20 +191,29 @@ def test_english_volume_service_localizes_route_rationale_and_missing_key_error(
         "INSERT INTO volumes(id, volume_no, title, synopsis, objective, key_results, "
         "start_chapter, end_chapter) VALUES(?,?,?,?,?,?,?,?)",
         (
-            "volume_1", 1, "The Glass Stair",
+            "volume_1",
+            1,
+            "The Glass Stair",
             "Mara climbs the tower to recover her stolen name.",
-            "Mara opens the first sealed passage.", "[]", 1, 10,
+            "Mara opens the first sealed passage.",
+            "[]",
+            1,
+            10,
         ),
     )
     conn.commit()
 
-    provider = FakeProvider(responses=[
-        _plans_response([_english_plan(1), _english_plan(2)]),
-    ])
+    provider = FakeProvider(
+        responses=[
+            _plans_response([_english_plan(1), _english_plan(2)]),
+        ]
+    )
     ledger = BudgetLedger(max_tokens=1_000_000, max_usd=10.0)
     gateway = LLMGateway(provider, ledger)
     monkeypatch.setattr(
-        service_module, "build_project_gateway", lambda *args, **kwargs: gateway,
+        service_module,
+        "build_project_gateway",
+        lambda *args, **kwargs: gateway,
     )
 
     window = PlanningService().generate_window(
@@ -210,7 +233,9 @@ def test_english_volume_service_localizes_route_rationale_and_missing_key_error(
     assert window.metadata == {"degraded": False, "tier_used": "strong"}
 
     monkeypatch.setattr(
-        service_module, "build_project_gateway", lambda *args, **kwargs: None,
+        service_module,
+        "build_project_gateway",
+        lambda *args, **kwargs: None,
     )
     missing_key = PlanningService().generate_window(
         conn,

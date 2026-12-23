@@ -2,6 +2,7 @@
 
 纯 Python、无 numpy、无网络、无新依赖：分词→hash 分桶→tf 加权→L2 归一。
 """
+
 from __future__ import annotations
 
 import math

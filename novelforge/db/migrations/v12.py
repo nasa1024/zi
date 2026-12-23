@@ -3,9 +3,12 @@
 注意：历史上没有任何迁移创建过 foreshadow 表（它只在 schema.sql 基线里），
 从 v4 一路迁上来的老库可能整表缺失——缺表时按 v12 形态整表创建，存在则补列。
 """
+
 from __future__ import annotations
+
 import sqlite3
-from . import register, column_exists, table_exists
+
+from . import column_exists, register, table_exists
 
 _FORESHADOW_V12 = """
 CREATE TABLE IF NOT EXISTS foreshadow (
@@ -51,7 +54,9 @@ def migrate_v12(conn: sqlite3.Connection) -> None:
         if not column_exists(conn, "foreshadow", "last_mentioned_chapter"):
             conn.execute("ALTER TABLE foreshadow ADD COLUMN last_mentioned_chapter INTEGER")
         if not column_exists(conn, "foreshadow", "advance_count"):
-            conn.execute("ALTER TABLE foreshadow ADD COLUMN advance_count INTEGER NOT NULL DEFAULT 0")
+            conn.execute(
+                "ALTER TABLE foreshadow ADD COLUMN advance_count INTEGER NOT NULL DEFAULT 0"
+            )
         if not column_exists(conn, "foreshadow", "last_advanced_chapter"):
             conn.execute("ALTER TABLE foreshadow ADD COLUMN last_advanced_chapter INTEGER")
         if not column_exists(conn, "foreshadow", "origin"):

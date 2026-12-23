@@ -1,4 +1,5 @@
 """M5 测试：⑦ 质量分门控 + 润色 pass、⑧ 伏笔回收健康度。全部 FakeProvider，无网络。"""
+
 from __future__ import annotations
 
 import pytest
@@ -6,14 +7,15 @@ from fastapi.testclient import TestClient
 
 from novelforge.craft.candidate_judge import score_chapter
 
-
 # ── fixtures ──────────────────────────────────────────────────────────────────
+
 
 @pytest.fixture
 def tmp_data(tmp_path, monkeypatch):
     monkeypatch.setenv("NOVELFORGE_DATA", str(tmp_path))
     import novelforge.app.autopilot_manager as ap_mod
     import novelforge.app.deps as deps_mod
+
     deps_mod._registry = None
     ap_mod._manager = None
     yield tmp_path
@@ -24,6 +26,7 @@ def tmp_data(tmp_path, monkeypatch):
 @pytest.fixture
 def client(tmp_data):
     from novelforge.app.main import app
+
     with TestClient(app) as c:
         yield c
 
@@ -37,6 +40,7 @@ def project(client):
 
 def _open_conn(project_id):
     from novelforge.app.deps import get_registry
+
     return get_registry().open_conn(project_id)
 
 
@@ -55,12 +59,15 @@ def _make_gateway(responses=None, factory=None):
     from novelforge.control_plane.budget import BudgetLedger
     from novelforge.control_plane.llm.fake_provider import FakeProvider
     from novelforge.control_plane.llm.gateway import LLMGateway
+
     fake = FakeProvider(responses=responses, factory=factory)
-    return LLMGateway(fake, BudgetLedger(max_tokens=10_000_000, max_usd=100.0,
-                                         max_revise_rounds=100)), fake
+    return LLMGateway(
+        fake, BudgetLedger(max_tokens=10_000_000, max_usd=100.0, max_revise_rounds=100)
+    ), fake
 
 
 # ── score_chapter 单元测试 ────────────────────────────────────────────────────
+
 
 class TestScoreChapter:
     def test_parses_score(self):
@@ -82,9 +89,11 @@ class TestScoreChapter:
 
 # ── 质量门控流水线集成 ────────────────────────────────────────────────────────
 
+
 class TestQualityGate:
-    def _build_orch(self, project, *, scores: list[str], polish_text: str | None = None,
-                    quality_enabled=True):
+    def _build_orch(
+        self, project, *, scores: list[str], polish_text: str | None = None, quality_enabled=True
+    ):
         """scores: 依次返回的评分 JSON；polish_text: 润色调用的返回正文。"""
         from novelforge.config import NovelForgeConfig
         from novelforge.control_plane.orchestrator import Orchestrator
@@ -95,16 +104,18 @@ class TestQualityGate:
 
         def factory(messages, model=""):
             user = str(messages[-1].content) if messages else ""
-            if "## 规划任务" in user:   # planner：给合法 beats，避免 beat_contract 硬 block
-                return ('[{"beat_type":"setup","summary":"铺垫","value_axis":"平静→紧张"},'
-                        '{"beat_type":"hook","summary":"悬念","value_axis":"紧张→悬念"}]')
+            if "## 规划任务" in user:  # planner：给合法 beats，避免 beat_contract 硬 block
+                return (
+                    '[{"beat_type":"setup","summary":"铺垫","value_axis":"平静→紧张"},'
+                    '{"beat_type":"hook","summary":"悬念","value_axis":"紧张→悬念"}]'
+                )
             if "本章任务" in user:
                 return _draft_response("初稿正文，节奏平平。" * 100)
             if "一致性问题" in user:
                 return "修订稿正文。" * 150
-            if "工艺问题" in user:           # 润色调用
+            if "工艺问题" in user:  # 润色调用
                 return polish_text or ("润色后正文，钩子拉满。" * 100)
-            if "本章目标" in user:           # 评分调用（_SCORE_SYSTEM 的 user 前缀）
+            if "本章目标" in user:  # 评分调用（_SCORE_SYSTEM 的 user 前缀）
                 return score_queue.pop(0) if score_queue else '{"score": 5}'
             if "章正文：" in user:
                 return "本章摘要。"
@@ -122,7 +133,8 @@ class TestQualityGate:
     def test_low_score_triggers_polish_keeps_better(self, client, project):
         """低分（4）→ 润色 → 复评 8 → 保留润色稿，最终分 8。"""
         orch, fake = self._build_orch(
-            project, scores=['{"score": 4.0}', '{"score": 8.0}'],
+            project,
+            scores=['{"score": 4.0}', '{"score": 8.0}'],
         )
         conn = _open_conn(project)
         try:
@@ -141,7 +153,8 @@ class TestQualityGate:
     def test_polish_made_worse_reverts(self, client, project):
         """润色复评 3 < 原 4 → 回退原稿，保留原分。"""
         orch, _ = self._build_orch(
-            project, scores=['{"score": 4.0}', '{"score": 3.0}'],
+            project,
+            scores=['{"score": 4.0}', '{"score": 3.0}'],
         )
         conn = _open_conn(project)
         try:
@@ -162,8 +175,7 @@ class TestQualityGate:
         finally:
             conn.close()
         assert outcome.quality_score == 9.0
-        polish_calls = [c for c in fake.calls
-                        if "工艺问题" in str(c["messages"][-1].content)]
+        polish_calls = [c for c in fake.calls if "工艺问题" in str(c["messages"][-1].content)]
         assert not polish_calls
 
     def test_extension_warns_do_not_trigger_polish(self, client, project):
@@ -190,9 +202,12 @@ class TestQualityGate:
         assert len(dormant) >= 3
         assert all(i["severity"] == "warn" and i["advisory"] for i in dormant)
         assert outcome.quality_score == 9.0
-        polish_calls = [c for c in fake.calls
-                        if "工艺问题" in str(c["messages"][-1].content)
-                        or "润色补丁任务" in str(c["messages"][-1].content)]
+        polish_calls = [
+            c
+            for c in fake.calls
+            if "工艺问题" in str(c["messages"][-1].content)
+            or "润色补丁任务" in str(c["messages"][-1].content)
+        ]
         assert not polish_calls
         score_calls = [c for c in fake.calls if "本章目标" in str(c["messages"][-1].content)]
         assert len(score_calls) == 1
@@ -212,7 +227,8 @@ class TestQualityGate:
         finally:
             conn.close()
         orch, fake = self._build_orch(
-            project, scores=['{"score": 4.0}', '{"score": 8.0}'],
+            project,
+            scores=['{"score": 4.0}', '{"score": 8.0}'],
         )
         conn = _open_conn(project)
         try:
@@ -220,9 +236,12 @@ class TestQualityGate:
             assert outcome.ok, outcome.error
         finally:
             conn.close()
-        polish_prompts = [str(c["messages"][-1].content) for c in fake.calls
-                          if "工艺问题" in str(c["messages"][-1].content)
-                          or "润色补丁任务" in str(c["messages"][-1].content)]
+        polish_prompts = [
+            str(c["messages"][-1].content)
+            for c in fake.calls
+            if "工艺问题" in str(c["messages"][-1].content)
+            or "润色补丁任务" in str(c["messages"][-1].content)
+        ]
         assert polish_prompts
         assert any("血仇0" in p for p in polish_prompts)
         assert outcome.quality_score == 8.0
@@ -236,12 +255,12 @@ class TestQualityGate:
         finally:
             conn.close()
         assert outcome.quality_score is None
-        score_calls = [c for c in fake.calls
-                       if c["system"] and "打分" in c["system"]]
+        score_calls = [c for c in fake.calls if c["system"] and "打分" in c["system"]]
         assert not score_calls
 
 
 # ── 伏笔健康度 ────────────────────────────────────────────────────────────────
+
 
 class TestForeshadowHealth:
     def _seed_fs(self, project, rows):
@@ -267,16 +286,20 @@ class TestForeshadowHealth:
         conn = _open_conn(project)
         conn.execute(
             "INSERT INTO pipeline_run(run_id, chapter, project_id, status)"
-            " VALUES('r1', 5, ?, 'completed')", (project,),
+            " VALUES('r1', 5, ?, 'completed')",
+            (project,),
         )
         conn.commit()
         conn.close()
-        self._seed_fs(project, [
-            ("黑袍人身份", "planted", 3),      # 逾期
-            ("古剑来历", "overdue", 4),        # 逾期
-            ("宗门大比", "planted", 7),        # 3 章内到期
-            ("已回收", "paid_off", 2),         # 不计
-        ])
+        self._seed_fs(
+            project,
+            [
+                ("黑袍人身份", "planted", 3),  # 逾期
+                ("古剑来历", "overdue", 4),  # 逾期
+                ("宗门大比", "planted", 7),  # 3 章内到期
+                ("已回收", "paid_off", 2),  # 不计
+            ],
+        )
         body = client.get(f"/v1/{project}/foreshadow/health").json()
         assert body["open_count"] == 3
         assert body["overdue_count"] == 2
@@ -289,7 +312,8 @@ class TestForeshadowHealth:
         conn = _open_conn(project)
         conn.execute(
             "INSERT INTO pipeline_run(run_id, chapter, project_id, status)"
-            " VALUES('r1', 5, ?, 'completed')", (project,),
+            " VALUES('r1', 5, ?, 'completed')",
+            (project,),
         )
         conn.commit()
         conn.close()
@@ -301,19 +325,22 @@ class TestForeshadowHealth:
 
     def test_flip_overdue_after_chapter(self, client, project):
         """生成章节后过期伏笔被翻转为 overdue。"""
-        import sqlite3
         from novelforge.control_plane.orchestrator import _flip_overdue_foreshadow
+
         self._seed_fs(project, [("旧伏笔", "planted", 2), ("未到期", "planted", 9)])
         conn = _open_conn(project)
         _flip_overdue_foreshadow(conn, 5)
-        rows = {r["label"]: r["state"] for r in
-                conn.execute("SELECT label, state FROM foreshadow").fetchall()}
+        rows = {
+            r["label"]: r["state"]
+            for r in conn.execute("SELECT label, state FROM foreshadow").fetchall()
+        }
         conn.close()
         assert rows["旧伏笔"] == "overdue"
         assert rows["未到期"] == "planted"
 
 
 # ── Autopilot 选项透传（候选数 / 质量评分 → 每章 cfg）─────────────────────────
+
 
 class TestAutopilotOptionPassthrough:
     def test_n_candidates_and_quality_reach_cfg(self, client, project, monkeypatch):
@@ -332,10 +359,16 @@ class TestAutopilotOptionPassthrough:
         monkeypatch.setattr(Orchestrator, "generate_chapter", fake_generate)
         monkeypatch.setattr(factory_mod, "build_gateway", lambda cfg, ledger=None: None)
 
-        r = client.post(f"/v1/{project}/autopilot/start", json={
-            "from_chapter": 1, "to_chapter": 1, "mode": "auto_promote",
-            "n_candidates": 3, "quality_check": True,
-        })
+        r = client.post(
+            f"/v1/{project}/autopilot/start",
+            json={
+                "from_chapter": 1,
+                "to_chapter": 1,
+                "mode": "auto_promote",
+                "n_candidates": 3,
+                "quality_check": True,
+            },
+        )
         assert r.status_code == 202
         sid = r.json()["session_id"]
         deadline = _time.time() + 5
@@ -350,6 +383,7 @@ class TestAutopilotOptionPassthrough:
         # 启动参数随会话持久化（resume 沿用）
         conn = _open_conn(project)
         import json as _json
+
         row = conn.execute(
             "SELECT req_json FROM autopilot_sessions WHERE session_id=?", (sid,)
         ).fetchone()
@@ -359,8 +393,13 @@ class TestAutopilotOptionPassthrough:
         assert req["quality_check"] is True
 
     def test_out_of_range_n_candidates_422(self, client, project):
-        r = client.post(f"/v1/{project}/autopilot/start", json={
-            "from_chapter": 1, "to_chapter": 1, "mode": "auto_promote",
-            "n_candidates": 9,
-        })
+        r = client.post(
+            f"/v1/{project}/autopilot/start",
+            json={
+                "from_chapter": 1,
+                "to_chapter": 1,
+                "mode": "auto_promote",
+                "n_candidates": 9,
+            },
+        )
         assert r.status_code == 422
