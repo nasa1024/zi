@@ -805,6 +805,10 @@ CREATE TABLE IF NOT EXISTS pipeline_run (
 );
 CREATE INDEX IF NOT EXISTS idx_pipeline_run_chapter ON pipeline_run(project_id, chapter);
 CREATE INDEX IF NOT EXISTS idx_pipeline_run_status  ON pipeline_run(status);
+CREATE INDEX IF NOT EXISTS idx_pipeline_run_project_started
+    ON pipeline_run(project_id, started_at DESC);
+CREATE INDEX IF NOT EXISTS idx_pipeline_run_project_chapter_started
+    ON pipeline_run(project_id, chapter, started_at DESC);
 
 -- 13a) v22/F6 多章连写：一次长输出调用起草连续多章，逐章校验后才进入 draft_index。
 -- 未处理/被丢弃的章节正文只留在 draft_batch_chapters，不推进 next_chapter_no。

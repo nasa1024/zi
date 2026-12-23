@@ -331,7 +331,7 @@ class TestMigrations:
         old, new = migrate(conn)
 
         assert (old, new) == ("18", SCHEMA_VERSION)
-        assert SCHEMA_VERSION == "23"
+        assert SCHEMA_VERSION == "24"
         for table in ("l2_scenes", "scene_vec", "drafts_fts"):
             assert table_exists(conn, table), f"v19 未修复 v18 缺表 {table}"
         assert column_exists(conn, "fact_candidates", "source_draft_id")
@@ -654,6 +654,56 @@ class TestMigrations:
         migrate_v23(conn)
         conn.commit()
         assert conn.execute("SELECT COUNT(*) FROM scene_vec").fetchone()[0] == 1
+        conn.close()
+
+    def test_v24_creates_pipeline_run_composite_indexes_and_avoids_temp_btree(self, tmp_path):
+        """v23 -> v24 迁移幂等补齐 pipeline_run 复合索引，并消除 ORDER BY started_at DESC 临时排序。"""
+        from novelforge import SCHEMA_VERSION
+        from novelforge.db.connection import init_db, set_meta
+        from novelforge.db.migrations import migrate
+        from novelforge.db.migrations.v24 import migrate_v24
+
+        conn = init_db(tmp_path / "legacy23.db")
+        conn.execute("DROP INDEX IF EXISTS idx_pipeline_run_project_started")
+        conn.execute("DROP INDEX IF EXISTS idx_pipeline_run_project_chapter_started")
+        set_meta(conn, "schema_version", "23")
+        conn.commit()
+
+        old, new = migrate(conn)
+        assert (old, new) == ("23", SCHEMA_VERSION)
+        indexes = {row["name"] for row in conn.execute("PRAGMA index_list(pipeline_run)")}
+        assert "idx_pipeline_run_project_started" in indexes
+        assert "idx_pipeline_run_project_chapter_started" in indexes
+
+        chapter_plan = " ".join(
+            row["detail"]
+            for row in conn.execute(
+                "EXPLAIN QUERY PLAN"
+                " SELECT pr.run_id FROM pipeline_run pr"
+                " WHERE pr.project_id = ? AND pr.chapter = ?"
+                " ORDER BY pr.started_at DESC LIMIT ?",
+                ("proj-1", 4, 5),
+            ).fetchall()
+        )
+        assert "idx_pipeline_run_project_chapter_started" in chapter_plan
+        assert "USE TEMP B-TREE FOR ORDER BY" not in chapter_plan
+
+        project_plan = " ".join(
+            row["detail"]
+            for row in conn.execute(
+                "EXPLAIN QUERY PLAN"
+                " SELECT pr.run_id FROM pipeline_run pr"
+                " WHERE pr.project_id = ?"
+                " ORDER BY pr.started_at DESC LIMIT ?",
+                ("proj-1", 30),
+            ).fetchall()
+        )
+        assert "idx_pipeline_run_project_started" in project_plan
+        assert "USE TEMP B-TREE FOR ORDER BY" not in project_plan
+
+        # 幂等重放无副作用
+        migrate_v24(conn)
+        conn.commit()
         conn.close()
 
     def test_get_db_version(self, tmp_path):
