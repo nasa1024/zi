@@ -48,6 +48,29 @@ export const FAILED_WRITING_SAVE_MESSAGE = '章节加载失败，尚未与服务
 
 const EMPTY_MAP: StoryMap = { plan: null, arcs: [], volumes: [], chapters: [] };
 const AUTOSAVE_DEBOUNCE_MS = 2000;
+const CHAPTER_RUNS_LIMIT = 10;
+const CANDIDATE_EXCERPT_CHARS = 220;
+
+function isRunDetailHistorical(
+  currentDraft: ChapterDraft | null,
+  detail: PipelineRunDetail | null,
+  afterSave = false,
+): boolean {
+  if (!detail || !currentDraft?.draft_text) return false;
+  if (detail.draft_text) {
+    return currentDraft.draft_text !== detail.draft_text;
+  }
+  if (currentDraft.sha256 && detail.draft_sha256) {
+    return currentDraft.sha256 !== detail.draft_sha256;
+  }
+  if (!afterSave && detail.draft_matches_current != null) {
+    return !detail.draft_matches_current;
+  }
+  if (currentDraft.revision_id && detail.draft_id) {
+    return currentDraft.revision_id !== detail.draft_id;
+  }
+  return afterSave;
+}
 
 async function optional<T>(promise: Promise<T>): Promise<T | null> {
   try {
@@ -203,6 +226,9 @@ export default function WritingWorkspacePage(): JSX.Element {
   const generationBaselineRunIdsRef = useRef<Set<string>>(new Set());
   const generationReconcileTokenRef = useRef(0);
   const generationReconcileRef = useRef<GenerationReconcile | null>(null);
+  const loadRequestIdRef = useRef(0);
+  const currentDraftRef = useRef<ChapterDraft | null>(null);
+  const fullDetailInFlightRef = useRef<string | null>(null);
 
   const [storyMap, setStoryMap] = useState<StoryMap>(EMPTY_MAP);
   const [cards, setCards] = useState<ChapterCard[]>([]);
@@ -261,6 +287,9 @@ export default function WritingWorkspacePage(): JSX.Element {
 
   const load = useCallback(async (): Promise<boolean> => {
     clearAutosaveTimer();
+    const requestId = loadRequestIdRef.current + 1;
+    loadRequestIdRef.current = requestId;
+    fullDetailInFlightRef.current = null;
     setLoading(true);
     setRunDetail(null);
     setAutosaveConflict(false);
@@ -273,8 +302,9 @@ export default function WritingWorkspacePage(): JSX.Element {
         optional(api.getChapterContract(project.project_id, chapter)),
         optional(api.getChapterAlignment(project.project_id, chapter)),
         optional(api.getChapterPlanVersions(project.project_id, chapter)),
-        api.listPipelineRuns(project.project_id, 100),
+        api.listPipelineRuns(project.project_id, CHAPTER_RUNS_LIMIT, chapter),
       ]);
+      if (loadRequestIdRef.current !== requestId) return false;
       knownRunIdsRef.current = new Set(runs.map((run) => run.run_id));
 
       const activeRun = runs.find((run) => (
@@ -303,21 +333,23 @@ export default function WritingWorkspacePage(): JSX.Element {
 
       let recoveredDraft = serverDraft;
       const latestRun = runs.find((run) => run.chapter === chapter && run.status === 'completed');
-      if (latestRun) {
-        const detail = await api.getPipelineRun(project.project_id, latestRun.run_id);
+      const shouldDeferRunDetail = Boolean(latestRun && recoveredDraft?.draft_text);
+      if (latestRun && !shouldDeferRunDetail) {
+        const detail = await api.getPipelineRun(project.project_id, latestRun.run_id, {
+          includeDraftText: true,
+          candidateExcerptChars: CANDIDATE_EXCERPT_CHARS,
+        });
+        if (loadRequestIdRef.current !== requestId) return false;
         if (!recoveredDraft?.draft_text && detail.draft_text) {
           recoveredDraft = {
             chapter,
             draft_text: detail.draft_text,
             word_count: detail.word_count,
+            sha256: detail.draft_sha256,
           };
         }
         setRunDetail(detail);
-        setCandidatesHistorical(Boolean(
-          recoveredDraft?.draft_text
-          && detail.draft_text
-          && recoveredDraft.draft_text !== detail.draft_text
-        ));
+        setCandidatesHistorical(isRunDetailHistorical(recoveredDraft, detail));
       } else {
         setCandidatesHistorical(false);
       }
@@ -334,6 +366,7 @@ export default function WritingWorkspacePage(): JSX.Element {
         }
         setPendingBackup(null);
       }
+      currentDraftRef.current = recoveredDraft;
       setStoryMap(mapWithChapters);
       setCards(chapterCards);
       setDraft(recoveredDraft);
@@ -357,13 +390,29 @@ export default function WritingWorkspacePage(): JSX.Element {
               ? '已恢复旧稿；继续编辑并停顿 2 秒后将建立可编辑修订'
               : '空白章节已解锁，可直接写作，停顿 2 秒后自动保存',
       );
+
+      if (latestRun && shouldDeferRunDetail) {
+        void api.getPipelineRun(project.project_id, latestRun.run_id, {
+          includeDraftText: false,
+          candidateExcerptChars: CANDIDATE_EXCERPT_CHARS,
+        }).then((detail) => {
+          if (loadRequestIdRef.current !== requestId) return;
+          setRunDetail(detail);
+          setCandidatesHistorical(isRunDetailHistorical(currentDraftRef.current, detail));
+        }).catch(() => {
+          // Keep the chapter editor interactive if optional candidate metadata fails.
+        });
+      }
       return true;
     } catch (err) {
+      if (loadRequestIdRef.current !== requestId) return false;
       setLoadError(errorMessage(err, '写作工作区加载失败，请稍后重试。'));
       setSaveMessage(FAILED_WRITING_SAVE_MESSAGE);
       return false;
     } finally {
-      setLoading(false);
+      if (loadRequestIdRef.current === requestId) {
+        setLoading(false);
+      }
     }
   }, [chapter, chapterKey, clearAutosaveTimer, project.project_id]);
 
@@ -388,6 +437,7 @@ export default function WritingWorkspacePage(): JSX.Element {
 
   useEffect(() => () => {
     clearAutosaveTimer();
+    loadRequestIdRef.current += 1;
     generationReconcileTokenRef.current += 1;
     generationAbortRef.current?.abort();
   }, [clearAutosaveTimer]);
@@ -396,6 +446,7 @@ export default function WritingWorkspacePage(): JSX.Element {
     clearAutosaveTimer();
     const latest = await api.getChapterDraft(project.project_id, chapter);
     const nextText = latest.draft_text || fallbackText;
+    currentDraftRef.current = latest;
     setDraft(latest);
     revisionIdRef.current = latest.revision_id ?? null;
     lastSyncedTextRef.current = nextText;
@@ -464,12 +515,13 @@ export default function WritingWorkspacePage(): JSX.Element {
         base_revision_id: revisionIdRef.current,
       });
       if (chapterKeyRef.current !== requestChapterKey) return;
+      currentDraftRef.current = saved;
       setDraft(saved);
       revisionIdRef.current = saved.revision_id ?? null;
       lastSyncedTextRef.current = saved.draft_text;
       setAutosaveConflict(false);
       setPendingBackup(null);
-      setCandidatesHistorical(Boolean(runDetail && saved.draft_text !== runDetail.draft_text));
+      setCandidatesHistorical(isRunDetailHistorical(saved, runDetail, true));
 
       if (latestTextRef.current === saved.draft_text) {
         setText(saved.draft_text);
@@ -500,7 +552,6 @@ export default function WritingWorkspacePage(): JSX.Element {
           scheduleAutosave();
         }
       }
-
       const [nextAlignment, nextVersions] = await Promise.all([
         optional(api.getChapterAlignment(project.project_id, chapter)),
         optional(api.getChapterPlanVersions(project.project_id, chapter)),
@@ -526,12 +577,14 @@ export default function WritingWorkspacePage(): JSX.Element {
         try {
           const latest = await api.getChapterDraft(project.project_id, chapter);
           if (chapterKeyRef.current === requestChapterKey) {
+            currentDraftRef.current = latest;
             setDraft(latest);
             revisionIdRef.current = latest.revision_id ?? null;
             lastSyncedTextRef.current = latest.draft_text;
           }
         } catch {
           if (chapterKeyRef.current === requestChapterKey) {
+            currentDraftRef.current = null;
             setDraft(null);
             revisionIdRef.current = null;
             hint += ' 最新修订版本同步失败，请刷新页面。';
@@ -670,7 +723,7 @@ export default function WritingWorkspacePage(): JSX.Element {
       await wait(1500);
       if (generationReconcileTokenRef.current !== token) return;
       try {
-        const runs = await api.listPipelineRuns(project.project_id, 100);
+        const runs = await api.listPipelineRuns(project.project_id, CHAPTER_RUNS_LIMIT, chapter);
         const newRun = targetRunId
           ? runs.find((run) => run.chapter === chapter && run.run_id === targetRunId)
           : runs.find((run) => run.chapter === chapter && !baselineRunIds.has(run.run_id));
@@ -779,10 +832,14 @@ export default function WritingWorkspacePage(): JSX.Element {
             setSaveMessage('生成稿已落盘，正在同步最新修订版本…');
             if (done.alignment_report) setAlignment(done.alignment_report);
             const syncRun = async (): Promise<void> => {
+              loadRequestIdRef.current += 1;
               try {
                 let fallbackText = done.draft_text ?? '';
                 if (done.run_id) {
-                  const detail = await api.getPipelineRun(project.project_id, done.run_id);
+                  const detail = await api.getPipelineRun(project.project_id, done.run_id, {
+                    includeDraftText: !fallbackText,
+                    candidateExcerptChars: CANDIDATE_EXCERPT_CHARS,
+                  });
                   setRunDetail(detail);
                   knownRunIdsRef.current.add(done.run_id);
                   fallbackText = detail.draft_text || fallbackText;
@@ -792,6 +849,7 @@ export default function WritingWorkspacePage(): JSX.Element {
                 setCandidatesHistorical(false);
                 navigateToStage('#candidates');
               } catch (syncError) {
+                currentDraftRef.current = null;
                 setDraft(null);
                 setSaveMessage('生成稿已落盘，但最新修订版本同步失败；刷新后再编辑保存');
                 setGenerationError(errorMessage(syncError, '生成完成，但正文修订同步失败'));
@@ -900,6 +958,34 @@ export default function WritingWorkspacePage(): JSX.Element {
     }
   };
 
+  const ensureFullRunDetail = useCallback(async (): Promise<void> => {
+    if (!runDetail) return;
+    const needsFull = Boolean(
+      runDetail.candidates_truncated
+      || runDetail.candidates.some((candidate) => candidate.length > candidate.draft_text.length),
+    );
+    if (!needsFull) return;
+    const targetRunId = runDetail.run_id;
+    if (fullDetailInFlightRef.current === targetRunId) return;
+    fullDetailInFlightRef.current = targetRunId;
+    const requestId = loadRequestIdRef.current;
+    try {
+      const fullDetail = await api.getPipelineRun(project.project_id, targetRunId, {
+        includeDraftText: false,
+      });
+      if (loadRequestIdRef.current !== requestId) return;
+      setRunDetail((previous) => (
+        previous?.run_id === targetRunId ? fullDetail : previous
+      ));
+    } catch {
+      // Keep excerpt view interactive if full candidate expansion fails.
+    } finally {
+      if (fullDetailInFlightRef.current === targetRunId) {
+        fullDetailInFlightRef.current = null;
+      }
+    }
+  }, [project.project_id, runDetail]);
+
   const card = cards.find((item) => item.chapter === chapter);
   const title = contract?.title || card?.title || `第 ${chapter} 章`;
   const candidateReadOnlyReason = generating
@@ -976,6 +1062,7 @@ export default function WritingWorkspacePage(): JSX.Element {
               contentLanguage={project.content_language}
               selecting={selecting}
               readOnlyReason={candidateReadOnlyReason}
+              onEnsureFullCandidates={ensureFullRunDetail}
               onSelect={(index) => void selectCandidate(index)}
             />
           )}

@@ -5,7 +5,7 @@ from __future__ import annotations
 import json as _json
 from concurrent.futures import ThreadPoolExecutor
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import StreamingResponse
 
 from ...config import NovelForgeConfig
@@ -709,21 +709,34 @@ def pipeline_stats(
 def list_pipeline_runs(
     project_id: str,
     limit: int = 30,
+    chapter: int | None = Query(default=None, ge=1),
     registry: ProjectRegistry = Depends(get_registry),
 ):
-    """列出生成历史（按时间倒序，最多 limit 条）。"""
+    """列出生成历史（按时间倒序，最多 limit 条；可选按章号过滤）。"""
     conn = registry.open_conn(project_id)
     try:
-        rows = conn.execute(
-            "SELECT pr.run_id, pr.chapter, pr.status, pr.started_at, pr.finished_at,"
-            "       pr.quality_score, pr.tokens_spent, pr.usd_spent, pr.batch_id,"
-            "       di.word_count"
-            " FROM pipeline_run pr"
-            " LEFT JOIN draft_index di ON di.id = pr.draft_id"
-            " WHERE pr.project_id = ?"
-            " ORDER BY pr.started_at DESC LIMIT ?",
-            (project_id, limit),
-        ).fetchall()
+        if chapter is not None:
+            rows = conn.execute(
+                "SELECT pr.run_id, pr.chapter, pr.status, pr.started_at, pr.finished_at,"
+                "       pr.quality_score, pr.tokens_spent, pr.usd_spent, pr.batch_id,"
+                "       di.word_count"
+                " FROM pipeline_run pr"
+                " LEFT JOIN draft_index di ON di.id = pr.draft_id"
+                " WHERE pr.project_id = ? AND pr.chapter = ?"
+                " ORDER BY pr.started_at DESC LIMIT ?",
+                (project_id, chapter, limit),
+            ).fetchall()
+        else:
+            rows = conn.execute(
+                "SELECT pr.run_id, pr.chapter, pr.status, pr.started_at, pr.finished_at,"
+                "       pr.quality_score, pr.tokens_spent, pr.usd_spent, pr.batch_id,"
+                "       di.word_count"
+                " FROM pipeline_run pr"
+                " LEFT JOIN draft_index di ON di.id = pr.draft_id"
+                " WHERE pr.project_id = ?"
+                " ORDER BY pr.started_at DESC LIMIT ?",
+                (project_id, limit),
+            ).fetchall()
         return [
             PipelineRunRecord(
                 run_id=r["run_id"],
@@ -747,18 +760,33 @@ def list_pipeline_runs(
 def get_pipeline_run(
     project_id: str,
     run_id: str,
+    include_draft_text: bool = True,
+    candidate_excerpt_chars: int | None = Query(default=None, ge=0),
     registry: ProjectRegistry = Depends(get_registry),
 ):
-    """查看单次生成详情（含完整草稿正文 + 多候选时的全部候选稿）。"""
+    """查看单次生成详情（可选省略草稿正文并按需截断候选正文）。"""
     conn = registry.open_conn(project_id)
     try:
-        return _load_run_detail(conn, registry, project_id, run_id)
+        return _load_run_detail(
+            conn,
+            registry,
+            project_id,
+            run_id,
+            include_draft_text=include_draft_text,
+            candidate_excerpt_chars=candidate_excerpt_chars,
+        )
     finally:
         conn.close()
 
 
 def _load_run_detail(
-    conn, registry: ProjectRegistry, project_id: str, run_id: str
+    conn,
+    registry: ProjectRegistry,
+    project_id: str,
+    run_id: str,
+    *,
+    include_draft_text: bool = True,
+    candidate_excerpt_chars: int | None = None,
 ) -> PipelineRunDetail:
     from pathlib import Path
 
@@ -767,7 +795,7 @@ def _load_run_detail(
     row = conn.execute(
         "SELECT pr.run_id, pr.chapter, pr.status, pr.started_at, pr.finished_at,"
         "       pr.quality_score, pr.tokens_spent, pr.usd_spent, pr.detail_json,"
-        "       pr.batch_id, di.word_count, di.file_path"
+        "       pr.batch_id, pr.draft_id, di.word_count, di.file_path, di.sha256 AS draft_sha256"
         " FROM pipeline_run pr"
         " LEFT JOIN draft_index di ON di.id = pr.draft_id"
         " WHERE pr.run_id = ? AND pr.project_id = ?",
@@ -777,14 +805,26 @@ def _load_run_detail(
         raise HTTPException(404, "run not found")
 
     draft_text = ""
-    if row["file_path"]:
+    if include_draft_text and row["file_path"]:
         db_entry = registry.get(project_id)
         if db_entry:
             l0_path = Path(db_entry.db_path).parent / row["file_path"]
             if l0_path.exists():
                 draft_text = l0_path.read_text(encoding="utf-8")
 
+    draft_id = row["draft_id"]
+    draft_sha256 = row["draft_sha256"]
+    draft_matches_current: bool | None = None
+    if draft_sha256 is not None:
+        latest_draft = conn.execute(
+            "SELECT sha256 FROM draft_index WHERE chapter = ? ORDER BY revision_round DESC LIMIT 1",
+            (row["chapter"],),
+        ).fetchone()
+        if latest_draft is not None:
+            draft_matches_current = latest_draft["sha256"] == draft_sha256
+
     candidates: list[CandidateInfo] = []
+    candidates_truncated = False
     winner_index = None
     selected_by = None
     patch_stats = None
@@ -820,12 +860,17 @@ def _load_run_detail(
             arc_progress_scores = detail.get("arc_progress_scores") or []
             quality_scores = detail.get("quality_scores") or scores
             for i, c in enumerate(detail.get("candidates") or []):
-                text = c.get("draft_text", "")
+                full_text = c.get("draft_text", "")
+                if candidate_excerpt_chars is not None and len(full_text) > candidate_excerpt_chars:
+                    text = full_text[:candidate_excerpt_chars]
+                    candidates_truncated = True
+                else:
+                    text = full_text
                 candidates.append(
                     CandidateInfo(
                         index=i,
                         draft_text=text,
-                        length=len(text),
+                        length=len(full_text),
                         score=scores[i] if i < len(scores) else None,
                         hard_blocks=hard_blocks[i] if i < len(hard_blocks) else 0,
                         continuity_blocks=(
@@ -856,6 +901,10 @@ def _load_run_detail(
         usd_spent=row["usd_spent"],
         batch_id=row["batch_id"],
         draft_text=draft_text,
+        draft_id=draft_id,
+        draft_sha256=draft_sha256,
+        draft_matches_current=draft_matches_current,
+        candidates_truncated=candidates_truncated,
         candidates=candidates,
         winner_index=winner_index,
         selected_by=selected_by,

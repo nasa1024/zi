@@ -7,6 +7,7 @@ interface CandidateProofsProps {
   contentLanguage?: string | null;
   selecting: number | null;
   onSelect: (index: number) => void;
+  onEnsureFullCandidates?: () => Promise<void> | void;
   readOnlyReason?: string | null;
 }
 
@@ -38,8 +39,9 @@ function candidateLabel(index: number): string {
   return `版本 ${String.fromCharCode(65 + Math.max(0, index))}`;
 }
 
-function excerpt(text: string, expanded: boolean): string {
-  if (expanded || text.length <= 220) return text;
+function excerpt(text: string, expanded: boolean, totalLength = text.length): string {
+  if (expanded) return text;
+  if (text.length <= 220 && totalLength <= text.length) return text;
   return `${text.slice(0, 220).trimEnd()}…`;
 }
 
@@ -48,6 +50,7 @@ export default function CandidateProofs({
   contentLanguage,
   selecting,
   onSelect,
+  onEnsureFullCandidates,
   readOnlyReason,
 }: CandidateProofsProps): JSX.Element | null {
   const [expanded, setExpanded] = useState<Set<number>>(new Set());
@@ -65,17 +68,30 @@ export default function CandidateProofs({
 
   if (!detail || detail.candidates.length <= 1) return null;
 
+  const needsFullCandidates = Boolean(
+    detail.candidates_truncated
+    || detail.candidates.some((candidate) => candidate.length > candidate.draft_text.length),
+  );
+
   const toggleExpanded = (index: number): void => {
+    const willExpand = !expanded.has(index);
     setExpanded((previous) => {
       const next = new Set(previous);
       if (next.has(index)) next.delete(index);
       else next.add(index);
       return next;
     });
+    if (willExpand && needsFullCandidates) {
+      void onEnsureFullCandidates?.();
+    }
   };
 
   const toggleAll = (): void => {
-    setExpanded(allExpanded ? new Set() : new Set(detail.candidates.map((candidate) => candidate.index)));
+    const willExpand = !allExpanded;
+    setExpanded(willExpand ? new Set(detail.candidates.map((candidate) => candidate.index)) : new Set());
+    if (willExpand && needsFullCandidates) {
+      void onEnsureFullCandidates?.();
+    }
   };
 
   return (
@@ -138,8 +154,10 @@ export default function CandidateProofs({
                   {blocked && <span className="proof-badge danger">硬阻断 {candidate.hard_blocks + (candidate.plan_blocks ?? 0)}</span>}
                   <span>{candidate.length} {contentLanguage?.startsWith('en') ? '词' : '字'}</span>
                 </div>
-                <p className={isExpanded ? 'is-expanded' : ''}>{excerpt(candidate.draft_text, isExpanded)}</p>
-                {candidate.draft_text.length > 220 && (
+                <p className={isExpanded ? 'is-expanded' : ''}>
+                  {excerpt(candidate.draft_text, isExpanded, candidate.length)}
+                </p>
+                {(candidate.length > 220 || candidate.draft_text.length > 220) && (
                   <button
                     type="button"
                     className="writing-candidate-expand"
