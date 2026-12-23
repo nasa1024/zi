@@ -28,11 +28,10 @@ export default tseslint.config(
     },
     rules: {
       'react-hooks/rules-of-hooks': 'error',
+      'react-hooks/exhaustive-deps': 'error',
       // Chinese editorial copy intentionally uses full-width spaces in JSX.
       'no-irregular-whitespace': ['error', { skipJSXText: true }],
-      // CSS custom properties occasionally need a narrow `as any` cast in
-      // React style objects; TypeScript still checks every other assignment.
-      '@typescript-eslint/no-explicit-any': 'off',
+      '@typescript-eslint/no-explicit-any': 'error',
     },
   },
 );

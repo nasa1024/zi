@@ -1,6 +1,9 @@
 """Migration v7 → v8: autopilot_sessions 持久化表（M1-③ 会话断点恢复）。"""
+
 from __future__ import annotations
+
 import sqlite3
+
 from . import register
 
 

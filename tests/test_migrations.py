@@ -1,8 +1,8 @@
 """Schema 迁移系统测试。"""
+
 from __future__ import annotations
 
 import sqlite3
-import tempfile
 from pathlib import Path
 
 import pytest
@@ -11,6 +11,7 @@ import pytest
 def _make_v4_db(path: Path) -> sqlite3.Connection:
     """创建一个模拟 v4 数据库（无 volumes/branches/新列）。"""
     from novelforge.db.connection import connect
+
     conn = connect(path)
     conn.executescript("""
         CREATE TABLE meta_kv (
@@ -68,6 +69,7 @@ def _make_v4_db(path: Path) -> sqlite3.Connection:
         );
     """)
     from novelforge.db.connection import set_meta
+
     set_meta(conn, "schema_version", "4")
     conn.commit()
     return conn
@@ -134,8 +136,8 @@ def _make_partial_v18_db(path: Path) -> sqlite3.Connection:
 class TestMigrations:
     def test_no_migration_needed_for_current_version(self, tmp_path):
         """已是最新版本时，migrate() 直接返回相同版本。"""
-        from novelforge.db.migrations import migrate
         from novelforge.db.connection import init_db
+        from novelforge.db.migrations import migrate
 
         db = tmp_path / "novel.db"
         conn = init_db(db)
@@ -145,8 +147,8 @@ class TestMigrations:
 
     def test_migrate_from_v4_to_latest(self, tmp_path):
         """从 v4 迁移到最新版：v5 新表/新列 + v6 pipeline_run 表都应存在。"""
-        from novelforge.db.migrations import migrate, column_exists, table_exists
         from novelforge import SCHEMA_VERSION
+        from novelforge.db.migrations import column_exists, migrate, table_exists
 
         db = tmp_path / "novel_v4.db"
         conn = _make_v4_db(db)
@@ -164,19 +166,28 @@ class TestMigrations:
         assert column_exists(conn, "facts", "branch_id")
         assert column_exists(conn, "draft_index", "volume_no")
         assert column_exists(conn, "l1_atoms", "cold_start")
-        for col in ("fts_indexed_at", "l1_status", "l1_extracted_at",
-                    "l2_status", "l2_aggregated_at"):
+        for col in (
+            "fts_indexed_at",
+            "l1_status",
+            "l1_extracted_at",
+            "l2_status",
+            "l2_aggregated_at",
+        ):
             assert column_exists(conn, "draft_index", col), f"v18 缺列 {col}"
-        for col in ("atom_type", "payload_json", "source_line_start",
-                    "source_line_end", "content_hash", "status"):
+        for col in (
+            "atom_type",
+            "payload_json",
+            "source_line_start",
+            "source_line_end",
+            "content_hash",
+            "status",
+        ):
             assert column_exists(conn, "l1_atoms", col), f"v18 缺列 {col}"
         # v18 baseline 必须无条件补齐：该 v4 fixture 原本没有 L2/FTS。
         for table in ("l2_scenes", "scene_vec", "drafts_fts", "fact_candidates"):
             assert table_exists(conn, table), f"迁移后缺表 {table}"
         assert column_exists(conn, "fact_candidates", "source_draft_id")
-        indexes = {
-            row["name"] for row in conn.execute("PRAGMA index_list(fact_candidates)")
-        }
+        indexes = {row["name"] for row in conn.execute("PRAGMA index_list(fact_candidates)")}
         assert "idx_cand_source_draft" in indexes
 
         # v6 新表
@@ -190,15 +201,13 @@ class TestMigrations:
         # v12: foreshadow 结算列 + foreshadow_log 审计表
         # （老库此前没有 foreshadow 表——v12 需整表创建而非 ALTER）
         assert table_exists(conn, "foreshadow")
-        for col in ("last_mentioned_chapter", "advance_count",
-                    "last_advanced_chapter", "origin"):
+        for col in ("last_mentioned_chapter", "advance_count", "last_advanced_chapter", "origin"):
             assert column_exists(conn, "foreshadow", col), f"缺列 {col}"
         assert table_exists(conn, "foreshadow_log")
 
         # v13: 细纲契约列 + style_anchors（chapter_cards 同样从未被迁移创建过——缺表整建）
         assert table_exists(conn, "chapter_cards")
-        for col in ("target_emotion", "opening_hook_type",
-                    "hook_type", "expectation_score"):
+        for col in ("target_emotion", "opening_hook_type", "hook_type", "expectation_score"):
             assert column_exists(conn, "chapter_cards", col), f"缺列 {col}"
         assert table_exists(conn, "style_anchors")
 
@@ -208,13 +217,14 @@ class TestMigrations:
 
         # 版本号已更新
         from novelforge.db.connection import get_meta
+
         assert get_meta(conn, "schema_version") == SCHEMA_VERSION
         conn.close()
 
     def test_migrate_idempotent(self, tmp_path):
         """迁移幂等：对已迁移的库再次调用 migrate() 无副作用。"""
-        from novelforge.db.migrations import migrate
         from novelforge import SCHEMA_VERSION
+        from novelforge.db.migrations import migrate
 
         db = tmp_path / "novel_v4.db"
         conn = _make_v4_db(db)
@@ -293,8 +303,7 @@ class TestMigrations:
 
         conn = _make_partial_v18_db(tmp_path / "partial_v18.db")
         conn.executemany(
-            "INSERT INTO draft_index(id,chapter,revision_round,file_path,sha256)"
-            " VALUES(?,?,?,?,?)",
+            "INSERT INTO draft_index(id,chapter,revision_round,file_path,sha256) VALUES(?,?,?,?,?)",
             (
                 ("draft_old", 1, 0, "l0/ch0001_r00.txt", "old"),
                 ("draft_new", 1, 1, "l0/ch0001_r01.txt", "new"),
@@ -332,13 +341,10 @@ class TestMigrations:
         ).fetchone()
         assert candidate["candidate_id"] == "cand_old"
         assert candidate["source_draft_id"] is None
-        indexes = {
-            row["name"] for row in conn.execute("PRAGMA index_list(fact_candidates)")
-        }
+        indexes = {row["name"] for row in conn.execute("PRAGMA index_list(fact_candidates)")}
         assert "idx_cand_source_draft" in indexes
         statuses = {
-            row["id"]: row["status"]
-            for row in conn.execute("SELECT id,status FROM l1_atoms")
+            row["id"]: row["status"] for row in conn.execute("SELECT id,status FROM l1_atoms")
         }
         assert statuses == {
             "atom_old": "superseded",
@@ -365,7 +371,9 @@ class TestMigrations:
         conn.close()
 
     def test_project_registry_does_not_cache_failed_migration(
-        self, tmp_path, monkeypatch,
+        self,
+        tmp_path,
+        monkeypatch,
     ):
         """迁移失败后同一项目下次连接仍必须再次尝试迁移。"""
         import novelforge.app.deps as deps
@@ -404,7 +412,9 @@ class TestMigrations:
         assert "p1" not in registry._migrated_projects
 
     def test_project_registry_requires_confirmed_current_version(
-        self, tmp_path, monkeypatch,
+        self,
+        tmp_path,
+        monkeypatch,
     ):
         """check_and_migrate 即使返回，registry 也必须亲自确认版本。"""
         import novelforge.app.deps as deps
@@ -435,8 +445,8 @@ class TestMigrations:
 
     def test_new_db_no_migration_runs(self, tmp_path):
         """新建库通过 schema.sql 直接创建，版本即为 SCHEMA_VERSION。"""
-        from novelforge.db.connection import init_db, get_meta
         from novelforge import SCHEMA_VERSION
+        from novelforge.db.connection import get_meta, init_db
 
         db = tmp_path / "new.db"
         conn = init_db(db)
@@ -449,15 +459,14 @@ class TestMigrations:
         from novelforge.db.migrations import column_exists, table_exists
 
         conn = init_db(tmp_path / "fresh12.db")
-        for col in ("last_mentioned_chapter", "advance_count",
-                    "last_advanced_chapter", "origin"):
+        for col in ("last_mentioned_chapter", "advance_count", "last_advanced_chapter", "origin"):
             assert column_exists(conn, "foreshadow", col), f"schema.sql 基线缺列 {col}"
         assert table_exists(conn, "foreshadow_log")
         conn.close()
 
     def test_v12_alters_existing_foreshadow(self, tmp_path):
         """已有 foreshadow 表（旧形态）的库：v12 走 ALTER 补列且保数据。"""
-        from novelforge.db.migrations import migrate, column_exists
+        from novelforge.db.migrations import column_exists, migrate
 
         conn = _make_v4_db(tmp_path / "v4fs.db")
         conn.executescript("""
@@ -477,7 +486,8 @@ class TestMigrations:
         """)
         conn.execute(
             "INSERT INTO foreshadow(id, label, description, planted_chapter)"
-            " VALUES('fs_old','旧伏笔','迁移前已存在',3)")
+            " VALUES('fs_old','旧伏笔','迁移前已存在',3)"
+        )
         conn.commit()
 
         migrate(conn)
@@ -494,8 +504,7 @@ class TestMigrations:
         from novelforge.db.migrations import column_exists, table_exists
 
         conn = init_db(tmp_path / "fresh13.db")
-        for col in ("target_emotion", "opening_hook_type",
-                    "hook_type", "expectation_score"):
+        for col in ("target_emotion", "opening_hook_type", "hook_type", "expectation_score"):
             assert column_exists(conn, "chapter_cards", col), f"schema.sql 基线缺列 {col}"
         assert table_exists(conn, "style_anchors")
         anchor_cols = {r["name"] for r in conn.execute("PRAGMA table_info(style_anchors)")}
@@ -504,7 +513,7 @@ class TestMigrations:
 
     def test_v13_alters_existing_chapter_cards(self, tmp_path):
         """已有 chapter_cards 表（v12 形态）的库：v13 走 ALTER 补列且保数据。"""
-        from novelforge.db.migrations import migrate, column_exists
+        from novelforge.db.migrations import column_exists, migrate
 
         conn = _make_v4_db(tmp_path / "v4cc.db")
         conn.executescript("""
@@ -522,8 +531,7 @@ class TestMigrations:
                 created_at      TEXT NOT NULL DEFAULT (datetime('now'))
             );
         """)
-        conn.execute(
-            "INSERT INTO chapter_cards(id, chapter, title) VALUES('cc_old', 1, '旧章')")
+        conn.execute("INSERT INTO chapter_cards(id, chapter, title) VALUES('cc_old', 1, '旧章')")
         conn.commit()
 
         migrate(conn)
@@ -546,7 +554,7 @@ class TestMigrations:
 
     def test_v14_alters_existing_volumes(self, tmp_path):
         """已有 volumes 表（v5 形态）的库：v14 走 ALTER 补列且保数据。"""
-        from novelforge.db.migrations import migrate, column_exists
+        from novelforge.db.migrations import column_exists, migrate
 
         conn = _make_v4_db(tmp_path / "v4vol.db")
         conn.executescript("""
@@ -563,8 +571,7 @@ class TestMigrations:
                 UNIQUE(volume_no)
             );
         """)
-        conn.execute(
-            "INSERT INTO volumes(id, volume_no, title) VALUES('v1', 1, '第一卷')")
+        conn.execute("INSERT INTO volumes(id, volume_no, title) VALUES('v1', 1, '第一卷')")
         conn.commit()
 
         migrate(conn)
@@ -651,9 +658,9 @@ class TestMigrations:
 
     def test_get_db_version(self, tmp_path):
         """get_db_version 读取当前版本。"""
-        from novelforge.db.migrations import get_db_version
-        from novelforge.db.connection import init_db
         from novelforge import SCHEMA_VERSION
+        from novelforge.db.connection import init_db
+        from novelforge.db.migrations import get_db_version
 
         db = tmp_path / "ver.db"
         conn = init_db(db)
@@ -662,12 +669,12 @@ class TestMigrations:
 
     def test_column_exists_helper(self, tmp_path):
         """column_exists 正确识别存在/不存在的列。"""
-        from novelforge.db.migrations import column_exists
         from novelforge.db.connection import init_db
+        from novelforge.db.migrations import column_exists
 
         db = tmp_path / "col.db"
         conn = init_db(db)
         assert column_exists(conn, "facts", "subject")
-        assert column_exists(conn, "facts", "volume_no")   # 已在 v5
+        assert column_exists(conn, "facts", "volume_no")  # 已在 v5
         assert not column_exists(conn, "facts", "nonexistent_col")
         conn.close()

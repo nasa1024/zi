@@ -9,6 +9,7 @@ tokenizer treats them as separators; queries use the same representation.
 ``tokenizer_version`` includes the content language so an English index can
 never be mistaken for a Chinese one.
 """
+
 from __future__ import annotations
 
 import hashlib
@@ -37,15 +38,39 @@ _TERM_CACHE_MAXSIZE = 128
 _EN_CONNECTORS = {"'", "’", "-", "‐", "‑", "‒", "–", "—"}
 _EN_COMPOUND_STOPWORDS = {"a", "an", "and", "for", "from", "in", "of", "the", "to"}
 _EN_IRREGULAR_LEMMAS = {
-    "did": "do", "does": "do", "done": "do",
-    "gave": "give", "given": "give", "gone": "go", "went": "go",
-    "had": "have", "has": "have", "made": "make", "ran": "run",
-    "said": "say", "taken": "take", "took": "take",
-    "was": "be", "were": "be", "wrote": "write", "written": "write",
+    "did": "do",
+    "does": "do",
+    "done": "do",
+    "gave": "give",
+    "given": "give",
+    "gone": "go",
+    "went": "go",
+    "had": "have",
+    "has": "have",
+    "made": "make",
+    "ran": "run",
+    "said": "say",
+    "taken": "take",
+    "took": "take",
+    "was": "be",
+    "were": "be",
+    "wrote": "write",
+    "written": "write",
 }
 _EN_SILENT_E_STEMS = (
-    "com", "creat", "driv", "giv", "hop", "lik", "lov", "mak", "mov",
-    "not", "tak", "us", "writ",
+    "com",
+    "creat",
+    "driv",
+    "giv",
+    "hop",
+    "lik",
+    "lov",
+    "mak",
+    "mov",
+    "not",
+    "tak",
+    "us",
+    "writ",
 )
 
 
@@ -109,10 +134,9 @@ def _normalize_terms_cached(
     language: str,
     raw_terms: tuple[object, ...] | frozenset[object],
 ) -> tuple[str, ...]:
-    return tuple(sorted({
-        value for term in raw_terms
-        if (value := _normalize_term(term, language))
-    }))
+    return tuple(
+        sorted({value for term in raw_terms if (value := _normalize_term(term, language))})
+    )
 
 
 def _terms_for(language: str, user_terms: Iterable[object] | None) -> tuple[str, ...]:
@@ -130,10 +154,9 @@ def _terms_for(language: str, user_terms: Iterable[object] | None) -> tuple[str,
             return _normalize_terms_cached(language, user_terms)
         except TypeError:
             pass
-    return tuple(sorted({
-        value for term in user_terms
-        if (value := _normalize_term(term, language))
-    }))
+    return tuple(
+        sorted({value for term in user_terms if (value := _normalize_term(term, language))})
+    )
 
 
 class _TermMatcher:
@@ -302,7 +325,8 @@ def _english_fts_tokens(token: str) -> list[str]:
     """
     values = [token]
     values.extend(
-        part for part in re.split(r"['-]+", token)
+        part
+        for part in re.split(r"['-]+", token)
         if len(part) >= 3 and part not in _EN_COMPOUND_STOPWORDS
     )
     out: list[str] = []
@@ -352,8 +376,10 @@ def _english_lemmas(token: str) -> list[str]:
             lemma = stem + "e"
         else:
             lemma = stem
-    elif token.endswith("es") and len(token) > 4 and token.endswith(
-        ("sses", "shes", "ches", "xes", "zes", "oes")
+    elif (
+        token.endswith("es")
+        and len(token) > 4
+        and token.endswith(("sses", "shes", "ches", "xes", "zes", "oes"))
     ):
         lemma = token[:-2]
     elif token.endswith("s") and not token.endswith(("ss", "us", "is")):
@@ -387,8 +413,7 @@ def tokenizer_version(
         base = "unicode-latin-word-4-lemma"
     else:
         base = (
-            f"jieba-{getattr(jieba, '__version__', 'none')}"
-            if _HAS_JIEBA else "fallback-bigram-1"
+            f"jieba-{getattr(jieba, '__version__', 'none')}" if _HAS_JIEBA else "fallback-bigram-1"
         )
     dict_sha = hashlib.sha256("\x01".join(terms).encode("utf-8")).hexdigest()[:12]
     return f"{language}:{base}+dict:{dict_sha}"

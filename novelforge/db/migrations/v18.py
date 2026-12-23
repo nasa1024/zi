@@ -5,12 +5,12 @@ distinguish "not processed" from "processed with no result" and L1 atoms lacked
 machine-readable evidence metadata.  v18 adds replay/health fields and
 conservatively marks legacy atoms without verifiable source lines as unanchored.
 """
+
 from __future__ import annotations
 
 import sqlite3
 
 from . import column_exists, register
-
 
 _MEMORY_BASELINE = """
 CREATE TABLE IF NOT EXISTS draft_index (
@@ -85,11 +85,15 @@ def migrate_v18(conn: sqlite3.Connection) -> None:
     conn.executescript(_MEMORY_BASELINE)
     for column, declaration in (
         ("fts_indexed_at", "TEXT"),
-        ("l1_status", "TEXT NOT NULL DEFAULT 'pending' "
-         "CHECK(l1_status IN ('pending','completed','failed'))"),
+        (
+            "l1_status",
+            "TEXT NOT NULL DEFAULT 'pending' CHECK(l1_status IN ('pending','completed','failed'))",
+        ),
         ("l1_extracted_at", "TEXT"),
-        ("l2_status", "TEXT NOT NULL DEFAULT 'pending' "
-         "CHECK(l2_status IN ('pending','completed','failed'))"),
+        (
+            "l2_status",
+            "TEXT NOT NULL DEFAULT 'pending' CHECK(l2_status IN ('pending','completed','failed'))",
+        ),
         ("l2_aggregated_at", "TEXT"),
     ):
         if not column_exists(conn, "draft_index", column):
@@ -101,8 +105,10 @@ def migrate_v18(conn: sqlite3.Connection) -> None:
         ("source_line_start", "INTEGER"),
         ("source_line_end", "INTEGER"),
         ("content_hash", "TEXT"),
-        ("status", "TEXT NOT NULL DEFAULT 'active' "
-         "CHECK(status IN ('active','unanchored','superseded'))"),
+        (
+            "status",
+            "TEXT NOT NULL DEFAULT 'active' CHECK(status IN ('active','unanchored','superseded'))",
+        ),
     ):
         if not column_exists(conn, "l1_atoms", column):
             conn.execute(f"ALTER TABLE l1_atoms ADD COLUMN {column} {declaration}")

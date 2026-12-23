@@ -1,4 +1,5 @@
 """L0 原子写入 + 崩溃恢复测试（Group 4：F6/F7）。"""
+
 from __future__ import annotations
 
 import hashlib
@@ -7,17 +8,17 @@ import sqlite3
 import subprocess
 import threading
 from concurrent.futures import ThreadPoolExecutor
-from pathlib import Path
 
 import pytest
 
-
 # ── 辅助 fixture ──────────────────────────────────────────────────────────────
+
 
 @pytest.fixture
 def tmp_conn(tmp_path):
     """带完整 schema 的 in-memory 连接（via file，供测试访问 pipeline_run 表）。"""
     from novelforge.db.connection import init_db
+
     db_path = tmp_path / "novel.db"
     conn = init_db(db_path)
     yield conn, tmp_path
@@ -26,9 +27,11 @@ def tmp_conn(tmp_path):
 
 # ── atomic_write_l0 ───────────────────────────────────────────────────────────
 
+
 class TestAtomicWriteL0:
     def test_creates_file_with_correct_content(self, tmp_path):
         from novelforge.db.l0 import atomic_write_l0
+
         l0_dir = tmp_path / "l0"
         path, sha256 = atomic_write_l0(l0_dir, "ch0001_r00.txt", "你好世界")
         assert path.exists()
@@ -36,6 +39,7 @@ class TestAtomicWriteL0:
 
     def test_returns_correct_sha256(self, tmp_path):
         from novelforge.db.l0 import atomic_write_l0
+
         l0_dir = tmp_path / "l0"
         text = "测试内容 abc"
         _, sha256 = atomic_write_l0(l0_dir, "ch0001_r00.txt", text)
@@ -44,6 +48,7 @@ class TestAtomicWriteL0:
 
     def test_creates_l0_dir_if_missing(self, tmp_path):
         from novelforge.db.l0 import atomic_write_l0
+
         l0_dir = tmp_path / "nested" / "l0"
         assert not l0_dir.exists()
         atomic_write_l0(l0_dir, "ch0001_r00.txt", "hello")
@@ -51,6 +56,7 @@ class TestAtomicWriteL0:
 
     def test_no_tmp_file_left_after_write(self, tmp_path):
         from novelforge.db.l0 import atomic_write_l0
+
         l0_dir = tmp_path / "l0"
         atomic_write_l0(l0_dir, "ch0001_r00.txt", "content")
         tmp_files = list(l0_dir.glob("*.tmp"))
@@ -85,6 +91,7 @@ class TestAtomicWriteL0:
 
     def test_overwrites_existing_file(self, tmp_path):
         from novelforge.db.l0 import atomic_write_l0
+
         l0_dir = tmp_path / "l0"
         atomic_write_l0(l0_dir, "ch0001_r00.txt", "旧内容")
         atomic_write_l0(l0_dir, "ch0001_r00.txt", "新内容")
@@ -93,9 +100,11 @@ class TestAtomicWriteL0:
 
 # ── sweep_orphans ──────────────────────────────────────────────────────────────
 
+
 class TestSweepOrphans:
     def test_cleans_tmp_files(self, tmp_path):
         from novelforge.db.l0 import sweep_orphans
+
         l0_dir = tmp_path / "l0"
         l0_dir.mkdir()
         # 残留 .tmp 文件
@@ -112,6 +121,7 @@ class TestSweepOrphans:
 
     def test_no_error_when_l0_dir_missing(self, tmp_path):
         from novelforge.db.l0 import sweep_orphans
+
         conn = sqlite3.connect(":memory:")
         conn.row_factory = sqlite3.Row
         conn.execute("CREATE TABLE draft_index(id TEXT, file_path TEXT)")
@@ -121,6 +131,7 @@ class TestSweepOrphans:
 
     def test_detects_orphaned_db_rows(self, tmp_path):
         from novelforge.db.l0 import sweep_orphans
+
         conn = sqlite3.connect(":memory:")
         conn.row_factory = sqlite3.Row
         conn.execute("CREATE TABLE draft_index(id TEXT, file_path TEXT)")
@@ -139,6 +150,7 @@ class TestSweepOrphans:
 
     def test_existing_file_not_counted_as_orphan(self, tmp_path):
         from novelforge.db.l0 import atomic_write_l0, sweep_orphans
+
         l0_dir = tmp_path / "l0"
         atomic_write_l0(l0_dir, "ch0001_r00.txt", "content")
 
@@ -176,9 +188,11 @@ class TestSweepOrphans:
 
 # ── sweep_crashed_runs ─────────────────────────────────────────────────────────
 
+
 class TestSweepCrashedRuns:
     def test_marks_running_as_crashed(self, tmp_conn):
         from novelforge.db.l0 import sweep_crashed_runs
+
         conn, _ = tmp_conn
         conn.execute(
             "INSERT INTO pipeline_run(run_id, chapter, project_id, status)"
@@ -202,12 +216,14 @@ class TestSweepCrashedRuns:
 
     def test_returns_empty_when_no_running(self, tmp_conn):
         from novelforge.db.l0 import sweep_crashed_runs
+
         conn, _ = tmp_conn
         result = sweep_crashed_runs(conn)
         assert result == []
 
     def test_idempotent_on_already_crashed(self, tmp_conn):
         from novelforge.db.l0 import sweep_crashed_runs
+
         conn, _ = tmp_conn
         conn.execute(
             "INSERT INTO pipeline_run(run_id, chapter, project_id, status)"
@@ -220,9 +236,11 @@ class TestSweepCrashedRuns:
 
 # ── pipeline_run 状态机集成测试 ────────────────────────────────────────────────
 
+
 class TestPipelineRunStateMachine:
     def test_persist_draft_creates_draft_index_row(self, tmp_conn):
         from novelforge.control_plane.orchestrator import _persist_draft
+
         conn, tmp_path = tmp_conn
         db_path = str(tmp_path / "novel.db")
         draft_id = _persist_draft(conn, "第一章内容\n测试文本", 1, "proj", db_path)
@@ -235,6 +253,7 @@ class TestPipelineRunStateMachine:
 
     def test_persist_draft_writes_l0_file(self, tmp_conn):
         from novelforge.control_plane.orchestrator import _persist_draft
+
         conn, tmp_path = tmp_conn
         db_path = str(tmp_path / "novel.db")
         text = "第一章正文"
@@ -252,14 +271,13 @@ class TestPipelineRunStateMachine:
         conn, tmp_path = tmp_conn
         stale_db = tmp_path / "other-project" / "novel.db"
         draft_id = _persist_draft(conn, "连接所属项目正文", 2, "proj", str(stale_db))
-        row = conn.execute(
-            "SELECT file_path FROM draft_index WHERE id=?", (draft_id,)
-        ).fetchone()
+        row = conn.execute("SELECT file_path FROM draft_index WHERE id=?", (draft_id,)).fetchone()
         assert (tmp_path / row["file_path"]).read_text(encoding="utf-8") == "连接所属项目正文"
         assert not (stale_db.parent / row["file_path"]).exists()
 
     def test_persist_draft_revision_round_increments(self, tmp_conn):
         from novelforge.control_plane.orchestrator import _persist_draft
+
         conn, tmp_path = tmp_conn
         db_path = str(tmp_path / "novel.db")
         _persist_draft(conn, "初稿", 5, "proj", db_path)
@@ -278,8 +296,7 @@ class TestPipelineRunStateMachine:
         db_path = str(tmp_path / "novel.db")
         _persist_draft(conn, "旧稿正文", 3, "proj", db_path)
         conn.execute(
-            "INSERT INTO chapter_summaries(id,chapter,summary)"
-            " VALUES('sum3',3,'旧稿章摘要')"
+            "INSERT INTO chapter_summaries(id,chapter,summary) VALUES('sum3',3,'旧稿章摘要')"
         )
         conn.execute(
             "INSERT INTO volumes(id,volume_no,title,start_chapter,end_chapter,rolling_summary)"
@@ -292,15 +309,19 @@ class TestPipelineRunStateMachine:
         conn.commit()
 
         _persist_draft(conn, "新稿正文", 3, "proj", db_path)
-        assert conn.execute(
-            "SELECT COUNT(*) FROM chapter_summaries WHERE chapter=3"
-        ).fetchone()[0] == 0
-        assert conn.execute(
-            "SELECT rolling_summary FROM volumes WHERE id='vol1'"
-        ).fetchone()["rolling_summary"] is None
-        assert conn.execute(
-            "SELECT value FROM meta_kv WHERE key='global_synopsis'"
-        ).fetchone() is None
+        assert (
+            conn.execute("SELECT COUNT(*) FROM chapter_summaries WHERE chapter=3").fetchone()[0]
+            == 0
+        )
+        assert (
+            conn.execute("SELECT rolling_summary FROM volumes WHERE id='vol1'").fetchone()[
+                "rolling_summary"
+            ]
+            is None
+        )
+        assert (
+            conn.execute("SELECT value FROM meta_kv WHERE key='global_synopsis'").fetchone() is None
+        )
 
     def test_concurrent_same_chapter_keeps_ids_files_and_fts_consistent(self, tmp_path):
         from novelforge.control_plane.orchestrator import _persist_draft
@@ -334,14 +355,13 @@ class TestPipelineRunStateMachine:
             assert [row["revision_round"] for row in rows] == [0, 1]
             assert {row["id"] for row in rows} == set(ids)
             assert len({row["file_path"] for row in rows}) == 2
-            stored = {
-                (tmp_path / row["file_path"]).read_text(encoding="utf-8") for row in rows
-            }
+            stored = {(tmp_path / row["file_path"]).read_text(encoding="utf-8") for row in rows}
             assert stored == texts
 
             latest_id = rows[-1]["id"]
             fts_ids = {
-                row["draft_id"] for row in conn.execute(
+                row["draft_id"]
+                for row in conn.execute(
                     "SELECT DISTINCT draft_id FROM drafts_fts WHERE chapter_no=9"
                 ).fetchall()
             }
@@ -352,8 +372,10 @@ class TestPipelineRunStateMachine:
 
     def test_begin_and_complete_pipeline_run(self, tmp_conn):
         from novelforge.control_plane.orchestrator import (
-            _begin_pipeline_run, _complete_pipeline_run
+            _begin_pipeline_run,
+            _complete_pipeline_run,
         )
+
         conn, _ = tmp_conn
         run_id = "test_run_1"
         _begin_pipeline_run(conn, 3, "proj", run_id)
@@ -362,13 +384,16 @@ class TestPipelineRunStateMachine:
         assert row["status"] == "running"
 
         _complete_pipeline_run(conn, run_id, "draft_abc")
-        row = conn.execute("SELECT status, draft_id FROM pipeline_run WHERE run_id=?", (run_id,)).fetchone()
+        row = conn.execute(
+            "SELECT status, draft_id FROM pipeline_run WHERE run_id=?", (run_id,)
+        ).fetchone()
         assert row["status"] == "completed"
         assert row["draft_id"] == "draft_abc"
 
     def test_startup_sweep_marks_crashed_run(self, tmp_conn):
         from novelforge.control_plane.orchestrator import _begin_pipeline_run
         from novelforge.db.l0 import sweep_crashed_runs
+
         conn, _ = tmp_conn
 
         # 模拟崩溃：只有 begin，没有 complete
@@ -377,7 +402,5 @@ class TestPipelineRunStateMachine:
         # 启动期 sweep
         crashed = sweep_crashed_runs(conn)
         assert "orphan_run" in crashed
-        row = conn.execute(
-            "SELECT status FROM pipeline_run WHERE run_id='orphan_run'"
-        ).fetchone()
+        row = conn.execute("SELECT status FROM pipeline_run WHERE run_id='orphan_run'").fetchone()
         assert row["status"] == "crashed"

@@ -4,26 +4,31 @@ sessions：一段连续工作的审计载体（CLI / Web / Chat 等）
 turns：会话内每次交互，可同步（200 JSON）或异步（SSE event-stream）
 turn_events：SSE 事件持久化，支持 Last-Event-ID 断线续传
 """
+
 from __future__ import annotations
 
 import json
-from typing import Optional
 from collections.abc import AsyncGenerator
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import StreamingResponse
 
+from ...ids import new_id
 from ..deps import ProjectRegistry, get_registry
 from ..models import (
-    SessionCreateRequest, SessionEndRequest, SessionResponse,
-    TurnCreateRequest, TurnEventItem, TurnResponse,
+    SessionCreateRequest,
+    SessionEndRequest,
+    SessionResponse,
+    TurnCreateRequest,
+    TurnEventItem,
+    TurnResponse,
 )
-from ...ids import new_id
 
 router = APIRouter(tags=["sessions"])
 
 
 # ── 辅助 ──────────────────────────────────────────────────────────────────────
+
 
 def _row_to_session(row) -> SessionResponse:
     return SessionResponse(
@@ -63,8 +68,7 @@ def _row_to_turn(row) -> TurnResponse:
 
 def _append_turn_event(conn, turn_id: str, event_type: str, data: dict) -> int:
     cursor = conn.execute(
-        "INSERT INTO turn_events(turn_id, event_type, data_json)"
-        " VALUES(?,?,?)",
+        "INSERT INTO turn_events(turn_id, event_type, data_json) VALUES(?,?,?)",
         (turn_id, event_type, json.dumps(data, ensure_ascii=False)),
     )
     conn.commit()
@@ -72,6 +76,7 @@ def _append_turn_event(conn, turn_id: str, event_type: str, data: dict) -> int:
 
 
 # ── Sessions CRUD ─────────────────────────────────────────────────────────────
+
 
 @router.post("/{project_id}/sessions", response_model=SessionResponse, status_code=201)
 def create_session(
@@ -122,9 +127,7 @@ def list_sessions(
         raise HTTPException(404, f"项目不存在: {project_id}")
     conn = registry.open_conn(project_id)
     try:
-        rows = conn.execute(
-            "SELECT * FROM sessions ORDER BY started_at DESC LIMIT 50"
-        ).fetchall()
+        rows = conn.execute("SELECT * FROM sessions ORDER BY started_at DESC LIMIT 50").fetchall()
         return [_row_to_session(r) for r in rows]
     finally:
         conn.close()
@@ -156,6 +159,7 @@ def end_session(
 
 
 # ── Turns ──────────────────────────────────────────────────────────────────────
+
 
 @router.post(
     "/{project_id}/sessions/{session_id}/turns",
@@ -236,6 +240,7 @@ def list_turns(
 
 # ── SSE 流式（断线续传）────────────────────────────────────────────────────────
 
+
 @router.get("/{project_id}/sessions/{session_id}/turns/{turn_id}/stream")
 async def turn_stream(
     project_id: str,
@@ -270,8 +275,12 @@ async def turn_stream(
             (turn_id, since_id),
         ).fetchall()
         event_list = [
-            {"id": r["id"], "event_type": r["event_type"],
-             "data": json.loads(r["data_json"]), "created_at": r["created_at"]}
+            {
+                "id": r["id"],
+                "event_type": r["event_type"],
+                "data": json.loads(r["data_json"]),
+                "created_at": r["created_at"],
+            }
             for r in events
         ]
     finally:
@@ -297,6 +306,7 @@ async def turn_stream(
 
 
 # ── Turn events 查询（REST 版，用于调试）──────────────────────────────────────
+
 
 @router.get(
     "/{project_id}/sessions/{session_id}/turns/{turn_id}/events",

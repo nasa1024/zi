@@ -1,4 +1,5 @@
 """Focused regressions for the plan-driven draft/alignment closed loop."""
+
 from __future__ import annotations
 
 import pytest
@@ -60,11 +61,13 @@ def _context() -> PlanContext:
                 },
             ],
         },
-        active_arcs=[{
-            "id": "arc-family",
-            "title": "家族覆灭真相",
-            "objective": "确认宗门内部有人知情",
-        }],
+        active_arcs=[
+            {
+                "id": "arc-family",
+                "title": "家族覆灭真相",
+                "objective": "确认宗门内部有人知情",
+            }
+        ],
     )
 
 
@@ -185,15 +188,24 @@ def test_actuals_alignment_persistence_supersedes_current_rows(tmp_path):
     assert report_b.reveal_score == 0.0
     assert report_b.decision == "pause"
     assert any(item.evidence_spans for item in report_b.findings if item.category == "reveal")
-    assert conn.execute(
-        "SELECT COUNT(*) AS n FROM chapter_actuals WHERE chapter=21 AND status='current'"
-    ).fetchone()["n"] == 1
-    assert conn.execute(
-        "SELECT status FROM chapter_actuals WHERE id=?", (actuals_a,)
-    ).fetchone()["status"] == "superseded"
-    assert conn.execute(
-        "SELECT status FROM plan_alignment_reports WHERE id=?", (report_id_a,)
-    ).fetchone()["status"] == "superseded"
+    assert (
+        conn.execute(
+            "SELECT COUNT(*) AS n FROM chapter_actuals WHERE chapter=21 AND status='current'"
+        ).fetchone()["n"]
+        == 1
+    )
+    assert (
+        conn.execute("SELECT status FROM chapter_actuals WHERE id=?", (actuals_a,)).fetchone()[
+            "status"
+        ]
+        == "superseded"
+    )
+    assert (
+        conn.execute(
+            "SELECT status FROM plan_alignment_reports WHERE id=?", (report_id_a,)
+        ).fetchone()["status"]
+        == "superseded"
+    )
     conn.close()
 
 
@@ -210,13 +222,12 @@ def test_actuals_extract_state_change_and_non_forbidden_reveal_evidence():
         },
         "evidence_refs": [{"chapter": 21, "quote": "宗门曾收留过他的父亲"}],
     }
-    extraction = extract_chapter_actuals(
-        21, text, _context(), seed_proposals=[proposal]
-    )
+    extraction = extract_chapter_actuals(21, text, _context(), seed_proposals=[proposal])
     assert extraction.actuals.state_changes[0].after == "宗门曾收留过他的父亲"
     assert extraction.actuals.state_changes[0].evidence_spans
     reveal = next(
-        item for item in extraction.actuals.revealed_information
+        item
+        for item in extraction.actuals.revealed_information
         if item.information == "宗门曾收留过他的父亲"
     )
     assert not reveal.forbidden
@@ -247,12 +258,16 @@ def test_persist_draft_executes_plan_version_and_enforces_locked_cas(tmp_path):
 
     draft_id = _persist_draft(conn, "正文" * 600, 1, "p", str(tmp_path / "draft-cas.db"))
     assert draft_id
-    assert conn.execute(
-        "SELECT status FROM chapter_plan_versions WHERE id='cpv-1'"
-    ).fetchone()["status"] == "executed"
-    assert conn.execute(
-        "SELECT status FROM chapter_cards WHERE chapter=1"
-    ).fetchone()["status"] == "drafted"
+    assert (
+        conn.execute("SELECT status FROM chapter_plan_versions WHERE id='cpv-1'").fetchone()[
+            "status"
+        ]
+        == "executed"
+    )
+    assert (
+        conn.execute("SELECT status FROM chapter_cards WHERE chapter=1").fetchone()["status"]
+        == "drafted"
+    )
 
     with pytest.raises(DraftRevisionConflict) as exc:
         _persist_draft(
@@ -264,9 +279,9 @@ def test_persist_draft_executes_plan_version_and_enforces_locked_cas(tmp_path):
             expected_base_revision_id="stale-draft",
         )
     assert exc.value.current_id == draft_id
-    assert conn.execute(
-        "SELECT COUNT(*) AS n FROM draft_index WHERE chapter=1"
-    ).fetchone()["n"] == 1
+    assert (
+        conn.execute("SELECT COUNT(*) AS n FROM draft_index WHERE chapter=1").fetchone()["n"] == 1
+    )
 
     revised_id = _persist_draft(
         conn,

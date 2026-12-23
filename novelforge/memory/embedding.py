@@ -6,6 +6,7 @@
 无新依赖、跨进程可复现。真实本地模型（bge-m3 等）可实现同一 Embedder 协议替换进来，
 不改调用方与 scene_vec 落库契约（model/version 列可追溯换模型）。
 """
+
 from __future__ import annotations
 
 import hashlib
@@ -22,12 +23,12 @@ _ASCII_RE = re.compile(r"[a-z0-9]+")
 @runtime_checkable
 class Embedder(Protocol):
     """embedding 后端协议。换本地模型/在线 API 只需实现这三样。"""
+
     dim: int
     name: str
     version: str
 
-    def embed(self, texts: list[str]) -> list[list[float]]:
-        ...
+    def embed(self, texts: list[str]) -> list[list[float]]: ...
 
 
 def _tokens(text: str) -> list[str]:
@@ -85,9 +86,9 @@ class HashEmbedder:
             return vec
         for tok in toks:
             bucket, sign = _bucket_and_sign(tok, self.dim)
-            vec[bucket] += sign          # tf 加权（重复 token 累加）
+            vec[bucket] += sign  # tf 加权（重复 token 累加）
         norm = math.sqrt(sum(x * x for x in vec))
-        if norm == 0.0:                  # 罕见：正负抵消为零
+        if norm == 0.0:  # 罕见：正负抵消为零
             return vec
         return [x / norm for x in vec]
 
@@ -124,8 +125,8 @@ class OpenAIEmbedder:
     ) -> None:
         self.model = model
         self.version = model
-        self._dim = 0                 # 惰性发现：首次 embed 后填充
-        self._client = client         # 测试可注入；否则首次 embed 时惰性构造
+        self._dim = 0  # 惰性发现：首次 embed 后填充
+        self._client = client  # 测试可注入；否则首次 embed 时惰性构造
         self._base_url = base_url
         self._api_key = api_key
         self._lock = threading.Lock()
@@ -139,7 +140,9 @@ class OpenAIEmbedder:
                         from openai import OpenAI
                     except ImportError as e:  # pragma: no cover
                         raise ImportError("openai 包未安装。运行: pip install openai>=1.0") from e
-                    self._client = OpenAI(api_key=self._api_key or "placeholder", base_url=self._base_url)
+                    self._client = OpenAI(
+                        api_key=self._api_key or "placeholder", base_url=self._base_url
+                    )
         return self._client
 
     @property

@@ -33,22 +33,23 @@ lives in its own module under ``novelforge.craft`` and may define any of:
 
 A failing extension never breaks the chapter: every call is isolated.
 """
+
 from __future__ import annotations
 
 import importlib
 import logging
+from collections.abc import Callable
 from types import ModuleType
 from typing import Any
-from collections.abc import Callable
 
 logger = logging.getLogger(__name__)
 
 # Order matters only for prompt-brief and report ordering.
 EXTENSION_MODULES: tuple[str, ...] = (
-    "promise_ledger",     # F1 读者承诺账本
-    "deus_ex_machina",    # F2 "天降外挂"拦截
-    "polarity",           # F3 极性序列与抑扬上限
-    "payoff_reactions",   # F5 爽点三段式
+    "promise_ledger",  # F1 读者承诺账本
+    "deus_ex_machina",  # F2 "天降外挂"拦截
+    "polarity",  # F3 极性序列与抑扬上限
+    "payoff_reactions",  # F5 爽点三段式
 )
 
 _ISSUE_SEVERITIES = {"warn", "block"}
@@ -117,7 +118,12 @@ def run_craft_checks(ctx: Any) -> list[dict]:
 
 
 def build_draft_briefs(
-    conn: Any, chapter: int, workspace: dict, *, language: str, cfg: Any,
+    conn: Any,
+    chapter: int,
+    workspace: dict,
+    *,
+    language: str,
+    cfg: Any,
 ) -> str:
     blocks: list[str] = []
     for name, fn in _hooks("draft_brief"):

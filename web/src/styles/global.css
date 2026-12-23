@@ -355,3 +355,111 @@ h1,h2,h3{font-family:var(--font-disp);font-weight:800;line-height:.98;letter-spa
   *{animation:none!important;transition:none!important}
   .reveal{opacity:1;transform:none}
 }
+
+/* ============================== ERROR RECOVERY ============================== */
+.root-error-fallback {
+  min-height: 100vh;
+  display: grid;
+  place-items: center;
+  padding: 32px 20px;
+  background: var(--cream-2);
+}
+
+.workspace-boundary-shell {
+  padding: 36px 20px;
+}
+
+.workspace-error-state {
+  max-width: 560px;
+  margin: 24px auto;
+  padding: 28px 30px;
+  display: grid;
+  justify-items: start;
+  gap: 12px;
+  border: var(--bd);
+  border-left-width: 10px;
+  border-radius: 16px;
+  background: var(--cream);
+  box-shadow: var(--shadow);
+  text-align: left;
+}
+
+.workspace-error-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 5px 12px;
+  border: 2px solid var(--ink);
+  border-radius: 999px;
+  background: var(--pink);
+  color: var(--cream);
+  font: 700 0.72rem/1 var(--font-mono);
+  letter-spacing: 0.08em;
+}
+
+.workspace-error-state h1,
+.workspace-error-state h2 {
+  font-family: var(--font-cn);
+  font-size: clamp(1.35rem, 2.4vw, 1.85rem);
+  font-weight: 700;
+  line-height: 1.25;
+  color: var(--ink);
+}
+
+.workspace-error-state p {
+  color: var(--ink-soft);
+  font-size: 0.94rem;
+  line-height: 1.65;
+}
+
+.workspace-error-actions,
+.workspace-route-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  margin-top: 6px;
+}
+
+.workspace-error-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5em;
+  padding: 0.65em 1.35em;
+  border: var(--bd);
+  border-radius: 999px;
+  background: var(--lime);
+  color: var(--ink);
+  font: 500 0.92rem/1 var(--font-cn);
+  box-shadow: var(--shadow-sm);
+  cursor: pointer;
+  transition: transform 0.12s, box-shadow 0.12s;
+  white-space: nowrap;
+}
+
+.workspace-error-btn:hover:not(:disabled) {
+  transform: translate(-2px, -2px);
+  box-shadow: 6px 6px 0 var(--ink);
+}
+
+.workspace-error-btn:active:not(:disabled) {
+  transform: translate(2px, 2px);
+  box-shadow: 2px 2px 0 var(--ink);
+}
+
+.workspace-error-btn.ghost {
+  background: var(--cream);
+}
+
+.workspace-error-btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+  transform: none;
+  box-shadow: var(--shadow-sm);
+}
+
+.workspace-error-btn:focus-visible {
+  outline: 4px solid var(--lime);
+  outline-offset: 3px;
+}

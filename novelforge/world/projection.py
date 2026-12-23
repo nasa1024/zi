@@ -4,6 +4,7 @@ I-PROJ invariant: *_log sole writer = commit_canon → project_to_world_state().
 Every *_log row must have source_fact_id pointing to a status='canon' fact.
 Design: §16.5 / §16.8.
 """
+
 from __future__ import annotations
 
 import json
@@ -21,6 +22,7 @@ class ProjectionError(Exception):
 
 # ── 公共解析助手 ──────────────────────────────────────────────────────────────
 
+
 def resolve_entity_id(ref: str, conn: sqlite3.Connection) -> str:
     """按 id → canonical_name → alias 顺序归一到 entities.id，失败 fail-fast。"""
     if ref and conn.execute("SELECT 1 FROM entities WHERE id=?", (ref,)).fetchone():
@@ -31,9 +33,7 @@ def resolve_entity_id(ref: str, conn: sqlite3.Connection) -> str:
     row = conn.execute("SELECT entity_id FROM entity_aliases WHERE alias=?", (ref,)).fetchone()
     if row:
         return row["entity_id"]
-    raise ProjectionError(
-        f"未知实体 '{ref}'：实体须由 entities 表/seed/更早的 add-fact 先建"
-    )
+    raise ProjectionError(f"未知实体 '{ref}'：实体须由 entities 表/seed/更早的 add-fact 先建")
 
 
 def resolve_location_id(ref: str, conn: sqlite3.Connection) -> str:
@@ -71,6 +71,7 @@ def _resolve_rank(system_name: str | None, rank_name: str, conn: sqlite3.Connect
 
 # ── 单条迁移派发 ──────────────────────────────────────────────────────────────
 
+
 def apply_state_transition(
     t: StateTransition, source_fact_id: str, conn: sqlite3.Connection
 ) -> str:
@@ -96,6 +97,7 @@ def apply_state_transition(
 
 
 # ── per-facet 实现 ────────────────────────────────────────────────────────────
+
 
 def _apply_power(t, p, sfid, conn) -> str:
     eid = resolve_entity_id(t.entity_id, conn)
@@ -285,10 +287,14 @@ def _apply_gimmick_rule(t, p, sfid, conn) -> str:
             p["gimmick_name"],
             owner,
             p.get("activation_cond"),
-            json.dumps(p["cost_json"], ensure_ascii=False) if p.get("cost_json") is not None else None,
+            json.dumps(p["cost_json"], ensure_ascii=False)
+            if p.get("cost_json") is not None
+            else None,
             p.get("cooldown_chapters"),
             p.get("cooldown_story_time"),
-            json.dumps(p["constraint_json"], ensure_ascii=False) if p.get("constraint_json") is not None else None,
+            json.dumps(p["constraint_json"], ensure_ascii=False)
+            if p.get("constraint_json") is not None
+            else None,
             t.at_chapter,
             sfid,
             sfid,
@@ -303,9 +309,7 @@ def _apply_gimmick_use(t, p, sfid, conn) -> str:
         "SELECT id FROM gimmick_rules WHERE gimmick_name=?", (p["gimmick_name"],)
     ).fetchone()
     if row is None:
-        raise ProjectionError(
-            f"gimmick '{p['gimmick_name']}' 未定义（须先有 gimmick_rule fact）"
-        )
+        raise ProjectionError(f"gimmick '{p['gimmick_name']}' 未定义（须先有 gimmick_rule fact）")
     lid = new_id("gimu")
     conn.execute(
         "INSERT INTO gimmick_usage_log"
@@ -319,7 +323,9 @@ def _apply_gimmick_use(t, p, sfid, conn) -> str:
             t.at_chapter,
             p.get("use_story_time"),
             p.get("outcome"),
-            json.dumps(p["paid_cost_json"], ensure_ascii=False) if p.get("paid_cost_json") is not None else None,
+            json.dumps(p["paid_cost_json"], ensure_ascii=False)
+            if p.get("paid_cost_json") is not None
+            else None,
             sfid,
             sfid,
         ),
@@ -329,9 +335,11 @@ def _apply_gimmick_use(t, p, sfid, conn) -> str:
 
 # ── retcon/revert 级联重投影（§16.8）────────────────────────────────────────────
 
+
 @dataclass
 class _ReplayProp:
     """轻量提案：重放只需 new/fact_type/entity/valid_from，绕过 R8 evidence 校验。"""
+
     op: str
     entity: str
     fact_type: str
@@ -369,11 +377,7 @@ def _replay(rows, conn):
         t = StateTransition(
             entity_id=prop.entity,
             facet=facet,
-            to_value=str(
-                (prop.new or {}).get("to")
-                or (prop.new or {}).get("rank_name")
-                or ""
-            ),
+            to_value=str((prop.new or {}).get("to") or (prop.new or {}).get("rank_name") or ""),
             at_chapter=prop.valid_from_chapter,
             kind=(prop.new or {}).get("change_type"),
             payload={**(prop.new or {}), "facet": facet},

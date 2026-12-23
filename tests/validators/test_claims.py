@@ -1,9 +1,11 @@
 """Unit tests for extract_claims_rule."""
+
 import pytest
+
 from novelforge.db.connection import connect, init_db_from_conn
-from novelforge.validators.types import ClaimType
-from novelforge.validators.claims import extract_claims_rule
 from novelforge.ids import new_id
+from novelforge.validators.claims import extract_claims_rule
+from novelforge.validators.types import ClaimType
 
 
 @pytest.fixture

@@ -5,14 +5,15 @@ decide_batch(candidates, world, config) -> GateDecision
 
 所有副作用（DB 写入）在 gate.apply_gate_routes 执行；本模块无 IO。
 """
+
 from __future__ import annotations
 
 import json
 from dataclasses import dataclass, field
-from typing import Any, Optional
+from typing import Any
 
-from .gate import Route
 from ..contracts import FactCandidate, canonical_fact_type
+from .gate import Route
 
 
 @dataclass
@@ -27,6 +28,7 @@ class GateDecision:
 
 
 # ── 辅助 ─────────────────────────────────────────────────────────────────────
+
 
 def _parse_proposal(cand: FactCandidate) -> dict:
     try:
@@ -87,6 +89,7 @@ def _evidence_strong(
         return False
     try:
         from .conflict import score_evidence
+
         return score_evidence(cand, conflict_set=conflict_set) >= threshold
     except Exception:
         return bool(cand.evidence_refs)
@@ -105,6 +108,7 @@ def _is_low_risk_soft(cand: FactCandidate, prop: dict, config) -> bool:
 
 
 # ── 公开入口 ──────────────────────────────────────────────────────────────────
+
 
 class PromotionPolicy:
     @staticmethod
@@ -146,7 +150,5 @@ class PromotionPolicy:
         config,
         conflict_map: dict | None = None,
     ) -> GateDecision:
-        routes = [
-            (c, PromotionPolicy.decide(c, world, config, conflict_map)) for c in candidates
-        ]
+        routes = [(c, PromotionPolicy.decide(c, world, config, conflict_map)) for c in candidates]
         return GateDecision(routes=routes)

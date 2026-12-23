@@ -14,13 +14,14 @@ select_best() 保留旧报告字段，并增加每个候选的 continuity_blocks
 plan_blocks、contract_score、arc_progress_score、plan_fidelity、quality_score，
 以及评委去偏字段 judge_disagreement（None=未做两序校验）/ judge_verdicts。
 """
+
 from __future__ import annotations
 
 import json
 import math
 import re
-from typing import Any, Optional
 from collections.abc import Mapping
+from typing import Any
 
 from ..control_plane.llm.tiers import ModelTier
 from ..text_metrics import count_words, language_matches
@@ -108,28 +109,29 @@ def select_best(
         ]
         adherence_scores = [profile_adherence_score(items) for items in english_findings]
         target_fit_scores = [
-            _target_range_fit(count, limits.target_min, limits.target_max)
-            for count in word_counts
+            _target_range_fit(count, limits.target_min, limits.target_max) for count in word_counts
         ]
         profile_fit_scores = [
             round(adherence * 0.75 + target_fit * 0.25, 4)
             for adherence, target_fit in zip(adherence_scores, target_fit_scores)
         ]
-        report.update({
-            "word_counts": word_counts,
-            "hard_min_words": limits.hard_min,
-            "target_word_range": [limits.target_min, limits.target_max],
-            "target_range_matches": [
-                limits.target_min <= count <= limits.target_max for count in word_counts
-            ],
-            "language_matches": [
-                language_matches(candidate.get("draft_text", ""), language)
-                for candidate in candidates
-            ],
-            "english_quality_findings": english_findings,
-            "profile_adherence_scores": adherence_scores,
-            "profile_fit_scores": profile_fit_scores,
-        })
+        report.update(
+            {
+                "word_counts": word_counts,
+                "hard_min_words": limits.hard_min,
+                "target_word_range": [limits.target_min, limits.target_max],
+                "target_range_matches": [
+                    limits.target_min <= count <= limits.target_max for count in word_counts
+                ],
+                "language_matches": [
+                    language_matches(candidate.get("draft_text", ""), language)
+                    for candidate in candidates
+                ],
+                "english_quality_findings": english_findings,
+                "profile_adherence_scores": adherence_scores,
+                "profile_fit_scores": profile_fit_scores,
+            }
+        )
     if n == 0:
         report["reason"] = "no_candidates"
         return report
@@ -159,7 +161,8 @@ def select_best(
     # ── 1. 确定性预筛 ─────────────────────────────────────────────────────────
     if english:
         eligible = [
-            i for i in range(n)
+            i
+            for i in range(n)
             if report["language_matches"][i]
             and report["word_counts"][i] >= report["hard_min_words"]
         ]
@@ -168,8 +171,7 @@ def select_best(
         # checks before range proximity can break a tie.
     else:
         eligible = [
-            i for i, c in enumerate(candidates)
-            if len(c.get("draft_text", "")) >= _MIN_DRAFT_CHARS
+            i for i, c in enumerate(candidates) if len(c.get("draft_text", "")) >= _MIN_DRAFT_CHARS
         ]
     if not eligible:
         if english:
@@ -194,9 +196,7 @@ def select_best(
 
     # ── 2. 硬校验否决（确定性，零 LLM 成本）──────────────────────────────────
     for i in eligible:
-        report["continuity_blocks"][i] = _count_hard_blocks(
-            candidates[i]["draft_text"], world
-        )
+        report["continuity_blocks"][i] = _count_hard_blocks(candidates[i]["draft_text"], world)
     report["hard_blocks"] = list(report["continuity_blocks"])
     min_blocks = min(report["continuity_blocks"][i] for i in eligible)
     finalists = [i for i in eligible if report["continuity_blocks"][i] == min_blocks]
@@ -216,8 +216,7 @@ def select_best(
     # ── 4. 完成章节契约并推进长期路线 ──────────────────────────────────────
     best_fidelity = max(report["plan_fidelity_scores"][i] for i in finalists)
     finalists = [
-        i for i in finalists
-        if abs(report["plan_fidelity_scores"][i] - best_fidelity) <= 1e-6
+        i for i in finalists if abs(report["plan_fidelity_scores"][i] - best_fidelity) <= 1e-6
     ]
     if len(finalists) == 1:
         report["winner"] = finalists[0]
@@ -228,8 +227,7 @@ def select_best(
     if english:
         best_profile_fit = max(report["profile_fit_scores"][i] for i in finalists)
         finalists = [
-            i for i in finalists
-            if abs(report["profile_fit_scores"][i] - best_profile_fit) <= 1e-6
+            i for i in finalists if abs(report["profile_fit_scores"][i] - best_profile_fit) <= 1e-6
         ]
         if len(finalists) == 1:
             report["winner"] = finalists[0]
@@ -273,7 +271,8 @@ def select_best(
     else:
         # 中文：计划契合度优先（漏斗已按 plan_fidelity 收敛，这里只破残余平局），再取最长稿。
         report["winner"] = max(
-            finalists, key=lambda i: _zh_fallback_rank(report, candidates, i),
+            finalists,
+            key=lambda i: _zh_fallback_rank(report, candidates, i),
         )
         report["reason"] = (
             "judge_order_disagreement" if disagreement else "judge_unavailable_pick_longest"
@@ -304,8 +303,11 @@ def _coerce_score(value: Any) -> float | None:
 
 
 def _map_verdict(
-    verdict: tuple[int, list, str] | None, order: list[int], n: int,
-    *, error: str | None = None,
+    verdict: tuple[int, list, str] | None,
+    order: list[int],
+    n: int,
+    *,
+    error: str | None = None,
 ) -> dict:
     """把评委按"展示位置"给出的结论映射回候选原始下标（scores 与 report["scores"] 同形）。"""
     entry: dict[str, Any] = {
@@ -331,8 +333,11 @@ def _map_verdict(
 
 
 def _judge_finalists(
-    gateway, judge_tier: str, chapter_goal: str,
-    candidates: list[dict], finalists: list[int],
+    gateway,
+    judge_tier: str,
+    chapter_goal: str,
+    candidates: list[dict],
+    finalists: list[int],
     *,
     chapter_contract: dict | None = None,
     plan_context=None,
@@ -357,7 +362,9 @@ def _judge_finalists(
     for order in orders:
         errors: list[str] = []
         raw = _llm_judge(
-            gateway, judge_tier, chapter_goal,
+            gateway,
+            judge_tier,
+            chapter_goal,
             [(i, candidates[i]["draft_text"]) for i in order],
             chapter_contract=chapter_contract,
             plan_context=plan_context,
@@ -368,19 +375,21 @@ def _judge_finalists(
         if not verdicts[-1]["valid"]:
             break
     out: dict[str, Any] = {
-        "winner": None, "scores": [None] * n, "reason": "",
-        "disagreement": None, "verdicts": verdicts,
+        "winner": None,
+        "scores": [None] * n,
+        "reason": "",
+        "disagreement": None,
+        "verdicts": verdicts,
     }
     first = verdicts[0]
     if not first["valid"]:
         return out
     if len(orders) == 1:
-        out.update(winner=first["winner"], scores=list(first["scores"]),
-                   reason=first["reason"])
+        out.update(winner=first["winner"], scores=list(first["scores"]), reason=first["reason"])
         return out
     second = verdicts[1]
     if second.get("error"):
-        return out   # 逆序调用异常：无法校验 → 评委不可用（不计入不一致）
+        return out  # 逆序调用异常：无法校验 → 评委不可用（不计入不一致）
     if second["winner"] != first["winner"]:
         out["disagreement"] = True
         return out
@@ -389,8 +398,7 @@ def _judge_finalists(
         values = [v for v in (first["scores"][i], second["scores"][i]) if v is not None]
         if values:
             averaged[i] = round(sum(values) / len(values), 2)
-    out.update(winner=first["winner"], scores=averaged, reason=first["reason"],
-               disagreement=False)
+    out.update(winner=first["winner"], scores=averaged, reason=first["reason"], disagreement=False)
     return out
 
 
@@ -406,27 +414,37 @@ def _count_hard_blocks(draft_text: str, world) -> int:
     try:
         from ..skills.continuity_check_skill import _bind_power_subjects
         from ..validators import (
-            extract_claims_rule, refine_knowledge_claims,
-            validate_item_inventory, validate_knowledge_edges,
+            extract_claims_rule,
+            refine_knowledge_claims,
+            validate_item_inventory,
+            validate_knowledge_edges,
             validate_power_monotonicity,
         )
 
         conn = world._conn
         chapter = world.as_of + 1
         raw = extract_claims_rule(draft_text, chapter, conn)
-        claims = (refine_knowledge_claims(raw, conn)
-                  + _bind_power_subjects(
-                      [c for c in raw
-                       if getattr(c.ctype, "value", c.ctype) == "power_level"],
-                      draft_text, conn)
-                  + [c for c in raw
-                     if getattr(c.ctype, "value", c.ctype) not in ("power_level", "knowledge")])
+        claims = (
+            refine_knowledge_claims(raw, conn)
+            + _bind_power_subjects(
+                [c for c in raw if getattr(c.ctype, "value", c.ctype) == "power_level"],
+                draft_text,
+                conn,
+            )
+            + [
+                c
+                for c in raw
+                if getattr(c.ctype, "value", c.ctype) not in ("power_level", "knowledge")
+            ]
+        )
         blocks = 0
-        for validate in (validate_power_monotonicity, validate_item_inventory,
-                         validate_knowledge_edges):
+        for validate in (
+            validate_power_monotonicity,
+            validate_item_inventory,
+            validate_knowledge_edges,
+        ):
             try:
-                blocks += sum(1 for i in validate(claims, world, conn)
-                              if i.severity == "critical")
+                blocks += sum(1 for i in validate(claims, world, conn) if i.severity == "critical")
             except Exception:
                 pass
         return blocks
@@ -435,7 +453,9 @@ def _count_hard_blocks(draft_text: str, world) -> int:
 
 
 def _llm_judge(
-    gateway, judge_tier: str, chapter_goal: str,
+    gateway,
+    judge_tier: str,
+    chapter_goal: str,
     finalists: list[tuple[int, str]],
     *,
     chapter_contract: dict | None = None,
@@ -483,7 +503,7 @@ def _llm_judge(
             tier,
             [Message(role="user", content="\n".join(parts))],
             system=system,
-            max_tokens=2048,   # 思考型模型推理计入 max_tokens，过小会截断 JSON
+            max_tokens=2048,  # 思考型模型推理计入 max_tokens，过小会截断 JSON
         )
         return _parse_verdict(resp.text)
     except Exception as exc:
@@ -495,9 +515,11 @@ def _llm_judge(
 def _is_english_profile(profile: Mapping[str, Any] | None) -> bool:
     if not isinstance(profile, Mapping):
         return False
-    language = str(
-        profile.get("content_language") or profile.get("language") or ""
-    ).lower().replace("_", "-")
+    language = (
+        str(profile.get("content_language") or profile.get("language") or "")
+        .lower()
+        .replace("_", "-")
+    )
     return language.startswith("en")
 
 
@@ -543,18 +565,28 @@ _SCORE_DIMENSIONS = ("hook", "pacing", "character", "prose")
 
 
 def score_chapter(
-    gateway, judge_tier: str, chapter_goal: str, draft_text: str,
+    gateway,
+    judge_tier: str,
+    chapter_goal: str,
+    draft_text: str,
     writing_profile: dict | None = None,
 ) -> float | None:
     """单稿质量总分 0-10（M5-⑦）。失败返回 None（调用方按未启用处理）。"""
     detail = score_chapter_detailed(
-        gateway, judge_tier, chapter_goal, draft_text, writing_profile,
+        gateway,
+        judge_tier,
+        chapter_goal,
+        draft_text,
+        writing_profile,
     )
     return detail["score"] if detail else None
 
 
 def score_chapter_detailed(
-    gateway, judge_tier: str, chapter_goal: str, draft_text: str,
+    gateway,
+    judge_tier: str,
+    chapter_goal: str,
+    draft_text: str,
     writing_profile: dict | None = None,
 ) -> dict | None:
     """单稿质量分 + 维度分（钩子/节奏/人物/文笔，WebNovelBench 思路）。
@@ -578,14 +610,19 @@ def score_chapter_detailed(
                 writing_profile or {},
                 english_system=_SCORE_SYSTEM_EN,
             )
-            if english else _SCORE_SYSTEM
+            if english
+            else _SCORE_SYSTEM
         )
         goal_label = "Chapter goal: " if english else "本章目标："
         missing_goal = "(not specified)" if english else "（未指定）"
         resp = gateway.generate(
             tier,
-            [Message(role="user",
-                     content=f"{goal_label}{chapter_goal or missing_goal}\n\n{draft_text[:4000]}")],
+            [
+                Message(
+                    role="user",
+                    content=f"{goal_label}{chapter_goal or missing_goal}\n\n{draft_text[:4000]}",
+                )
+            ],
             system=system,
             # 思考型模型（deepseek-v4-pro 等）的内部推理计入 max_tokens，
             # 预算过小会把 JSON 截断（实测 120 时 stop_reason=length）——上限放宽不增成本
@@ -610,8 +647,7 @@ def score_chapter_detailed(
             if not dims:
                 return None
             score = round(sum(dims.values()) / len(dims), 2)
-        return {"score": score, "dimensions": dims,
-                "reason": str(data.get("reason", ""))}
+        return {"score": score, "dimensions": dims, "reason": str(data.get("reason", ""))}
     except Exception:
         return None
 

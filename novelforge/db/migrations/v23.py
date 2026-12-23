@@ -4,6 +4,7 @@ Existing rows keep content_hash=NULL so the next non-forced vector rebuild
 re-embeds them once and populates deterministic content hashes without losing
 any rows.
 """
+
 from __future__ import annotations
 
 import sqlite3

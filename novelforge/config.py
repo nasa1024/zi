@@ -1,11 +1,11 @@
 """NovelForge 运行时配置（全量可序列化 dataclass，无 ORM 依赖）。"""
+
 from __future__ import annotations
 
-import os
 import json
+import os
 import sqlite3
 from dataclasses import dataclass, field
-from typing import Optional
 
 
 @dataclass
@@ -14,8 +14,8 @@ class CanonGovernanceConfig:
     require_human_for: list = field(
         default_factory=lambda: ["knowledge_edge_change", "power_system", "retcon", "high"]
     )
-    auto_promote_max_risk: str = "low"   # auto_promote 模式下允许自动的最高风险档
-    evidence_threshold: float = 0.7      # evidence_strength 阈值（auto_promote 分支）
+    auto_promote_max_risk: str = "low"  # auto_promote 模式下允许自动的最高风险档
+    evidence_threshold: float = 0.7  # evidence_strength 阈值（auto_promote 分支）
 
 
 @dataclass
@@ -30,22 +30,22 @@ class BudgetConfig:
 class ProviderConfig:
     provider: str = "anthropic"  # "gemini" | "anthropic" | "deepseek" | "openai_compat" | "fake"
     api_key: str | None = None
-    base_url: str | None = None        # openai_compat / gemini 代理端点
+    base_url: str | None = None  # openai_compat / gemini 代理端点
     fast_model: str = "claude-haiku-4-5-20251001"
     mid_model: str = "claude-sonnet-4-6"
     strong_model: str = "claude-opus-4-8"
     max_retries: int = 3
-    safety_threshold: str | None = None   # gemini 专用：安全过滤阈值（None=服务端默认）
+    safety_threshold: str | None = None  # gemini 专用：安全过滤阈值（None=服务端默认）
 
 
 @dataclass
 class RecallConfig:
     max_entities: int = 20
     max_keywords: int = 30
-    context_window_chapters: int = 5     # 往前看多少章关键词
-    enable_vector: bool = False          # MVP1 关闭向量召回
-    enable_summaries: bool = True        # M2-②: 分层叙事摘要（章摘要+卷滚动摘要）
-    summary_window_chapters: int = 5     # 注入最近 N 章摘要
+    context_window_chapters: int = 5  # 往前看多少章关键词
+    enable_vector: bool = False  # MVP1 关闭向量召回
+    enable_summaries: bool = True  # M2-②: 分层叙事摘要（章摘要+卷滚动摘要）
+    summary_window_chapters: int = 5  # 注入最近 N 章摘要
 
 
 @dataclass
@@ -58,36 +58,38 @@ class MemoryConfig:
     - 向量召回：embed l2_scenes 场景摘要，召回时与 BM25 做 RRF 融合（§06.4.3）。
       实际开关复用 RecallConfig.enable_vector；本类只放调参。
     """
-    enable_l2: bool = False              # L2 场景聚合（写 l2_scenes）
-    l2_every_n_chapters: int = 4         # L2 触发间隔（§06.2.2 每 3-5 章；卷边界也触发）
-    l2_max_scenes_per_chapter: int = 6   # 单章最多切几个场景块
-    l2_tier: str = "fast"                # 场景摘要 LLM 档位
-    enable_l3: bool = False              # L3 事件驱动 canon 提案
-    l3_tier: str = "mid"                 # canon 归一化 LLM 档位
-    vector_top_k: int = 8                # 向量召回返回的相似场景数
-    rrf_k: int = 60                      # §06.4.3 RRF 融合常数 k=60
-    embedding_dim: int = 256             # HashEmbedder 向量维度（hash provider 专用）
+
+    enable_l2: bool = False  # L2 场景聚合（写 l2_scenes）
+    l2_every_n_chapters: int = 4  # L2 触发间隔（§06.2.2 每 3-5 章；卷边界也触发）
+    l2_max_scenes_per_chapter: int = 6  # 单章最多切几个场景块
+    l2_tier: str = "fast"  # 场景摘要 LLM 档位
+    enable_l3: bool = False  # L3 事件驱动 canon 提案
+    l3_tier: str = "mid"  # canon 归一化 LLM 档位
+    vector_top_k: int = 8  # 向量召回返回的相似场景数
+    rrf_k: int = 60  # §06.4.3 RRF 融合常数 k=60
+    embedding_dim: int = 256  # HashEmbedder 向量维度（hash provider 专用）
     # embedding 后端可插拔：默认离线 hash；可切第三方 /v1/embeddings（OpenAI/DeepSeek/vLLM…）
-    embedding_provider: str = "hash"     # "hash" | "openai"
-    embedding_model: str = "text-embedding-3-small"   # openai provider 的模型 id（维度由模型决定）
-    embedding_base_url: str | None = None          # openai 兼容端点（None=官方）
-    embedding_api_key: str | None = None           # 不填则回退环境变量
-    embedding_batch_size: int = 64                    # 批量 embedding 单次请求上限
-    embedding_max_workers: int = 4                    # 并发 embedding worker 上限（防 429）
+    embedding_provider: str = "hash"  # "hash" | "openai"
+    embedding_model: str = "text-embedding-3-small"  # openai provider 的模型 id（维度由模型决定）
+    embedding_base_url: str | None = None  # openai 兼容端点（None=官方）
+    embedding_api_key: str | None = None  # 不填则回退环境变量
+    embedding_batch_size: int = 64  # 批量 embedding 单次请求上限
+    embedding_max_workers: int = 4  # 并发 embedding worker 上限（防 429）
 
 
 @dataclass
 class DeduplicationConfig:
-    bm25_gap_min: float = 2.0            # FTS BM25 分数差最小值（越大越宽松）
-    enable_llm_arbiter: bool = True      # 是否启用 LLM 仲裁模糊 case
+    bm25_gap_min: float = 2.0  # FTS BM25 分数差最小值（越大越宽松）
+    enable_llm_arbiter: bool = True  # 是否启用 LLM 仲裁模糊 case
 
 
 @dataclass
 class CandidateConfig:
     """M3-①: 章节多候选 + 评分择优。n_candidates=1 时完全等价于旧行为。"""
-    n_candidates: int = 1                # 候选稿数量（1=关闭；建议生产 2-3，上限 3）
-    judge_tier: str = "mid"              # LLM 评委档位 fast|mid|strong
-    temperature_spread: float = 0.15     # 候选间温度差（多样性）
+
+    n_candidates: int = 1  # 候选稿数量（1=关闭；建议生产 2-3，上限 3）
+    judge_tier: str = "mid"  # LLM 评委档位 fast|mid|strong
+    temperature_spread: float = 0.15  # 候选间温度差（多样性）
     # v22/F4: LLM 评委正反两序各判一次，一致才采纳（LongJudgeBench：换序改判率最高 78.7%）
     judge_both_orders: bool = True
 
@@ -95,72 +97,86 @@ class CandidateConfig:
 @dataclass
 class QualityConfig:
     """M5-⑦: 章节质量分门控 + 软问题润色。enabled=False 时零额外 LLM 调用。"""
+
     enabled: bool = False
-    min_score: float = 6.0               # 低于此分触发润色 / 计入 autopilot 降级（autonovel 同款阈值）
-    polish_enabled: bool = True          # 低分或 craft warn≥3 时做一轮润色（取分高版本，防润色变差）
+    min_score: float = 6.0  # 低于此分触发润色 / 计入 autopilot 降级（autonovel 同款阈值）
+    polish_enabled: bool = True  # 低分或 craft warn≥3 时做一轮润色（取分高版本，防润色变差）
     # v22/F4: 门控口径。"dimensions"=任一维度低于下限即低分（总分仅展示）；"total"=旧口径
     gate_mode: str = "dimensions"
-    dimension_min: dict = field(default_factory=lambda: {
-        "hook": 5.0, "pacing": 5.0, "character": 5.0, "prose": 5.0,
-    })
+    dimension_min: dict = field(
+        default_factory=lambda: {
+            "hook": 5.0,
+            "pacing": 5.0,
+            "character": 5.0,
+            "prose": 5.0,
+        }
+    )
 
 
 @dataclass
 class SettleConfig:
     """P1#6: 章末伏笔结算（mention/advance/payoff 判定 + 新伏笔确定性仲裁）。"""
-    enabled: bool = True                 # 默认开；FAST 档单章成本可忽略
-    tier: str = "fast"                   # 结算 LLM 档位
-    max_new_hooks: int = 2               # 每章自动新建伏笔上限（防账本灌水）
+
+    enabled: bool = True  # 默认开；FAST 档单章成本可忽略
+    tier: str = "fast"  # 结算 LLM 档位
+    max_new_hooks: int = 2  # 每章自动新建伏笔上限（防账本灌水）
 
 
 @dataclass
 class PromiseConfig:
     """v22/F1: 读者承诺账本（伏笔"埋—提醒—兑现"）。"""
+
     enabled: bool = True
-    default_remind_every: int = 5        # 长线默认提醒周期（章）
-    dormant_factor: int = 2              # 超过 remind_every × factor 章未触及 → 休眠告警
-    short_line_max_chars: int = 30_000   # 短线超过此字数未推进 → 超时告警（千幻冰云：3 万字内揭开）
-    short_line_max_words: int = 20_000   # 英文 profile 的短线上限（词；≈10 章 × 2000 词）
-    opening_window_chapters: int = 3     # 开篇窗口：结束时需至少 1 长线 + 1 短线读者可见承诺
-    max_payoffs_per_chapter: int = 2     # 同章兑现超过此数 → 张力断崖提示
-    big_payoff_min_touches: int = 2      # 大爽点兑现前至少被提醒/推进的次数
-    inject_dormant_limit: int = 2        # 每章强制注入的休眠承诺条数
+    default_remind_every: int = 5  # 长线默认提醒周期（章）
+    dormant_factor: int = 2  # 超过 remind_every × factor 章未触及 → 休眠告警
+    short_line_max_chars: int = 30_000  # 短线超过此字数未推进 → 超时告警（千幻冰云：3 万字内揭开）
+    short_line_max_words: int = 20_000  # 英文 profile 的短线上限（词；≈10 章 × 2000 词）
+    opening_window_chapters: int = 3  # 开篇窗口：结束时需至少 1 长线 + 1 短线读者可见承诺
+    max_payoffs_per_chapter: int = 2  # 同章兑现超过此数 → 张力断崖提示
+    big_payoff_min_touches: int = 2  # 大爽点兑现前至少被提醒/推进的次数
+    inject_dormant_limit: int = 2  # 每章强制注入的休眠承诺条数
 
 
 @dataclass
 class PlausibilityConfig:
     """v22/F2: "天降外挂"拦截（Sanderson 三定律 × 乌贼"不随意加新外挂"）。"""
+
     enabled: bool = True
     late_newcomer_progress: float = 0.75  # 卷进度超过此值后首次出现的新实体 → 告警
-    new_ability_ratio_warn: float = 1.0   # 卷内 新增能力数 / 旧能力新用法数 超过此值 → 提示
-    soft_magic: bool = False              # 软魔法体系：未展示能力解决冲突降为提示
-    resolving_tail_ratio: float = 0.4     # 无 payoff beat 的解决章：高潮段 = 正文末尾此比例（扣除章末钩子段）
+    new_ability_ratio_warn: float = 1.0  # 卷内 新增能力数 / 旧能力新用法数 超过此值 → 提示
+    soft_magic: bool = False  # 软魔法体系：未展示能力解决冲突降为提示
+    resolving_tail_ratio: float = (
+        0.4  # 无 payoff beat 的解决章：高潮段 = 正文末尾此比例（扣除章末钩子段）
+    )
 
 
 @dataclass
 class PolarityConfig:
     """v22/F3: 章级转向序列与抑扬上限（"最惨/最爽不能超过三章"）。"""
+
     enabled: bool = True
-    max_same_polarity_streak: int = 3    # 同向转向连续超过此章数 → 告警
-    max_low_streak: int = 3              # 连续低谷达到此章数 → 下一章必须安排转机
+    max_same_polarity_streak: int = 3  # 同向转向连续超过此章数 → 告警
+    max_low_streak: int = 3  # 连续低谷达到此章数 → 下一章必须安排转机
 
 
 @dataclass
 class PayoffConfig:
     """v22/F5: 爽点三段式（动作 → 在场者反应 → 收获重要性展示）。"""
+
     enabled: bool = True
-    reaction_window_chapters: int = 1    # 爽点章或其后 N 章内须出现非主角反应
-    info_gap_suggestions: int = 2        # 每章向规划/起草推荐的信息差打脸机会数
+    reaction_window_chapters: int = 1  # 爽点章或其后 N 章内须出现非主角反应
+    info_gap_suggestions: int = 2  # 每章向规划/起草推荐的信息差打脸机会数
 
 
 @dataclass
 class BatchConfig:
     """v22/F6: 多章连写——一次长输出调用起草连续多章，再逐章校验提交。"""
-    enabled: bool = True                 # 仅在 provider 声明 long_output 时生效
-    max_chapters: int = 10               # 单次调用最多起草章数
-    min_chapters: int = 2                # 少于此数时退回单章流程
+
+    enabled: bool = True  # 仅在 provider 声明 long_output 时生效
+    max_chapters: int = 10  # 单次调用最多起草章数
+    min_chapters: int = 2  # 少于此数时退回单章流程
     require_long_output: bool = True
-    max_regenerations: int = 2           # "丢弃后续章并重写"连续无进展的最大次数（窗口接受≥1章即清零）
+    max_regenerations: int = 2  # "丢弃后续章并重写"连续无进展的最大次数（窗口接受≥1章即清零）
 
 
 @dataclass
@@ -181,10 +197,12 @@ class NovelForgeConfig:
     polarity: PolarityConfig = field(default_factory=PolarityConfig)
     payoff: PayoffConfig = field(default_factory=PayoffConfig)
     batch: BatchConfig = field(default_factory=BatchConfig)
-    max_revise_loops: int = 2            # REVISE 阶段最大迭代次数
-    patch_revise: bool = True            # M7: revise/润色先尝试锚点补丁（局部修改），失败回退全文重写
-    midpoint_boost: bool = True          # M2-⑤: 卷中段(40-60%)章节 revise 上限 +1（ConStory 实证错误高发区）
-    draft_target_chars: int = 3000       # 目标字数（约 3000 汉字/章）
+    max_revise_loops: int = 2  # REVISE 阶段最大迭代次数
+    patch_revise: bool = True  # M7: revise/润色先尝试锚点补丁（局部修改），失败回退全文重写
+    midpoint_boost: bool = (
+        True  # M2-⑤: 卷中段(40-60%)章节 revise 上限 +1（ConStory 实证错误高发区）
+    )
+    draft_target_chars: int = 3000  # 目标字数（约 3000 汉字/章）
 
 
 # ── 运行期环境变量覆盖（集中入口；pipeline / autopilot 共用）──────────────────
@@ -192,6 +210,7 @@ class NovelForgeConfig:
 # 运行期配置 = dataclass 安全默认 + 项目 memory_settings + 环境变量 + 每请求 API 字段。
 # 下列 helper 把"记忆管线 / 向量召回 / 第三方 embedding"相关 env 注入 cfg，
 # 默认全部不设 → 行为不变。LLM provider/key 的 env 仍在各 API 站点单独处理。
+
 
 def _env_bool(name: str) -> bool | None:
     v = os.environ.get(name)
@@ -300,7 +319,10 @@ DEFAULT_PROJECT_MEMORY_SETTINGS: dict[str, object] = {
 }
 
 _PROJECT_MEMORY_BOOL_FIELDS = {
-    "enable_l2", "enable_vector", "enable_l3", "enable_summaries",
+    "enable_l2",
+    "enable_vector",
+    "enable_l3",
+    "enable_summaries",
 }
 _PROJECT_MEMORY_INT_RANGES: dict[str, tuple[int, int]] = {
     "l2_every_n_chapters": (1, 50),
@@ -394,20 +416,20 @@ def effective_memory_settings(cfg: NovelForgeConfig) -> dict[str, object]:
 
 def memory_env_overrides() -> list[str]:
     overrides: list[str] = []
-    for env, field in (
+    for env, field_name in (
         ("NOVELFORGE_ENABLE_L2", "enable_l2"),
         ("NOVELFORGE_ENABLE_L3", "enable_l3"),
         ("NOVELFORGE_ENABLE_VECTOR", "enable_vector"),
     ):
         if _env_bool(env) is not None:
-            overrides.append(field)
-    for env, field, minimum, maximum in (
+            overrides.append(field_name)
+    for env, field_name, minimum, maximum in (
         ("NOVELFORGE_L2_EVERY_N", "l2_every_n_chapters", 1, 50),
         ("NOVELFORGE_L2_MAX_SCENES", "l2_max_scenes_per_chapter", 1, 20),
         ("NOVELFORGE_VECTOR_TOP_K", "vector_top_k", 1, 50),
     ):
         if _env_bounded_int(env, minimum, maximum) is not None:
-            overrides.append(field)
+            overrides.append(field_name)
     provider = (os.environ.get("NOVELFORGE_EMBEDDING_PROVIDER") or "").strip().lower()
     if provider in {"hash", "openai"}:
         overrides.append("embedding_provider")

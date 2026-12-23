@@ -1,21 +1,21 @@
 """FastAPI 依赖注入：project_id → novel.db 连接 + 项目注册表。"""
+
 from __future__ import annotations
 
 import json
 import os
 import sqlite3
 import threading
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Annotated, Optional
+from typing import Annotated
 
-from fastapi import Depends, HTTPException, Path as FPath
+from fastapi import Depends, HTTPException
+from fastapi import Path as FPath
 
-from ..config import NovelForgeConfig
 from ..db.connection import init_db_from_conn
 from ..ids import new_id
-
 
 _DATA_ROOT = Path(os.environ.get("NOVELFORGE_DATA", "data"))
 _REGISTRY_FILE = _DATA_ROOT / "projects.json"
@@ -50,19 +50,23 @@ class ProjectRegistry:
         _REGISTRY_FILE.write_text(
             json.dumps(
                 {"projects": [vars(p) for p in self._projects.values()]},
-                ensure_ascii=False, indent=2,
+                ensure_ascii=False,
+                indent=2,
             ),
             encoding="utf-8",
         )
 
     def create(
-        self, name: str, genre: str = "xuanhuan",
+        self,
+        name: str,
+        genre: str = "xuanhuan",
         setting: dict | None = None,
         writing_config: dict | None = None,
     ) -> ProjectMeta:
         # Validate before creating a directory so a bad profile selection can
         # never leave an orphan project on disk.
         from ..writing_profiles import normalize_writing_selection
+
         resolved_writing = normalize_writing_selection(writing_config)
 
         pid = new_id("prj")
@@ -77,14 +81,18 @@ class ProjectRegistry:
         conn.execute("PRAGMA foreign_keys=ON")
         init_db_from_conn(conn)
         from ..writing_profiles import initialize_project_writing_profile
+
         initialize_project_writing_profile(conn, resolved_writing)
         if setting:
-            self._write_setting(conn, setting)   # 必须在 close 之前
+            self._write_setting(conn, setting)  # 必须在 close 之前
         conn.close()
 
         pm = ProjectMeta(
-            project_id=pid, name=name, genre=genre,
-            db_path=db_path, created_at=datetime.now(UTC).isoformat(),
+            project_id=pid,
+            name=name,
+            genre=genre,
+            db_path=db_path,
+            created_at=datetime.now(UTC).isoformat(),
         )
         self._projects[pid] = pm
         self._migrated_projects.add(pid)
@@ -93,8 +101,14 @@ class ProjectRegistry:
 
     # 散件设定字段 → meta_kv（genre 单一真相源在 ProjectMeta，不在此双写）
     _SETTING_META_KEYS = (
-        "premise", "world_setting", "power_system", "protagonist",
-        "main_conflict", "opening_hook", "target_audience", "tone",
+        "premise",
+        "world_setting",
+        "power_system",
+        "protagonist",
+        "main_conflict",
+        "opening_hook",
+        "target_audience",
+        "tone",
     )
 
     @staticmethod
@@ -116,7 +130,7 @@ class ProjectRegistry:
             order = 0
             for rank_name in ranks:
                 rn = str(rank_name).strip()
-                if not rn or rn in seen:   # 跳过空 / 重复，满足 UNIQUE(system_name,rank_name)
+                if not rn or rn in seen:  # 跳过空 / 重复，满足 UNIQUE(system_name,rank_name)
                     continue
                 seen.add(rn)
                 order += 1
@@ -158,6 +172,7 @@ class ProjectRegistry:
                 if project_id not in self._migrated_projects:
                     from .. import SCHEMA_VERSION
                     from ..db.migrations import check_and_migrate, get_db_version
+
                     try:
                         check_and_migrate(conn)
                         actual = get_db_version(conn)
@@ -173,6 +188,7 @@ class ProjectRegistry:
                     # v22/F6：本进程首次打开该项目 → 上个进程残留的 running 连写批次
                     # 必然已中断（批次只能在本进程打开连接之后启动），标记 failed。
                     from ..db.l0 import sweep_stale_batches
+
                     sweep_stale_batches(conn)
         return conn
 

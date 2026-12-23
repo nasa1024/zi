@@ -1,4 +1,5 @@
 """Unified planning service/API acceptance tests (offline and deterministic)."""
+
 from __future__ import annotations
 
 import json
@@ -68,20 +69,19 @@ def _window(
     markers = candidate_markers or [marker]
     options = []
     for option_marker in markers:
-        chapters = [
-            _chapter(start_chapter + offset, option_marker)
-            for offset in range(horizon)
-        ]
-        options.append(DecisionOptionDraft(
-            title=f"路线-{option_marker}",
-            summary=f"{option_marker} 摘要",
-            payload={
-                "route_title": f"路线-{option_marker}",
-                "route_summary": f"{option_marker} 摘要",
-                "chapters": chapters,
-            },
-            score=8.0,
-        ))
+        chapters = [_chapter(start_chapter + offset, option_marker) for offset in range(horizon)]
+        options.append(
+            DecisionOptionDraft(
+                title=f"路线-{option_marker}",
+                summary=f"{option_marker} 摘要",
+                payload={
+                    "route_title": f"路线-{option_marker}",
+                    "route_summary": f"{option_marker} 摘要",
+                    "chapters": chapters,
+                },
+                score=8.0,
+            )
+        )
     return GeneratedPlanWindow(
         project_id=project_id,
         start_chapter=start_chapter,
@@ -136,9 +136,7 @@ def client(tmp_data):
 
 @pytest.fixture
 def project(client):
-    response = client.post(
-        "/v1/projects", json={"name": "规划闭环测试", "genre": "xuanhuan"}
-    )
+    response = client.post("/v1/projects", json={"name": "规划闭环测试", "genre": "xuanhuan"})
     assert response.status_code == 201, response.text
     return response.json()["project_id"]
 
@@ -176,9 +174,7 @@ class TestPlanningServiceTransactions:
         """)
         conn.commit()
         conn.execute("BEGIN")
-        conn.execute(
-            "INSERT INTO meta_kv(key,value) VALUES('outer-sentinel','kept')"
-        )
+        conn.execute("INSERT INTO meta_kv(key,value) VALUES('outer-sentinel','kept')")
 
         with pytest.raises(sqlite3.IntegrityError, match="forced second chapter failure"):
             PlanningService().apply_window(
@@ -191,9 +187,10 @@ class TestPlanningServiceTransactions:
 
         # The service savepoint removes every planning write while preserving
         # the caller-owned outer transaction.
-        assert conn.execute(
-            "SELECT value FROM meta_kv WHERE key='outer-sentinel'"
-        ).fetchone()["value"] == "kept"
+        assert (
+            conn.execute("SELECT value FROM meta_kv WHERE key='outer-sentinel'").fetchone()["value"]
+            == "kept"
+        )
         for table in (
             "chapter_cards",
             "beats",
@@ -270,16 +267,21 @@ class TestPlanningServiceTransactions:
             replace_policy="replace_unwritten",
         )
         agent_payload = _window("project", 11, 1, "agent").options[0].payload
-        planned = apply_chapter_route(conn, {
-            "decision_id": "decision-agent",
-            "selected_option_id": "option-agent",
-            "options": [{
-                "id": "option-agent",
-                "title": "Agent 路线",
-                "summary": "Agent 入口",
-                "payload": agent_payload,
-            }],
-        })
+        planned = apply_chapter_route(
+            conn,
+            {
+                "decision_id": "decision-agent",
+                "selected_option_id": "option-agent",
+                "options": [
+                    {
+                        "id": "option-agent",
+                        "title": "Agent 路线",
+                        "summary": "Agent 入口",
+                        "payload": agent_payload,
+                    }
+                ],
+            },
+        )
         assert planned == [11]
 
         cards = conn.execute(
@@ -309,7 +311,10 @@ class TestPlanningServiceTransactions:
 
 class TestPlanningHttpWorkflow:
     def test_generate_approve_contract_and_plan_versions(
-        self, client, project, monkeypatch,
+        self,
+        client,
+        project,
+        monkeypatch,
     ):
         def generated(self, conn, **kwargs):
             return _window(
@@ -334,9 +339,7 @@ class TestPlanningHttpWorkflow:
 
         conn = _open_project(project)
         try:
-            assert conn.execute(
-                "SELECT COUNT(*) AS n FROM chapter_cards"
-            ).fetchone()["n"] == 0
+            assert conn.execute("SELECT COUNT(*) AS n FROM chapter_cards").fetchone()["n"] == 0
         finally:
             conn.close()
 
@@ -386,7 +389,10 @@ class TestPlanningHttpWorkflow:
         assert len(versions.json()[1]["beats"]) == 2
 
     def test_cross_project_planning_decision_is_not_a_bearer_capability(
-        self, client, project, monkeypatch,
+        self,
+        client,
+        project,
+        monkeypatch,
     ):
         monkeypatch.setattr(
             PlanningService,
@@ -400,9 +406,7 @@ class TestPlanningHttpWorkflow:
         assert generated.status_code == 201, generated.text
         decision_id = generated.json()["decision"]["decision_id"]
 
-        other = client.post(
-            "/v1/projects", json={"name": "另一个项目", "genre": "xuanhuan"}
-        )
+        other = client.post("/v1/projects", json={"name": "另一个项目", "genre": "xuanhuan"})
         assert other.status_code == 201, other.text
         other_project = other.json()["project_id"]
 
@@ -426,7 +430,10 @@ class TestPlanningHttpWorkflow:
             conn.close()
 
     def test_failed_window_apply_rolls_back_decision_resolution(
-        self, client, project, monkeypatch,
+        self,
+        client,
+        project,
+        monkeypatch,
     ):
         monkeypatch.setattr(
             PlanningService,
@@ -479,37 +486,43 @@ class TestPlanningHttpWorkflow:
                 "selected_option_id": None,
                 "resolved_at": None,
             }
-            assert conn.execute(
-                "SELECT COUNT(*) AS n FROM decision_options"
-                " WHERE decision_id=? AND selected=1",
-                (decision["decision_id"],),
-            ).fetchone()["n"] == 0
+            assert (
+                conn.execute(
+                    "SELECT COUNT(*) AS n FROM decision_options WHERE decision_id=? AND selected=1",
+                    (decision["decision_id"],),
+                ).fetchone()["n"]
+                == 0
+            )
             for table in (
                 "chapter_cards",
                 "beats",
                 "chapter_plan_versions",
                 "chapter_plan_version_beats",
             ):
-                assert conn.execute(
-                    f"SELECT COUNT(*) AS n FROM {table}"
-                ).fetchone()["n"] == 0
+                assert conn.execute(f"SELECT COUNT(*) AS n FROM {table}").fetchone()["n"] == 0
         finally:
             conn.close()
 
     def test_legacy_volume_api_uses_the_same_versioned_contract(
-        self, client, project, monkeypatch,
+        self,
+        client,
+        project,
+        monkeypatch,
     ):
         monkeypatch.setattr(
             PlanningService,
             "generate_window",
             _fake_generate("volume-entry"),
         )
-        created = client.post(f"/v1/{project}/volumes", json={
-            "volume_no": 1,
-            "title": "统一入口卷",
-            "start_chapter": 10,
-            "end_chapter": 10,
-        })
+        created = client.post(
+            f"/v1/{project}/volumes",
+            json={
+                "volume_no": 1,
+                "title": "统一入口卷",
+                "start_chapter": 10,
+                "end_chapter": 10,
+            },
+        )
         assert created.status_code == 201
         response = client.post(
             f"/v1/{project}/volumes/1/plan",
@@ -524,19 +537,25 @@ class TestPlanningHttpWorkflow:
         assert [beat["constraint_level"] for beat in card["beats"]] == ["hard", "soft"]
 
     def test_failed_compatibility_apply_keeps_decision_awaiting(
-        self, client, project, monkeypatch,
+        self,
+        client,
+        project,
+        monkeypatch,
     ):
         monkeypatch.setattr(
             PlanningService,
             "generate_window",
             _fake_generate("compatibility-rollback"),
         )
-        created = client.post(f"/v1/{project}/volumes", json={
-            "volume_no": 1,
-            "title": "兼容入口事务卷",
-            "start_chapter": 10,
-            "end_chapter": 11,
-        })
+        created = client.post(
+            f"/v1/{project}/volumes",
+            json={
+                "volume_no": 1,
+                "title": "兼容入口事务卷",
+                "start_chapter": 10,
+                "end_chapter": 11,
+            },
+        )
         assert created.status_code == 201, created.text
 
         conn = _open_project(project)
@@ -573,25 +592,28 @@ class TestPlanningHttpWorkflow:
                 "selected_option_id": None,
                 "resolved_at": None,
             }
-            assert conn.execute(
-                "SELECT COUNT(*) AS n FROM decision_options"
-                " WHERE decision_id=? AND selected=1",
-                (decision["id"],),
-            ).fetchone()["n"] == 0
+            assert (
+                conn.execute(
+                    "SELECT COUNT(*) AS n FROM decision_options WHERE decision_id=? AND selected=1",
+                    (decision["id"],),
+                ).fetchone()["n"]
+                == 0
+            )
             for table in (
                 "chapter_cards",
                 "beats",
                 "chapter_plan_versions",
                 "chapter_plan_version_beats",
             ):
-                assert conn.execute(
-                    f"SELECT COUNT(*) AS n FROM {table}"
-                ).fetchone()["n"] == 0
+                assert conn.execute(f"SELECT COUNT(*) AS n FROM {table}").fetchone()["n"] == 0
         finally:
             conn.close()
 
     def test_replan_preserves_locked_then_replace_unwritten_overrides_it(
-        self, client, project, monkeypatch,
+        self,
+        client,
+        project,
+        monkeypatch,
     ):
         conn = _open_project(project)
         try:
@@ -627,24 +649,30 @@ class TestPlanningHttpWorkflow:
 
         monkeypatch.setattr(PlanningService, "generate_window", generated)
 
-        preserve = client.post(f"/v1/{project}/chapters/1/replan", json={
-            "mode": "patch",
-            "horizon": 2,
-            "preserve_locked": True,
-            "reason": "接受新增角色",
-            "apply": True,
-        })
+        preserve = client.post(
+            f"/v1/{project}/chapters/1/replan",
+            json={
+                "mode": "patch",
+                "horizon": 2,
+                "preserve_locked": True,
+                "reason": "接受新增角色",
+                "apply": True,
+            },
+        )
         assert preserve.status_code == 201, preserve.text
         assert preserve.json()["applied"]["planned"] == [3]
         assert preserve.json()["applied"]["skipped"] == [2]
 
-        replace = client.post(f"/v1/{project}/chapters/1/replan", json={
-            "mode": "replan",
-            "horizon": 2,
-            "preserve_locked": False,
-            "reason": "显式替换全部未写章节",
-            "apply": True,
-        })
+        replace = client.post(
+            f"/v1/{project}/chapters/1/replan",
+            json={
+                "mode": "replan",
+                "horizon": 2,
+                "preserve_locked": False,
+                "reason": "显式替换全部未写章节",
+                "apply": True,
+            },
+        )
         assert replace.status_code == 201, replace.text
         assert replace.json()["applied"]["planned"] == [2, 3]
         assert replace.json()["applied"]["skipped"] == []
@@ -667,7 +695,9 @@ class TestPlanningHttpWorkflow:
         ]
 
     def test_draft_update_uses_optimistic_revision_and_returns_409(
-        self, client, project,
+        self,
+        client,
+        project,
     ):
         from novelforge.app.deps import get_registry
         from novelforge.control_plane.orchestrator import _persist_draft
@@ -676,34 +706,40 @@ class TestPlanningHttpWorkflow:
         project_meta = registry.get(project)
         conn = registry.open_conn(project)
         try:
-            base_revision = _persist_draft(
-                conn, "第一版正文", 1, project, project_meta.db_path
-            )
+            base_revision = _persist_draft(conn, "第一版正文", 1, project, project_meta.db_path)
         finally:
             conn.close()
         assert base_revision
 
-        first_save = client.patch(f"/v1/{project}/chapters/1/draft", json={
-            "draft_text": "第二版正文",
-            "base_revision_id": base_revision,
-        })
+        first_save = client.patch(
+            f"/v1/{project}/chapters/1/draft",
+            json={
+                "draft_text": "第二版正文",
+                "base_revision_id": base_revision,
+            },
+        )
         assert first_save.status_code == 200, first_save.text
         assert first_save.json()["revision_round"] == 1
         assert first_save.json()["alignment_status"] == "stale"
 
-        stale_save = client.patch(f"/v1/{project}/chapters/1/draft", json={
-            "draft_text": "基于旧版的冲突保存",
-            "base_revision_id": base_revision,
-        })
+        stale_save = client.patch(
+            f"/v1/{project}/chapters/1/draft",
+            json={
+                "draft_text": "基于旧版的冲突保存",
+                "base_revision_id": base_revision,
+            },
+        )
         assert stale_save.status_code == 409, stale_save.text
         assert "刷新后再保存" in stale_save.json()["error"]["message"]
 
     def test_concurrent_draft_updates_accept_only_one_writer(
-        self, project, monkeypatch,
+        self,
+        project,
+        monkeypatch,
     ):
+        import novelforge.control_plane.orchestrator as orchestrator_module
         from novelforge.app.api.planning import DraftUpdateRequest, update_chapter_draft
         from novelforge.app.deps import get_registry
-        import novelforge.control_plane.orchestrator as orchestrator_module
 
         registry = get_registry()
         project_meta = registry.get(project)
@@ -723,9 +759,7 @@ class TestPlanningHttpWorkflow:
             both_passed_preflight.wait(timeout=5)
             return original_persist(*args, **kwargs)
 
-        monkeypatch.setattr(
-            orchestrator_module, "_persist_draft", synchronized_persist
-        )
+        monkeypatch.setattr(orchestrator_module, "_persist_draft", synchronized_persist)
 
         def save(text: str):
             try:
@@ -749,8 +783,7 @@ class TestPlanningHttpWorkflow:
         conn = registry.open_conn(project)
         try:
             revisions = conn.execute(
-                "SELECT revision_round,id FROM draft_index"
-                " WHERE chapter=1 ORDER BY revision_round"
+                "SELECT revision_round,id FROM draft_index WHERE chapter=1 ORDER BY revision_round"
             ).fetchall()
             assert [row["revision_round"] for row in revisions] == [0, 1]
             accepted = next(value for status, value in results if status == 200)
@@ -759,15 +792,20 @@ class TestPlanningHttpWorkflow:
             conn.close()
 
     def test_draft_upsert_creates_initial_revision_and_rejects_duplicate_null_base(
-        self, client, project,
+        self,
+        client,
+        project,
     ):
         from novelforge.app.deps import get_registry
         from novelforge.db.l0 import load_latest_draft_text
 
-        created = client.patch(f"/v1/{project}/chapters/2/draft", json={
-            "draft_text": "作者手动起草的第一段正文。",
-            "base_revision_id": None,
-        })
+        created = client.patch(
+            f"/v1/{project}/chapters/2/draft",
+            json={
+                "draft_text": "作者手动起草的第一段正文。",
+                "base_revision_id": None,
+            },
+        )
         assert created.status_code == 200, created.text
         payload = created.json()
         assert payload["chapter"] == 2
@@ -788,21 +826,26 @@ class TestPlanningHttpWorkflow:
         finally:
             conn.close()
 
-        conflict = client.patch(f"/v1/{project}/chapters/2/draft", json={
-            "draft_text": "另一个标签页以为仍是空白章的写入。",
-            "base_revision_id": None,
-        })
+        conflict = client.patch(
+            f"/v1/{project}/chapters/2/draft",
+            json={
+                "draft_text": "另一个标签页以为仍是空白章的写入。",
+                "base_revision_id": None,
+            },
+        )
         assert conflict.status_code == 409, conflict.text
         error_detail = conflict.json()["error"]["details"]
         assert error_detail["current_revision_id"] == payload["revision_id"]
         assert error_detail["expected_revision_id"] is None
 
     def test_concurrent_blank_chapter_upserts_accept_only_one_writer(
-        self, project, monkeypatch,
+        self,
+        project,
+        monkeypatch,
     ):
+        import novelforge.control_plane.orchestrator as orchestrator_module
         from novelforge.app.api.planning import DraftUpdateRequest, update_chapter_draft
         from novelforge.app.deps import get_registry
-        import novelforge.control_plane.orchestrator as orchestrator_module
 
         registry = get_registry()
         original_persist = orchestrator_module._persist_draft
@@ -812,9 +855,7 @@ class TestPlanningHttpWorkflow:
             both_passed_preflight.wait(timeout=5)
             return original_persist(*args, **kwargs)
 
-        monkeypatch.setattr(
-            orchestrator_module, "_persist_draft", synchronized_persist
-        )
+        monkeypatch.setattr(orchestrator_module, "_persist_draft", synchronized_persist)
 
         def save(text: str):
             try:
@@ -843,8 +884,7 @@ class TestPlanningHttpWorkflow:
         conn = registry.open_conn(project)
         try:
             revisions = conn.execute(
-                "SELECT revision_round, id FROM draft_index"
-                " WHERE chapter=3 ORDER BY revision_round"
+                "SELECT revision_round, id FROM draft_index WHERE chapter=3 ORDER BY revision_round"
             ).fetchall()
             assert [(r["revision_round"], r["id"]) for r in revisions] == [(0, accepted)]
         finally:

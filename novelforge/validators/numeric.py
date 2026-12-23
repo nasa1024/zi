@@ -3,14 +3,16 @@
 numeric_facts columns: entity_id, metric_key, value, unit, as_of_chapter, monotonic
 Claim payload: {key: str, value: float, unit: str, op: "set"/"add"/"sub"}
 """
+
 from __future__ import annotations
+
 import sqlite3
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     from .types import WorldState
 
-from .types import Claim, ClaimType, Issue
+from .types import ClaimType, Issue
 
 EPS = 1e-9
 # Simple unit conversion table (factor to normalize to a base unit)
@@ -65,36 +67,54 @@ def validate_numeric_conservation(
 
         if base:
             if not units_convertible(base["unit"], unit):
-                issues.append(Issue(
-                    code="NUMERIC_UNIT_MISMATCH", severity="minor", kind="hard",
-                    claim_id=c.claim_id, chapter=c.chapter,
-                    message=f"{ent}.{key} 单位「{unit}」与既有「{base['unit']}」无法换算",
-                    evidence_refs=[c.claim_id],
-                ))
+                issues.append(
+                    Issue(
+                        code="NUMERIC_UNIT_MISMATCH",
+                        severity="minor",
+                        kind="hard",
+                        claim_id=c.claim_id,
+                        chapter=c.chapter,
+                        message=f"{ent}.{key} 单位「{unit}」与既有「{base['unit']}」无法换算",
+                        evidence_refs=[c.claim_id],
+                    )
+                )
                 continue
             v = to_unit(val, unit, base["unit"])
         else:
             v = val
 
         if op == "set" and base and abs(v - base["value"]) > EPS:
-            issues.append(Issue(
-                code="NUMERIC_CONTRADICTION", severity="major", kind="hard",
-                claim_id=c.claim_id, chapter=c.chapter,
-                message=(f"{ent}.{key} 声称={v}{unit}，"
-                         f"与既有值 {base['value']}{base['unit']} 冲突"),
-                evidence_refs=[c.claim_id],
-            ))
+            issues.append(
+                Issue(
+                    code="NUMERIC_CONTRADICTION",
+                    severity="major",
+                    kind="hard",
+                    claim_id=c.claim_id,
+                    chapter=c.chapter,
+                    message=(
+                        f"{ent}.{key} 声称={v}{unit}，与既有值 {base['value']}{base['unit']} 冲突"
+                    ),
+                    evidence_refs=[c.claim_id],
+                )
+            )
 
         elif op in ("add", "sub"):
             cur = base["value"] if base else 0.0
             new_val = cur + v if op == "add" else cur - v
             if new_val < -EPS:
-                issues.append(Issue(
-                    code="NUMERIC_NEGATIVE_BALANCE", severity="major", kind="hard",
-                    claim_id=c.claim_id, chapter=c.chapter,
-                    message=(f"{ent}.{key} 余额将为负 "
-                             f"({cur}{base['unit'] if base else unit} {op} {v} = {new_val:.2f})"),
-                    evidence_refs=[c.claim_id],
-                ))
+                issues.append(
+                    Issue(
+                        code="NUMERIC_NEGATIVE_BALANCE",
+                        severity="major",
+                        kind="hard",
+                        claim_id=c.claim_id,
+                        chapter=c.chapter,
+                        message=(
+                            f"{ent}.{key} 余额将为负 "
+                            f"({cur}{base['unit'] if base else unit} {op} {v} = {new_val:.2f})"
+                        ),
+                        evidence_refs=[c.claim_id],
+                    )
+                )
 
     return issues

@@ -1,25 +1,28 @@
 """Autopilot 连写端点（§13 模式2）：start / status / degrade + bible seed。"""
+
 from __future__ import annotations
 
 import json
 from dataclasses import dataclass
-from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException
 
-from ..autopilot_manager import AutopilotSession, get_autopilot_manager
 from ...control_plane.llm.runtime import resolve_provider_env
+from ..autopilot_manager import AutopilotSession, get_autopilot_manager
 from ..deps import ProjectRegistry, get_registry
 from ..models import (
-    AutopilotDegradeRequest, AutopilotSessionInfo, AutopilotStartRequest,
-    BudgetSpent,
-    SeedRequest, SeedResponse,
+    AutopilotDegradeRequest,
+    AutopilotSessionInfo,
+    AutopilotStartRequest,
+    SeedRequest,
+    SeedResponse,
 )
 
 router = APIRouter(tags=["autopilot"])
 
 
 # ── 转换辅助 ──────────────────────────────────────────────────────────────────
+
 
 def _session_to_info(s: AutopilotSession, conn=None) -> AutopilotSessionInfo:
     pending = 0
@@ -53,9 +56,11 @@ def _session_to_info(s: AutopilotSession, conn=None) -> AutopilotSessionInfo:
 
 # ── POST /{project_id}/autopilot/start ───────────────────────────────────────
 
+
 @dataclass
 class _StartReq:
     """内部：携带 project_id 的启动请求对象。"""
+
     project_id: str
     from_chapter: int
     to_chapter: int
@@ -69,7 +74,7 @@ class _StartReq:
     pause_on_degrade: bool = True
     quality_check: bool = False
     n_candidates: int = 1
-    batch_size: int | None = None   # v22/F6：None=自动（模型连写容量），1=逐章
+    batch_size: int | None = None  # v22/F6：None=自动（模型连写容量），1=逐章
 
 
 @router.post("/{project_id}/autopilot/start", response_model=AutopilotSessionInfo, status_code=202)
@@ -81,7 +86,9 @@ def autopilot_start(
     if registry.get(project_id) is None:
         raise HTTPException(404, f"项目不存在: {project_id}")
     if req.from_chapter > req.to_chapter:
-        raise HTTPException(422, f"from_chapter ({req.from_chapter}) > to_chapter ({req.to_chapter})")
+        raise HTTPException(
+            422, f"from_chapter ({req.from_chapter}) > to_chapter ({req.to_chapter})"
+        )
 
     mgr = get_autopilot_manager()
     _, api_key = resolve_provider_env()
@@ -107,6 +114,7 @@ def autopilot_start(
 
 
 # ── GET /{project_id}/autopilot/status ───────────────────────────────────────
+
 
 @router.get("/{project_id}/autopilot/status", response_model=list[AutopilotSessionInfo])
 def autopilot_status(
@@ -140,8 +148,9 @@ def autopilot_get_session(
     try:
         if s is None:
             # 内存没有 → 找 DB 持久化行（进程重启后的历史会话）
-            db_sessions = [x for x in mgr.load_db_sessions(project_id, conn)
-                           if x.session_id == session_id]
+            db_sessions = [
+                x for x in mgr.load_db_sessions(project_id, conn) if x.session_id == session_id
+            ]
             if not db_sessions:
                 raise HTTPException(404, f"会话不存在: {session_id}")
             s = db_sessions[0]
@@ -151,6 +160,7 @@ def autopilot_get_session(
 
 
 # ── GET /{project_id}/autopilot/{session_id}/events（M8 SSE）─────────────────
+
 
 @router.get("/{project_id}/autopilot/{session_id}/events")
 async def autopilot_events(
@@ -187,8 +197,9 @@ async def autopilot_events(
         else:
             conn = registry.open_conn(project_id)
             try:
-                db_sessions = [x for x in mgr.load_db_sessions(project_id, conn)
-                               if x.session_id == session_id]
+                db_sessions = [
+                    x for x in mgr.load_db_sessions(project_id, conn) if x.session_id == session_id
+                ]
             finally:
                 conn.close()
             if not db_sessions:
@@ -198,9 +209,11 @@ async def autopilot_events(
         async def gen_static():
             yield _sse({"event": "session", "reason": "snapshot", "session": snapshot})
 
-        return StreamingResponse(gen_static(), media_type="text/event-stream",
-                                 headers={"Cache-Control": "no-cache",
-                                          "X-Accel-Buffering": "no"})
+        return StreamingResponse(
+            gen_static(),
+            media_type="text/event-stream",
+            headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+        )
 
     # 运行中会话：先订阅再发快照（防止订阅前的事件窗口丢失终态）
     q = mgr.subscribe(session_id)
@@ -208,6 +221,7 @@ async def autopilot_events(
 
     def _drain():
         import queue as _queue
+
         try:
             return q.get(timeout=15)
         except _queue.Empty:
@@ -215,18 +229,24 @@ async def autopilot_events(
 
     async def event_gen():
         try:
-            yield _sse({"event": "session", "reason": "snapshot",
-                        "session": _session_snapshot(live)})
+            yield _sse(
+                {"event": "session", "reason": "snapshot", "session": _session_snapshot(live)}
+            )
             while True:
                 item = await loop.run_in_executor(None, _drain)
                 if item is _PING:
-                    yield ": ping\n\n"   # SSE 注释行保活
+                    yield ": ping\n\n"  # SSE 注释行保活
                     s = mgr.get(session_id)
                     if s is None or s.status not in ("running", "degraded"):
                         # 订阅窗口外结束的兜底：补终态快照后关流
                         if s is not None:
-                            yield _sse({"event": "session", "reason": "finished",
-                                        "session": _session_snapshot(s)})
+                            yield _sse(
+                                {
+                                    "event": "session",
+                                    "reason": "finished",
+                                    "session": _session_snapshot(s),
+                                }
+                            )
                         break
                     continue
                 if item is None:
@@ -235,18 +255,24 @@ async def autopilot_events(
         finally:
             mgr.unsubscribe(session_id, q)
 
-    return StreamingResponse(event_gen(), media_type="text/event-stream",
-                             headers={"Cache-Control": "no-cache",
-                                      "X-Accel-Buffering": "no"})
+    return StreamingResponse(
+        event_gen(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
 
 
-_PING = object()   # 队列超时哨兵（与事件/None 区分）
+_PING = object()  # 队列超时哨兵（与事件/None 区分）
 
 
 # ── POST /{project_id}/autopilot/{session_id}/resume ─────────────────────────
 
-@router.post("/{project_id}/autopilot/{session_id}/resume",
-             response_model=AutopilotSessionInfo, status_code=202)
+
+@router.post(
+    "/{project_id}/autopilot/{session_id}/resume",
+    response_model=AutopilotSessionInfo,
+    status_code=202,
+)
 def autopilot_resume(
     project_id: str,
     session_id: str,
@@ -272,6 +298,7 @@ def autopilot_resume(
             raise HTTPException(409, f"会话状态 {status_now} 不可恢复")
 
         from ...app.chapter_suggest import next_chapter_no
+
         next_ch, _ = next_chapter_no(conn, project_id)
         from_chapter = max(info["current_chapter"], next_ch)
         if from_chapter > info["to_chapter"]:
@@ -303,6 +330,7 @@ def autopilot_resume(
 
 # ── POST /{project_id}/autopilot/degrade ─────────────────────────────────────
 
+
 @router.post("/{project_id}/autopilot/{session_id}/degrade", response_model=AutopilotSessionInfo)
 def autopilot_degrade(
     project_id: str,
@@ -324,6 +352,7 @@ def autopilot_degrade(
 
 # ── POST /{project_id}/autopilot/{session_id}/cancel ─────────────────────────
 
+
 @router.post("/{project_id}/autopilot/{session_id}/cancel", response_model=AutopilotSessionInfo)
 def autopilot_cancel(
     project_id: str,
@@ -343,6 +372,7 @@ def autopilot_cancel(
 
 # ── POST /{project_id}/autopilot/cleanup ──────────────────────────────────────
 
+
 @router.post("/{project_id}/autopilot/cleanup")
 def autopilot_cleanup(
     project_id: str,
@@ -357,6 +387,7 @@ def autopilot_cleanup(
 
 
 # ── POST /{project_id}/seed ───────────────────────────────────────────────────
+
 
 @router.post("/{project_id}/seed", response_model=SeedResponse, status_code=202)
 def seed_bible(
@@ -379,6 +410,7 @@ def seed_bible(
         for p in req.proposals:
             cid = new_id("cand")
             from ...contracts import normalize_proposal_fact_type
+
             prop_dict = {
                 "op": p.op,
                 "fact_type": p.fact_type,
@@ -392,8 +424,16 @@ def seed_bible(
                 "INSERT INTO fact_candidates"
                 "(candidate_id, op, entity_id, fact_type, proposal_json, status, risk_tier, source_chapter)"
                 " VALUES(?,?,?,?,?,?,?,?)",
-                (cid, p.op, None, prop_dict["fact_type"], json.dumps(prop_dict, ensure_ascii=False),
-                 "proposed", p.risk_tier, p.valid_from_chapter),
+                (
+                    cid,
+                    p.op,
+                    None,
+                    prop_dict["fact_type"],
+                    json.dumps(prop_dict, ensure_ascii=False),
+                    "proposed",
+                    p.risk_tier,
+                    p.valid_from_chapter,
+                ),
             )
             candidate_ids.append(cid)
         conn.commit()
@@ -402,9 +442,9 @@ def seed_bible(
         queued: list[str] = []
 
         if req.auto_approve_low_risk:
-            from ...governance.commit import commit_canon
             from ...contracts import FactCandidate
             from ...db.write import with_retry
+            from ...governance.commit import commit_canon
 
             for i, cid in enumerate(candidate_ids):
                 p = req.proposals[i]
@@ -429,7 +469,11 @@ def seed_bible(
                         target_fact_id=row["target_fact_id"],
                         evidence_refs=row["evidence_refs"],
                     )
-                    with_retry(lambda c=cand: commit_canon(c, conn, policy_mode="human_gate", actor=req.actor))
+                    with_retry(
+                        lambda c=cand: commit_canon(
+                            c, conn, policy_mode="human_gate", actor=req.actor
+                        )
+                    )
                     auto_approved.append(cid)
                 except Exception:
                     queued.append(cid)

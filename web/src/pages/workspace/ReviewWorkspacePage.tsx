@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useState } from 'react';
 import { api } from '../../api/client';
 import type { ReviewQueueItem } from '../../api/types';
+import WorkspaceErrorState from '../../components/workspace/WorkspaceErrorState';
+import { resolveWorkspaceViewState } from '../../components/workspace/workspaceLoadState';
 import { useWorkspaceOutlet } from '../../components/workspace/WorkspaceShell';
 import {
   factTypeLabel,
@@ -123,57 +125,50 @@ function proposalSummary(value: string): { action: string; subject: string; deta
   }
 }
 
-export default function ReviewWorkspacePage(): JSX.Element {
-  const { project, refetchProjects } = useWorkspaceOutlet();
-  const [items, setItems] = useState<ReviewQueueItem[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [busy, setBusy] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
+export interface ReviewWorkspaceBodyProps {
+  loading: boolean;
+  hasLoaded: boolean;
+  loadError: string | null;
+  actionError: string | null;
+  items: ReviewQueueItem[];
+  busy: string | null;
+  onRetry: () => void;
+  onDecide: (item: ReviewQueueItem, approve: boolean) => void;
+}
 
-  const load = useCallback(async () => {
-    setLoading(true);
-    setError(null);
-    try {
-      const [queue, staging] = await Promise.all([api.reviews(project.project_id), api.staging(project.project_id)]);
-      const merged = new Map<string, ReviewQueueItem>();
-      staging.forEach((item) => merged.set(item.candidate_id, item));
-      queue.forEach((item) => merged.set(item.candidate_id, item));
-      setItems(Array.from(merged.values()));
-    } catch (loadError) {
-      setError(message(loadError, '审核队列加载失败，请稍后重试。'));
-    } finally {
-      setLoading(false);
-    }
-  }, [project.project_id]);
+export function ReviewWorkspaceBody({
+  loading,
+  hasLoaded,
+  loadError,
+  actionError,
+  items,
+  busy,
+  onRetry,
+  onDecide,
+}: ReviewWorkspaceBodyProps): JSX.Element {
+  const viewState = resolveWorkspaceViewState({ loading, hasLoaded, loadError });
+  const inlineError = actionError ?? (hasLoaded ? loadError : null);
 
-  useEffect(() => { void load(); }, [load]);
+  if (viewState === 'loading') {
+    return <div className="workspace-loading"><span className="nf-spin" /> 正在搬运待审校样…</div>;
+  }
 
-  const decide = async (item: ReviewQueueItem, approve: boolean): Promise<void> => {
-    setBusy(item.candidate_id);
-    setError(null);
-    try {
-      if (approve) {
-        await api.approve(project.project_id, item.candidate_id, { actor: 'web-author' });
-      } else {
-        await api.reject(project.project_id, item.candidate_id, { actor: 'web-author', reason: '作者在审核台拒绝' });
-      }
-      await load();
-      refetchProjects();
-    } catch (decisionError) {
-      setError(message(decisionError, approve ? '确认设定失败，请稍后重试。' : '退回提案失败，请稍后重试。'));
-    } finally {
-      setBusy(null);
-    }
-  };
+  if (viewState === 'error' && loadError) {
+    return (
+      <WorkspaceErrorState
+        title="审核队列暂时无法加载"
+        message={loadError}
+        retrying={loading}
+        onRetry={onRetry}
+        showStudioLink
+      />
+    );
+  }
 
   return (
-    <main className="routed-workspace-page review-route-page">
-      <header className="route-page-head">
-        <div><span>人工审核 · 设定确认</span><h1>审核印刷台</h1></div>
-        <p>正文可以自由生长，只有经过这里盖章的事实才会成为已确认设定。</p>
-      </header>
-      {error && <div className="workspace-banner" role="alert">{error}</div>}
-      {loading ? <div className="workspace-loading"><span className="nf-spin" /> 正在搬运待审校样…</div> : items.length === 0 ? (
+    <>
+      {inlineError && <div className="workspace-banner" role="alert">{inlineError}</div>}
+      {items.length === 0 ? (
         <section className="review-route-empty"><span>全部处理完成</span><h2>没有待确认设定</h2><p>下一章生成完成后，新设定会在这里等待你确认。</p></section>
       ) : (
         <div className="review-proof-list">
@@ -204,13 +199,85 @@ export default function ReviewWorkspacePage(): JSX.Element {
                 })()}
               </div>
               <div className="review-proof-actions">
-                <button type="button" onClick={() => void decide(item, false)} disabled={busy != null}>退稿</button>
-                <button type="button" className="primary" onClick={() => void decide(item, true)} disabled={busy != null}>{busy === item.candidate_id ? '处理中…' : '确认这条设定'}</button>
+                <button type="button" onClick={() => onDecide(item, false)} disabled={busy != null}>退稿</button>
+                <button type="button" className="primary" onClick={() => onDecide(item, true)} disabled={busy != null}>{busy === item.candidate_id ? '处理中…' : '确认这条设定'}</button>
               </div>
             </article>
           ))}
         </div>
       )}
+    </>
+  );
+}
+
+export default function ReviewWorkspacePage(): JSX.Element {
+  const { project, refetchProjects } = useWorkspaceOutlet();
+  const [items, setItems] = useState<ReviewQueueItem[]>([]);
+  const [loadedKey, setLoadedKey] = useState<string | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
+  const hasLoaded = loadedKey === project.project_id;
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    try {
+      const [queue, staging] = await Promise.all([api.reviews(project.project_id), api.staging(project.project_id)]);
+      const merged = new Map<string, ReviewQueueItem>();
+      staging.forEach((item) => merged.set(item.candidate_id, item));
+      queue.forEach((item) => merged.set(item.candidate_id, item));
+      setItems(Array.from(merged.values()));
+      setLoadError(null);
+      setLoadedKey(project.project_id);
+    } catch (err) {
+      setLoadError(message(err, '审核队列加载失败，请稍后重试。'));
+    } finally {
+      setLoading(false);
+    }
+  }, [project.project_id]);
+
+  useEffect(() => {
+    setItems([]);
+    setLoadError(null);
+    setActionError(null);
+    void load();
+  }, [load]);
+
+  const decide = async (item: ReviewQueueItem, approve: boolean): Promise<void> => {
+    setBusy(item.candidate_id);
+    setActionError(null);
+    try {
+      if (approve) {
+        await api.approve(project.project_id, item.candidate_id, { actor: 'web-author' });
+      } else {
+        await api.reject(project.project_id, item.candidate_id, { actor: 'web-author', reason: '作者在审核台拒绝' });
+      }
+      await load();
+      refetchProjects();
+    } catch (decisionError) {
+      setActionError(message(decisionError, approve ? '确认设定失败，请稍后重试。' : '退回提案失败，请稍后重试。'));
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  return (
+    <main className="routed-workspace-page review-route-page">
+      <header className="route-page-head">
+        <div><span>人工审核 · 设定确认</span><h1>审核印刷台</h1></div>
+        <p>正文可以自由生长，只有经过这里盖章的事实才会成为已确认设定。</p>
+      </header>
+      <ReviewWorkspaceBody
+        loading={loading}
+        hasLoaded={hasLoaded}
+        loadError={loadError}
+        actionError={actionError}
+        items={items}
+        busy={busy}
+        onRetry={() => { void load(); }}
+        onDecide={(item, approve) => { void decide(item, approve); }}
+      />
     </main>
   );
 }

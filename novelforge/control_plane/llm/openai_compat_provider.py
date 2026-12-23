@@ -3,14 +3,14 @@
 适用于 DeepSeek / 本地 Ollama / vLLM / 任何 OpenAI-compat 端点。
 依赖：pip install openai>=1.0
 """
+
 from __future__ import annotations
 
-from typing import Optional
-
-from .provider import CapabilitySet, CacheHint, Message, Response, Tool, ToolCall, Usage
+from .provider import CacheHint, CapabilitySet, Message, Response, Tool, ToolCall, Usage
 
 try:
     from openai import OpenAI as _OpenAI
+
     _HAS_OPENAI = True
 except ImportError:
     _HAS_OPENAI = False
@@ -44,9 +44,7 @@ class OpenAICompatProvider:
         **kwargs,
     ) -> None:
         if not _HAS_OPENAI:
-            raise ImportError(
-                "openai 包未安装。运行: pip install openai>=1.0"
-            )
+            raise ImportError("openai 包未安装。运行: pip install openai>=1.0")
         self._client = _OpenAI(api_key=api_key or "placeholder", base_url=base_url)
         self._base_url = base_url or ""
 
@@ -88,12 +86,15 @@ class OpenAICompatProvider:
         tool_calls: list[ToolCall] = []
         if msg.tool_calls:
             import json
+
             for tc in msg.tool_calls:
-                tool_calls.append(ToolCall(
-                    tool_use_id=tc.id,
-                    name=tc.function.name,
-                    input=json.loads(tc.function.arguments or "{}"),
-                ))
+                tool_calls.append(
+                    ToolCall(
+                        tool_use_id=tc.id,
+                        name=tc.function.name,
+                        input=json.loads(tc.function.arguments or "{}"),
+                    )
+                )
 
         u = resp.usage
         usage = Usage(
@@ -116,19 +117,33 @@ class OpenAICompatProvider:
 
     # DeepSeek V4 能力参数
     _CAPS = {
-        "deepseek-v4-pro":   CapabilitySet(supports_tools=True, supports_cache=False,
-                                            max_tokens_out=384_000, context_window=1_000_000),
-        "deepseek-v4-flash": CapabilitySet(supports_tools=True, supports_cache=False,
-                                            max_tokens_out=384_000, context_window=1_000_000),
-        "deepseek-chat":     CapabilitySet(supports_tools=True, supports_cache=False,
-                                            max_tokens_out=8192, context_window=64_000),
-        "deepseek-reasoner": CapabilitySet(supports_tools=False, supports_cache=False,
-                                            max_tokens_out=8192, context_window=64_000),
+        "deepseek-v4-pro": CapabilitySet(
+            supports_tools=True,
+            supports_cache=False,
+            max_tokens_out=384_000,
+            context_window=1_000_000,
+        ),
+        "deepseek-v4-flash": CapabilitySet(
+            supports_tools=True,
+            supports_cache=False,
+            max_tokens_out=384_000,
+            context_window=1_000_000,
+        ),
+        "deepseek-chat": CapabilitySet(
+            supports_tools=True, supports_cache=False, max_tokens_out=8192, context_window=64_000
+        ),
+        "deepseek-reasoner": CapabilitySet(
+            supports_tools=False, supports_cache=False, max_tokens_out=8192, context_window=64_000
+        ),
     }
 
     def capabilities(self, model: str) -> CapabilitySet:
         return self._CAPS.get(
             model,
-            CapabilitySet(supports_tools=True, supports_cache=False,
-                          max_tokens_out=8192, context_window=128_000),
+            CapabilitySet(
+                supports_tools=True,
+                supports_cache=False,
+                max_tokens_out=8192,
+                context_window=128_000,
+            ),
         )

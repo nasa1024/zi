@@ -4,6 +4,7 @@ Future plans remain author intent rather than canon.  ``chapter_cards`` keeps a
 small current projection for compatibility, while append-only plan versions,
 actual chapter outcomes, and alignment reports retain the auditable history.
 """
+
 from __future__ import annotations
 
 import json
@@ -11,7 +12,6 @@ import sqlite3
 from typing import Any
 
 from . import column_exists, register, table_exists
-
 
 _V20_TABLES = """
 CREATE TABLE IF NOT EXISTS chapter_plan_versions (
@@ -133,16 +133,34 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_plan_alignment_reports_one_current
 
 _CHAPTER_CONTRACT_COLUMNS: tuple[tuple[str, str], ...] = (
     ("arc_targets_json", "TEXT NOT NULL DEFAULT '[]' CHECK(json_valid(arc_targets_json))"),
-    ("volume_kr_targets_json", "TEXT NOT NULL DEFAULT '[]' CHECK(json_valid(volume_kr_targets_json))"),
-    ("milestone_targets_json", "TEXT NOT NULL DEFAULT '[]' CHECK(json_valid(milestone_targets_json))"),
+    (
+        "volume_kr_targets_json",
+        "TEXT NOT NULL DEFAULT '[]' CHECK(json_valid(volume_kr_targets_json))",
+    ),
+    (
+        "milestone_targets_json",
+        "TEXT NOT NULL DEFAULT '[]' CHECK(json_valid(milestone_targets_json))",
+    ),
     ("must_advance_json", "TEXT NOT NULL DEFAULT '[]' CHECK(json_valid(must_advance_json))"),
     ("must_resolve_json", "TEXT NOT NULL DEFAULT '[]' CHECK(json_valid(must_resolve_json))"),
-    ("must_include_entities_json", "TEXT NOT NULL DEFAULT '[]' CHECK(json_valid(must_include_entities_json))"),
+    (
+        "must_include_entities_json",
+        "TEXT NOT NULL DEFAULT '[]' CHECK(json_valid(must_include_entities_json))",
+    ),
     ("must_not_reveal_json", "TEXT NOT NULL DEFAULT '[]' CHECK(json_valid(must_not_reveal_json))"),
-    ("must_not_resolve_json", "TEXT NOT NULL DEFAULT '[]' CHECK(json_valid(must_not_resolve_json))"),
-    ("forbidden_state_changes_json", "TEXT NOT NULL DEFAULT '[]' CHECK(json_valid(forbidden_state_changes_json))"),
+    (
+        "must_not_resolve_json",
+        "TEXT NOT NULL DEFAULT '[]' CHECK(json_valid(must_not_resolve_json))",
+    ),
+    (
+        "forbidden_state_changes_json",
+        "TEXT NOT NULL DEFAULT '[]' CHECK(json_valid(forbidden_state_changes_json))",
+    ),
     ("target_state_json", "TEXT NOT NULL DEFAULT '{}' CHECK(json_valid(target_state_json))"),
-    ("success_criteria_json", "TEXT NOT NULL DEFAULT '[]' CHECK(json_valid(success_criteria_json))"),
+    (
+        "success_criteria_json",
+        "TEXT NOT NULL DEFAULT '[]' CHECK(json_valid(success_criteria_json))",
+    ),
     ("current_plan_version_id", "TEXT REFERENCES chapter_plan_versions(id)"),
 )
 
@@ -209,14 +227,10 @@ def _backfill_current_plan_versions(conn: sqlite3.Connection) -> None:
                 "milestone_targets": _json_value(row["milestone_targets_json"], []),
                 "must_advance": _json_value(row["must_advance_json"], []),
                 "must_resolve": _json_value(row["must_resolve_json"], []),
-                "must_include_entities": _json_value(
-                    row["must_include_entities_json"], []
-                ),
+                "must_include_entities": _json_value(row["must_include_entities_json"], []),
                 "must_not_reveal": _json_value(row["must_not_reveal_json"], []),
                 "must_not_resolve": _json_value(row["must_not_resolve_json"], []),
-                "forbidden_state_changes": _json_value(
-                    row["forbidden_state_changes_json"], []
-                ),
+                "forbidden_state_changes": _json_value(row["forbidden_state_changes_json"], []),
                 "target_state": _json_value(row["target_state_json"], {}),
                 "success_criteria": _json_value(row["success_criteria_json"], []),
             }
@@ -277,20 +291,15 @@ def migrate_v20(conn: sqlite3.Connection) -> None:
 
         # ``source_alignment_report_id`` was added late in the v20 design.
         # Keep this guard so partially-created development DBs are repairable.
-        if not column_exists(
-            conn, "chapter_plan_versions", "source_alignment_report_id"
-        ):
+        if not column_exists(conn, "chapter_plan_versions", "source_alignment_report_id"):
             conn.execute(
-                "ALTER TABLE chapter_plan_versions"
-                " ADD COLUMN source_alignment_report_id TEXT"
+                "ALTER TABLE chapter_plan_versions ADD COLUMN source_alignment_report_id TEXT"
             )
 
         if table_exists(conn, "chapter_cards"):
             for column, declaration in _CHAPTER_CONTRACT_COLUMNS:
                 if not column_exists(conn, "chapter_cards", column):
-                    conn.execute(
-                        f"ALTER TABLE chapter_cards ADD COLUMN {column} {declaration}"
-                    )
+                    conn.execute(f"ALTER TABLE chapter_cards ADD COLUMN {column} {declaration}")
 
         _execute_transactional_script(conn, _V20_INDEXES)
         _backfill_current_plan_versions(conn)

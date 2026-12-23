@@ -3,18 +3,21 @@
 输入：world state + 近期 beats + story arc 目标
 输出：workspace["beats"] = [{beat_type, summary, value_axis}]
 """
+
 from __future__ import annotations
 
 import json
 import re
 
-from ..control_plane.skill_base import DoDOutcome, Skill, SkillContext, SkillResult
-from ..control_plane.skill_contract import (
-    DoDCheck, IOSpec, SkillContract, SkillTrigger,
-)
 from ..control_plane.llm.tiers import ModelTier
+from ..control_plane.skill_base import DoDOutcome, SkillContext, SkillResult
+from ..control_plane.skill_contract import (
+    DoDCheck,
+    IOSpec,
+    SkillContract,
+    SkillTrigger,
+)
 from ..writing_profiles import compile_system_prompt, get_project_writing_profile
-
 
 _CONTRACT = SkillContract(
     name="planner",
@@ -69,7 +72,8 @@ class PlannerSkill:
         recall: object = ctx.workspace.get("recall_pack")
         chapter_goal: str = ctx.workspace.get("chapter_goal", "")
         profile = ctx.workspace.get("writing_profile") or get_project_writing_profile(
-            ctx.conn, chapter=ctx.target_chapter,
+            ctx.conn,
+            chapter=ctx.target_chapter,
         )
         is_english = str(profile.get("content_language") or "").startswith("en")
 
@@ -81,20 +85,24 @@ class PlannerSkill:
             _s = recall.to_stable_context_str(profile["content_language"])
             if _s:
                 stable = (
-                    f"## Stable world context\n{_s}" if is_english
-                    else f"## 世界设定（稳定）\n{_s}"
+                    f"## Stable world context\n{_s}" if is_english else f"## 世界设定（稳定）\n{_s}"
                 )
             else:
                 stable = ""
             dynamic = recall.to_dynamic_context_str(profile["content_language"])
         context_block = "\n\n".join(
-            p for p in (
+            p
+            for p in (
                 stable or "",
                 (
-                    f"## Current world state\n{dynamic}" if is_english
+                    f"## Current world state\n{dynamic}"
+                    if is_english
                     else f"## 世界状态（当前）\n{dynamic}"
-                ) if dynamic else "",
-            ) if p
+                )
+                if dynamic
+                else "",
+            )
+            if p
         ) or ("(No recalled context)" if is_english else "(无召回上下文)")
         future_plan = ctx.workspace.get("future_plan_context", "")
 
@@ -119,9 +127,10 @@ class PlannerSkill:
             )
 
         from ..control_plane.llm.provider import CacheHint, Message
+
         model_id = ctx.llm.model_for(ModelTier.MID)
         caps = ctx.llm._provider.capabilities(model_id)
-        max_out = min(caps.max_tokens_out, 4096)   # Planner 输出短，4096 够用
+        max_out = min(caps.max_tokens_out, 4096)  # Planner 输出短，4096 够用
 
         # P0#2（generate_validated 全场景覆盖）：MID 起跑，JSON 畸形/无 hook 等
         # 结构性失败自动升 STRONG 抢救，而非静默落进单条 setup 兜底。
@@ -137,8 +146,10 @@ class PlannerSkill:
             max_tier=ModelTier.STRONG,
         )
         resp = result.response
-        beats = result.value if result.value is not None else _parse_beats(
-            resp.text, content_language=profile["content_language"]
+        beats = (
+            result.value
+            if result.value is not None
+            else _parse_beats(resp.text, content_language=profile["content_language"])
         )
         _canonicalize_witnesses(beats)
         ctx.workspace["beats"] = beats
@@ -161,7 +172,9 @@ class PlannerSkill:
 
 
 def _parse_beats_strict(
-    text: str, *, content_language: str = "zh-CN",
+    text: str,
+    *,
+    content_language: str = "zh-CN",
 ) -> list[dict] | None:
     """generate_validated 的 parse：结构合格返回 beats，否则 None 触发升档。
 
@@ -184,14 +197,14 @@ def _parse_beats_strict(
                 data = None
     if not isinstance(data, list) or not data:
         return None
-    beats = [b for b in data if isinstance(b, dict)
-             and b.get("beat_type") and b.get("summary")]
+    beats = [b for b in data if isinstance(b, dict) and b.get("beat_type") and b.get("summary")]
     if not beats:
         return None
     if not any(b.get("beat_type") == "hook" for b in beats):
         return None
     if content_language.startswith("en"):
         from ..text_metrics import language_matches
+
         if not language_matches(
             " ".join(str(b.get("summary") or "") for b in beats), content_language
         ):
