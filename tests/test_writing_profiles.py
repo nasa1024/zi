@@ -371,3 +371,109 @@ def test_english_suggest_fallback_is_english_and_not_persisted_as_setting(client
             assert conn.execute("SELECT 1 FROM meta_kv WHERE key='premise'").fetchone() is None
         finally:
             conn.close()
+
+
+def test_format_profile_cache_key_defaults_and_explicit_values():
+    from novelforge.writing_profiles import format_profile_cache_key
+
+    assert (
+        format_profile_cache_key("en-US", "en_progression_serial_v1", 2, "1.0.0")
+        == "en-US:en_progression_serial_v1:2:1.0.0"
+    )
+    assert format_profile_cache_key("zh-CN", "cn_web_novel_v1") == "zh-CN:cn_web_novel_v1:0:0"
+
+
+def test_normalize_explicit_writing_profile_aliases_defaults_and_cache_key():
+    from novelforge.writing_profiles import normalize_explicit_writing_profile
+
+    source = {
+        "language": "en-US",
+        "profile_id": "en_progression_serial_v1",
+        "profile_version": 3,
+        "prompt_version": "1.0.0",
+    }
+    normalized = normalize_explicit_writing_profile(source)
+    assert "content_language" not in source  # input mapping is not mutated
+    assert normalized["content_language"] == "en-US"
+    assert normalized["writing_profile_id"] == "en_progression_serial_v1"
+    assert normalized["writing_profile_version"] == 3
+    assert normalized["prompt_rules"] == {}
+    assert normalized["quality_rules"] == {}
+    assert normalized["cache_key"] == "en-US:en_progression_serial_v1:3:1.0.0"
+
+    by_id = normalize_explicit_writing_profile({"id": "en_cozy_fantasy_v1", "profile_version": 0})
+    assert by_id["content_language"] == "zh-CN"
+    assert by_id["writing_profile_id"] == "en_cozy_fantasy_v1"
+    assert by_id["writing_profile_version"] == 0
+    assert by_id["cache_key"] == "zh-CN:en_cozy_fantasy_v1:0:0"
+
+    preserved = normalize_explicit_writing_profile(
+        {
+            "content_language": "en-US",
+            "writing_profile_id": "en_cozy_fantasy_v1",
+            "cache_key": "custom:cache:key",
+        }
+    )
+    assert preserved["cache_key"] == "custom:cache:key"
+
+    empty = normalize_explicit_writing_profile(None)
+    assert empty == {
+        "writing_profile_id": None,
+        "content_language": "zh-CN",
+        "prompt_rules": {},
+        "quality_rules": {},
+    }
+    assert "cache_key" not in empty
+
+
+def test_resolve_writing_profile_explicit_db_and_fallback(client):
+    from novelforge.writing_profiles import resolve_writing_profile
+
+    broken_conn = sqlite3.connect(":memory:")
+    broken_conn.close()
+
+    explicit = resolve_writing_profile(
+        broken_conn,
+        {"language": "en-US", "id": "en_cozy_fantasy_v1", "profile_version": 2},
+    )
+    assert explicit["content_language"] == "en-US"
+    assert explicit["writing_profile_id"] == "en_cozy_fantasy_v1"
+    assert explicit["cache_key"] == "en-US:en_cozy_fantasy_v1:2:0"
+
+    fallback = resolve_writing_profile(broken_conn, None)
+    assert fallback == {"content_language": "zh-CN", "prompt_rules": {}, "quality_rules": {}}
+
+    project = client.post("/v1/projects", json=_english_payload()).json()
+    conn = _connect(project["db_path"])
+    try:
+        resolved = resolve_writing_profile(conn, None, chapter=1)
+    finally:
+        conn.close()
+    assert resolved["writing_profile_id"] == "en_progression_serial_v1"
+    assert resolved["writing_profile_version"] == 1
+    assert resolved["cache_key"].startswith("en-US:en_progression_serial_v1:1:")
+
+
+def test_build_selection_profile_envelope_raw_and_normalized():
+    from novelforge.writing_profiles import (
+        build_selection_profile_envelope,
+        normalize_writing_selection,
+    )
+
+    raw_selection = {
+        "content_language": "en-US",
+        "target_market": "global_english",
+        "publication_format": "web_serial",
+        "primary_genre": "fantasy",
+        "writing_profile_id": "en_progression_serial_v1",
+    }
+    from_raw = build_selection_profile_envelope(raw_selection)
+    assert from_raw["profile_id"] == "en_progression_serial_v1"
+    assert from_raw["profile_version"] == 1
+    assert from_raw["writing_profile_version"] == 1
+    assert from_raw["cache_key"] == f"en-US:en_progression_serial_v1:1:{from_raw['prompt_version']}"
+
+    normalized = normalize_writing_selection(raw_selection)
+    from_normalized = build_selection_profile_envelope(normalized, normalized=True)
+    assert "cache_key" not in normalized  # input dict is not mutated
+    assert from_normalized == from_raw
