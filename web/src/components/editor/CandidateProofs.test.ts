@@ -53,4 +53,26 @@ describe('CandidateProofs', () => {
     expect(markup).toContain('<dt>情节弧</dt><dd>42%</dd><span class="writing-score-meter"><i style="width:42%"></i></span>');
     expect(markup).toContain('<dt>文气</dt><dd>8.5</dd><span class="writing-score-meter"><i style="width:85%"></i></span>');
   });
+
+  it('shows ellipsis and expand button for server-truncated 220-char excerpts using total length', () => {
+    const truncatedDetail: PipelineRunDetail = {
+      ...detail,
+      draft_text: '',
+      candidates_truncated: true,
+      candidates: detail.candidates.map((candidate) => ({
+        ...candidate,
+        draft_text: '甲'.repeat(220),
+        length: 640,
+      })),
+    };
+    const markup = renderToStaticMarkup(createElement(CandidateProofs, {
+      detail: truncatedDetail,
+      selecting: null,
+      onSelect: () => undefined,
+    }));
+
+    expect(markup).toContain(`${'甲'.repeat(220)}…`);
+    expect(markup.match(/class="writing-candidate-expand"[^>]*>查看全文<\/button>/g)).toHaveLength(3);
+    expect(markup).toContain('<span>640 字</span>');
+  });
 });

@@ -128,6 +128,95 @@ class TestRunDetailCandidates:
         assert r.status_code == 200
         assert r.json()["candidates"] == []
 
+    def test_list_runs_supports_optional_chapter_filter(self, client, project):
+        conn = _open_conn(project)
+        conn.executemany(
+            "INSERT INTO pipeline_run(run_id, chapter, project_id, status, started_at)"
+            " VALUES(?, ?, ?, 'completed', ?)",
+            [
+                ("run_c2_old", 2, project, "2026-08-30T08:00:00Z"),
+                ("run_c4_old", 4, project, "2026-08-30T08:05:00Z"),
+                ("run_c3_mid", 3, project, "2026-08-30T08:10:00Z"),
+                ("run_c4_mid", 4, project, "2026-08-30T08:15:00Z"),
+                ("run_c4_new", 4, project, "2026-08-30T08:20:00Z"),
+            ],
+        )
+        conn.commit()
+        conn.close()
+
+        filtered = client.get(f"/v1/{project}/pipeline/runs?chapter=4&limit=2")
+        assert filtered.status_code == 200
+        filtered_body = filtered.json()
+        assert [row["run_id"] for row in filtered_body] == ["run_c4_new", "run_c4_mid"]
+        assert all(row["chapter"] == 4 for row in filtered_body)
+
+        project_wide = client.get(f"/v1/{project}/pipeline/runs?limit=5")
+        assert project_wide.status_code == 200
+        assert [row["run_id"] for row in project_wide.json()] == [
+            "run_c4_new",
+            "run_c4_mid",
+            "run_c3_mid",
+            "run_c4_old",
+            "run_c2_old",
+        ]
+
+    def test_lightweight_run_detail_skips_disk_read_and_truncates_candidates(
+        self, client, project, multi_candidate_run, monkeypatch
+    ):
+        from pathlib import Path
+
+        full = client.get(f"/v1/{project}/pipeline/runs/{multi_candidate_run}").json()
+        assert full["draft_text"]
+        assert full["draft_sha256"]
+        assert full["draft_matches_current"] is True
+        assert full["candidates_truncated"] is False
+        full_lengths = [c["length"] for c in full["candidates"]]
+        assert all(length > 220 for length in full_lengths)
+
+        orig_read_text = Path.read_text
+
+        def _forbid_l0_read(self: Path, *args, **kwargs):
+            if "l0" in self.parts or self.suffix == ".md":
+                raise AssertionError(f"unexpected L0 draft disk read: {self}")
+            return orig_read_text(self, *args, **kwargs)
+
+        monkeypatch.setattr(Path, "read_text", _forbid_l0_read)
+
+        light = client.get(
+            f"/v1/{project}/pipeline/runs/{multi_candidate_run}"
+            "?include_draft_text=false&candidate_excerpt_chars=220"
+        )
+        assert light.status_code == 200
+        light_body = light.json()
+        assert light_body["draft_text"] == ""
+        assert light_body["draft_sha256"] == full["draft_sha256"]
+        assert light_body["draft_matches_current"] is True
+        assert light_body["candidates_truncated"] is True
+        assert [c["length"] for c in light_body["candidates"]] == full_lengths
+        assert all(len(c["draft_text"]) == 220 for c in light_body["candidates"])
+
+        # After editing the chapter draft, draft_matches_current flips to False
+        # even when draft_text is omitted.
+        monkeypatch.undo()
+        draft_resp = client.get(f"/v1/{project}/chapters/1/draft").json()
+        assert draft_resp["sha256"] == full["draft_sha256"]
+        patch_resp = client.patch(
+            f"/v1/{project}/chapters/1/draft",
+            json={
+                "draft_text": "作者手动改写后的新正文。",
+                "base_revision_id": draft_resp["revision_id"],
+            },
+        )
+        assert patch_resp.status_code == 200
+        assert patch_resp.json()["sha256"] != full["draft_sha256"]
+
+        after_edit = client.get(
+            f"/v1/{project}/pipeline/runs/{multi_candidate_run}"
+            "?include_draft_text=false&candidate_excerpt_chars=220"
+        ).json()
+        assert after_edit["draft_text"] == ""
+        assert after_edit["draft_matches_current"] is False
+
 
 class TestSelectCandidate:
     def test_swap_to_loser_persists_new_revision(self, client, project, multi_candidate_run):
