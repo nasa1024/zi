@@ -6,7 +6,7 @@ from typing import Optional
 
 
 def build_branch_filter(
-    conn: sqlite3.Connection, branch_id: Optional[str]
+    conn: sqlite3.Connection, branch_id: str | None
 ) -> tuple[str, tuple]:
     """Build SQL AND-clause for branch-scoped source_fact filtering.
 
@@ -34,8 +34,8 @@ def build_branch_filter(
         return "", ()
 
     # Walk ancestry: collect [(id, fork_chapter, base_branch_id)] leaf→root
-    ancestry: list[tuple[str, int, Optional[str]]] = []
-    current: Optional[str] = branch_id
+    ancestry: list[tuple[str, int, str | None]] = []
+    current: str | None = branch_id
     while current is not None:
         row = conn.execute(
             "SELECT id, base_branch_id, fork_chapter FROM branches WHERE id=?",

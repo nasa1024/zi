@@ -19,7 +19,8 @@ from __future__ import annotations
 import json
 import math
 import re
-from typing import Any, Mapping, Optional
+from typing import Any, Optional
+from collections.abc import Mapping
 
 from ..control_plane.llm.tiers import ModelTier
 from ..text_metrics import count_words, language_matches
@@ -56,11 +57,11 @@ def select_best(
     *,
     world=None,
     chapter_goal: str = "",
-    chapter_contract: Optional[dict] = None,
+    chapter_contract: dict | None = None,
     plan_context=None,
     gateway=None,
     judge_tier: str = "mid",
-    writing_profile: Optional[dict] = None,
+    writing_profile: dict | None = None,
     judge_both_orders: bool = True,
 ) -> dict:
     """从候选列表选出最优。candidates 元素：{draft_text, proposals}。
@@ -289,7 +290,7 @@ def _zh_fallback_rank(report: Mapping[str, Any], candidates: list[dict], index: 
     )
 
 
-def _coerce_score(value: Any) -> Optional[float]:
+def _coerce_score(value: Any) -> float | None:
     """评委分数归一：非数值/非有限值 → None，其余夹到 0-10。"""
     if isinstance(value, bool):
         return None
@@ -303,8 +304,8 @@ def _coerce_score(value: Any) -> Optional[float]:
 
 
 def _map_verdict(
-    verdict: Optional[tuple[int, list, str]], order: list[int], n: int,
-    *, error: Optional[str] = None,
+    verdict: tuple[int, list, str] | None, order: list[int], n: int,
+    *, error: str | None = None,
 ) -> dict:
     """把评委按"展示位置"给出的结论映射回候选原始下标（scores 与 report["scores"] 同形）。"""
     entry: dict[str, Any] = {
@@ -333,9 +334,9 @@ def _judge_finalists(
     gateway, judge_tier: str, chapter_goal: str,
     candidates: list[dict], finalists: list[int],
     *,
-    chapter_contract: Optional[dict] = None,
+    chapter_contract: dict | None = None,
     plan_context=None,
-    writing_profile: Optional[dict] = None,
+    writing_profile: dict | None = None,
     both_orders: bool = True,
 ) -> dict:
     """第 5 级评委（v22/F4 去偏）。
@@ -383,7 +384,7 @@ def _judge_finalists(
     if second["winner"] != first["winner"]:
         out["disagreement"] = True
         return out
-    averaged: list[Optional[float]] = [None] * n
+    averaged: list[float | None] = [None] * n
     for i in finalists:
         values = [v for v in (first["scores"][i], second["scores"][i]) if v is not None]
         if values:
@@ -437,11 +438,11 @@ def _llm_judge(
     gateway, judge_tier: str, chapter_goal: str,
     finalists: list[tuple[int, str]],
     *,
-    chapter_contract: Optional[dict] = None,
+    chapter_contract: dict | None = None,
     plan_context=None,
-    writing_profile: Optional[dict] = None,
-    errors: Optional[list] = None,
-) -> Optional[tuple[int, list, str]]:
+    writing_profile: dict | None = None,
+    errors: list | None = None,
+) -> tuple[int, list, str] | None:
     """单次 LLM 调用对终选候选打分选优。返回 (finalists内序号, scores, reason)。
 
     失败返回 None；传入 errors 时把调用异常的类型名追加进去，供调用方区分
@@ -491,7 +492,7 @@ def _llm_judge(
         return None
 
 
-def _is_english_profile(profile: Optional[Mapping[str, Any]]) -> bool:
+def _is_english_profile(profile: Mapping[str, Any] | None) -> bool:
     if not isinstance(profile, Mapping):
         return False
     language = str(
@@ -543,8 +544,8 @@ _SCORE_DIMENSIONS = ("hook", "pacing", "character", "prose")
 
 def score_chapter(
     gateway, judge_tier: str, chapter_goal: str, draft_text: str,
-    writing_profile: Optional[dict] = None,
-) -> Optional[float]:
+    writing_profile: dict | None = None,
+) -> float | None:
     """单稿质量总分 0-10（M5-⑦）。失败返回 None（调用方按未启用处理）。"""
     detail = score_chapter_detailed(
         gateway, judge_tier, chapter_goal, draft_text, writing_profile,
@@ -554,8 +555,8 @@ def score_chapter(
 
 def score_chapter_detailed(
     gateway, judge_tier: str, chapter_goal: str, draft_text: str,
-    writing_profile: Optional[dict] = None,
-) -> Optional[dict]:
+    writing_profile: dict | None = None,
+) -> dict | None:
     """单稿质量分 + 维度分（钩子/节奏/人物/文笔，WebNovelBench 思路）。
 
     Returns {"score": float, "dimensions": {dim: float}, "reason": str}；
@@ -615,7 +616,7 @@ def score_chapter_detailed(
         return None
 
 
-def _parse_verdict(raw: str) -> Optional[tuple[int, list, str]]:
+def _parse_verdict(raw: str) -> tuple[int, list, str] | None:
     m = re.search(r"\{.*\}", raw, re.DOTALL)
     if not m:
         return None

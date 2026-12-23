@@ -116,7 +116,7 @@ def _model_map(pc: ProviderConfig) -> dict[str, str]:
 
 def build_gateway(
     cfg: NovelForgeConfig,
-    ledger: Optional[BudgetLedger] = None,
+    ledger: BudgetLedger | None = None,
 ) -> LLMGateway:
     """一步构造 LLMGateway。ledger 为 None 时按 BudgetConfig 创建新的。"""
     if ledger is None:

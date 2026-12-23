@@ -23,7 +23,7 @@ EXEMPT_TAGS_KNOWLEDGE = {"planted_misdirection", "unreliable_narrator"}
 
 
 def validate_knowledge_edges(
-    claims: list, world: "WorldState", conn: sqlite3.Connection
+    claims: list, world: WorldState, conn: sqlite3.Connection
 ) -> list[Issue]:
     """Check knowledge edge violations per §04.3.2."""
     issues = []

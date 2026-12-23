@@ -10,7 +10,8 @@ import json
 import os
 import re
 import sqlite3
-from typing import Any, Callable, TypeVar
+from typing import Any, TypeVar
+from collections.abc import Callable
 
 from pydantic import BaseModel, ValidationError
 

@@ -128,7 +128,7 @@ _ZH_DIGITS = {"零": 0, "〇": 0, "一": 1, "二": 2, "两": 2, "三": 3, "四":
               "六": 6, "七": 7, "八": 8, "九": 9}
 
 
-def _mark_number(raw: str) -> Optional[int]:
+def _mark_number(raw: str) -> int | None:
     """章节标记里的章号：阿拉伯数字或中文数字（十二 / 一百零三 / 逐位写法一〇三）。"""
     if raw.isdigit():
         return int(raw)
@@ -165,7 +165,7 @@ def build_batch_prompt(
     profile: dict,
     *,
     target_chars: int = 3000,
-    target_words: Optional[int] = None,
+    target_words: int | None = None,
 ) -> tuple[str, str]:
     """组装连写 user 消息，返回 ``(user_msg, stable_prefix)``。
 

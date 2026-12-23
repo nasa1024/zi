@@ -35,7 +35,7 @@ _MOVE_PATTERN = re.compile(
 )
 
 
-def extract_claims_rule(draft_text: str, chapter: int, conn: Optional[sqlite3.Connection] = None) -> list[Claim]:
+def extract_claims_rule(draft_text: str, chapter: int, conn: sqlite3.Connection | None = None) -> list[Claim]:
     """Deterministic claim extraction via regex + DB wordlist.
 
     Args:

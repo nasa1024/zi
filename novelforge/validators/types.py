@@ -1,13 +1,13 @@
 """Shared types for NovelForge MVP0 validators."""
 from __future__ import annotations
 import sqlite3
-from enum import Enum
+from enum import StrEnum
 from typing import Literal, Optional
 from pydantic import BaseModel, Field
 
 
 
-class ClaimType(str, Enum):
+class ClaimType(StrEnum):
     POWER_LEVEL    = "power_level"
     KNOWLEDGE      = "knowledge"
     TIMELINE       = "timeline"
@@ -32,8 +32,8 @@ class Claim(BaseModel):
     claim_id: str
     chapter: int
     ctype: ClaimType
-    subject_entity: Optional[str] = None
-    object_entity: Optional[str] = None
+    subject_entity: str | None = None
+    object_entity: str | None = None
     span: str = ""
     span_offset: int = 0
     payload: dict = Field(default_factory=dict)
@@ -48,7 +48,7 @@ class Issue(BaseModel):
     chapter: int
     message: str
     evidence_refs: list = Field(default_factory=list)
-    suggested_fix: Optional[str] = None
+    suggested_fix: str | None = None
 
 
 class PowerEntry(BaseModel):
@@ -59,7 +59,7 @@ class PowerEntry(BaseModel):
     rank_order: int
     change_chapter: int
     change_type: str  # breakthrough|injury_drop|seal|unseal|init|self_cripple
-    source_fact_id: Optional[str] = None
+    source_fact_id: str | None = None
 
 
 class KnowledgeEntry(BaseModel):
@@ -68,13 +68,13 @@ class KnowledgeEntry(BaseModel):
     secret_key: str
     knowledge_state: str
     learned_chapter: int
-    public_from_chapter: Optional[int] = None
-    secrecy_level: Optional[str] = None
+    public_from_chapter: int | None = None
+    secrecy_level: str | None = None
 
 
 class NumericEntry(BaseModel):
     """A row from numeric_facts."""
-    entity_id: Optional[str]
+    entity_id: str | None
     metric_key: str
     value: float
     unit: str
@@ -85,7 +85,7 @@ class NumericEntry(BaseModel):
 class ItemOwnershipEntry(BaseModel):
     """A row from item_ownership."""
     item_entity_id: str
-    owner_entity_id: Optional[str]
+    owner_entity_id: str | None
     quantity: int
     since_chapter: int
 
@@ -102,7 +102,7 @@ class WorldState:
         self,
         as_of: int,
         conn: sqlite3.Connection,
-        branch_id: Optional[str] = None,
+        branch_id: str | None = None,
     ):
         self.as_of = as_of
         self._conn = conn
@@ -162,7 +162,7 @@ class WorldState:
         ).fetchone()
         return row is not None and row[0] is not None and row[0] <= chapter
 
-    def numeric_state(self, entity_id: Optional[str], metric_key: str) -> Optional[dict]:
+    def numeric_state(self, entity_id: str | None, metric_key: str) -> dict | None:
         """Latest numeric fact for (entity_id, metric_key) as of self.as_of."""
         branch_sql, branch_params = self._bf
         row = self._conn.execute(

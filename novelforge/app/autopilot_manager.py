@@ -52,12 +52,12 @@ class AutopilotSession:
     budget_tokens_total: int = 0
     budget_usd_total: float = 0.0
     consecutive_hard_issues: int = 0
-    last_error: Optional[str] = None
+    last_error: str | None = None
     started_at: str = ""
-    finished_at: Optional[str] = None
+    finished_at: str | None = None
     # 会话级预算封顶（None = 不限）
-    budget_session_max_tokens: Optional[int] = None
-    budget_session_max_usd: Optional[float] = None
+    budget_session_max_tokens: int | None = None
+    budget_session_max_usd: float | None = None
     # 内部控制标志（不序列化）
     _degrade_requested: bool = field(default=False, repr=False)
     _cancel_requested: bool = field(default=False, repr=False)
@@ -114,13 +114,13 @@ class AutopilotManager:
 
     # ── 事件订阅（M8 SSE）─────────────────────────────────────────────────────
 
-    def subscribe(self, session_id: str) -> "_queue.Queue":
+    def subscribe(self, session_id: str) -> _queue.Queue:
         q: _queue.Queue = _queue.Queue(maxsize=256)
         with self._sub_lock:
             self._subscribers.setdefault(session_id, []).append(q)
         return q
 
-    def unsubscribe(self, session_id: str, q: "_queue.Queue") -> None:
+    def unsubscribe(self, session_id: str, q: _queue.Queue) -> None:
         with self._sub_lock:
             subs = self._subscribers.get(session_id)
             if subs and q in subs:
@@ -145,8 +145,8 @@ class AutopilotManager:
     # ── 公开 API ──────────────────────────────────────────────────────────────
 
     def start(
-        self, req, registry, api_key: Optional[str] = None,
-        *, resumed_from: Optional[str] = None,
+        self, req, registry, api_key: str | None = None,
+        *, resumed_from: str | None = None,
     ) -> AutopilotSession:
         sid = new_id("aps")
         session = AutopilotSession(
@@ -173,7 +173,7 @@ class AutopilotManager:
         thread.start()
         return session
 
-    def get(self, session_id: str) -> Optional[AutopilotSession]:
+    def get(self, session_id: str) -> AutopilotSession | None:
         return self._sessions.get(session_id)
 
     def list_for_project(self, project_id: str) -> list[AutopilotSession]:
@@ -267,7 +267,7 @@ class AutopilotManager:
             ))
         return out
 
-    def get_db_session_req(self, session_id: str, conn) -> Optional[dict]:
+    def get_db_session_req(self, session_id: str, conn) -> dict | None:
         """读取持久化行的启动参数（resume 用）。返回 None = 行不存在。"""
         try:
             row = conn.execute(
@@ -291,7 +291,7 @@ class AutopilotManager:
         }
 
     def _db_insert(self, session: AutopilotSession, req, registry,
-                   *, resumed_from: Optional[str] = None) -> None:
+                   *, resumed_from: str | None = None) -> None:
         try:
             req_json = json.dumps({
                 "chapter_goals": getattr(req, "chapter_goals", {}) or {},
@@ -348,7 +348,7 @@ class AutopilotManager:
 
     # ── 内部循环 ──────────────────────────────────────────────────────────────
 
-    def _run_loop(self, session: AutopilotSession, req, registry, api_key: Optional[str]):
+    def _run_loop(self, session: AutopilotSession, req, registry, api_key: str | None):
         from ..control_plane.llm.runtime import build_configured_gateway
         from ..control_plane.orchestrator import Orchestrator
         from ..control_plane.skill_registry import SkillRegistry
@@ -432,7 +432,7 @@ class AutopilotManager:
         self._emit_session(session, "finished")
         self._emit(session, None)
 
-    def _gate_before_chapter(self, session: AutopilotSession, registry) -> Optional[str]:
+    def _gate_before_chapter(self, session: AutopilotSession, registry) -> str | None:
         """每章开始前（调用方持有 _lock）：取消 / 降级 / 会话预算检查。
 
         返回 ``"stop"``（已写终态并广播，调用方直接 return）、``"break"``（会话已非
@@ -474,7 +474,7 @@ class AutopilotManager:
             return "stop"
         return None
 
-    def _chapter_cfg(self, session: AutopilotSession, req, registry, conn, api_key: Optional[str]):
+    def _chapter_cfg(self, session: AutopilotSession, req, registry, conn, api_key: str | None):
         """逐章配置（手工构建，不经 build_project_config；与旧循环逐项一致）。"""
         from ..config import NovelForgeConfig
 
@@ -569,7 +569,7 @@ class AutopilotManager:
     # ── v22/F6 多章连写 ────────────────────────────────────────────────────────
 
     def _batch_window_size(self, session: AutopilotSession, req, registry,
-                           api_key: Optional[str]) -> int:
+                           api_key: str | None) -> int:
         """探测连写容量：返回单次连写章数（≥ 门槛），0 = 走旧逐章循环。
 
         ``batch_size=1`` 显式要求逐章；gateway 不可构建/不可探测（测试里
@@ -605,7 +605,7 @@ class AutopilotManager:
                     pass
 
     def _run_batch_loop(self, session: AutopilotSession, req, registry,
-                        api_key: Optional[str], batch_size: int) -> bool:
+                        api_key: str | None, batch_size: int) -> bool:
         """多章连写窗口（run_batch）。逐章记账/降级复用 ``_account_chapter``；
         取消/降级/预算在每章与每次连写调用前检查。返回 True = 终态已广播。"""
         from ..control_plane.batch import run_batch
@@ -706,7 +706,7 @@ class AutopilotManager:
 
 
 # 全局单例（与 deps._registry 模式一致）
-_manager: Optional[AutopilotManager] = None
+_manager: AutopilotManager | None = None
 _manager_lock = threading.Lock()
 
 
