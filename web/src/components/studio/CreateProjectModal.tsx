@@ -25,6 +25,7 @@ import {
 } from '../../utils/uiText';
 import SettingOptionCards from './SettingOptionCards';
 import AccessibleModal, { AccessibleModalTitle } from '../ui/AccessibleModal';
+import { LoadingStatus, StatusBanner } from '../ui/StatusBanner';
 
 export interface CreateProjectModalProps {
   open: boolean;
@@ -704,11 +705,39 @@ export default function CreateProjectModal({
   const renderPlotEditor = (): JSX.Element => (
     <>
       {CORE_FIELDS.map(renderField)}
-      {!showAdvanced && <button type="button" className="nf-btn-sm" onClick={() => setShowAdvanced(true)} disabled={busy}>＋ 更多设定（选填）</button>}
-      {showAdvanced && <>{ADVANCED_FIELDS.map(renderField)}{renderRanks()}<button type="button" className="nf-btn-sm" onClick={() => setShowAdvanced(false)} disabled={busy}>− 收起</button></>}
+      {!showAdvanced && (
+        <button
+          type="button"
+          className="nf-btn-sm"
+          aria-expanded={false}
+          aria-controls="cp-advanced-plot-fields"
+          onClick={() => setShowAdvanced(true)}
+          disabled={busy}
+        >
+          ＋ 更多设定（选填）
+        </button>
+      )}
+      {showAdvanced && (
+        <>
+          <div id="cp-advanced-plot-fields" className="wizard-advanced-fields">
+            {ADVANCED_FIELDS.map(renderField)}
+            {renderRanks()}
+          </div>
+          <button
+            type="button"
+            className="nf-btn-sm"
+            aria-expanded={true}
+            aria-controls="cp-advanced-plot-fields"
+            onClick={() => setShowAdvanced(false)}
+            disabled={busy}
+          >
+            − 收起
+          </button>
+        </>
+      )}
       {showFieldTools && lockedKeys.size > 0 && (
         <button type="button" className="nf-btn blue" onClick={handleGenerate} disabled={busy}>
-          {generating ? <><span className="nf-spin" /> 生成中…</> : `🔄 重新生成未锁定字段（保留 ${lockedKeys.size} 个锁定）`}
+          {generating ? <><span className="nf-spin" aria-hidden="true" /> 生成中…</> : `🔄 重新生成未锁定字段（保留 ${lockedKeys.size} 个锁定）`}
         </button>
       )}
     </>
@@ -833,13 +862,17 @@ export default function CreateProjectModal({
                 </div>
 
                 {catalogError && (
-                  <div className="nf-msg err full" role="alert">
-                    <span>⚠</span>
-                    <span>{catalogError}</span>
-                    <button type="button" className="nf-btn-sm" onClick={() => setCatalogNonce((value) => value + 1)}>重试</button>
-                  </div>
+                  <StatusBanner
+                    tone="err"
+                    full
+                    actions={(
+                      <button type="button" className="nf-btn-sm" onClick={() => setCatalogNonce((value) => value + 1)}>重试</button>
+                    )}
+                  >
+                    {catalogError}
+                  </StatusBanner>
                 )}
-                {catalogLoading && <div className="workspace-loading"><span className="nf-spin" /> 正在加载兼容风格…</div>}
+                {catalogLoading && <LoadingStatus className="workspace-loading">正在加载兼容风格…</LoadingStatus>}
 
                 <div className="wizard-style-grid">
                   <div className="wizard-style-fields">
@@ -918,11 +951,18 @@ export default function CreateProjectModal({
                   </div>
                 )}
 
-                <button type="button" className="nf-btn-sm profile-advanced-toggle" onClick={() => setShowProfileAdvanced((value) => !value)} disabled={busy}>
+                <button
+                  type="button"
+                  className="nf-btn-sm profile-advanced-toggle"
+                  aria-expanded={showProfileAdvanced}
+                  aria-controls="cp-profile-advanced-grid"
+                  onClick={() => setShowProfileAdvanced((value) => !value)}
+                  disabled={busy}
+                >
                   {showProfileAdvanced ? '− 收起高级设置' : '＋ 调整叙事视角、时态与节奏'}
                 </button>
                 {showProfileAdvanced && (
-                  <div className="profile-advanced-grid">
+                  <div id="cp-profile-advanced-grid" className="profile-advanced-grid">
                     {[
                       ['pov', '叙事人称', ['third_person_limited', 'first_person', 'third_person_omniscient']],
                       ['tense', '时态', ['past', 'present']],
@@ -972,8 +1012,8 @@ export default function CreateProjectModal({
                 </div>
                 <Tabs.Root className="wizard-tabs" value={mode} onValueChange={(value) => { setAdvancedUsed(true); setMode(value as Mode); }}>
                   <div className="nf-field full">
-                    <label>情节设定<span className="setting-optional">（均为选填）</span></label>
-                    <Tabs.List className="setup-mode-seg" aria-label="设定模式">
+                    <span id="cp-plot-mode-label" className="nf-field-label">情节设定<span className="setting-optional">（均为选填）</span></span>
+                    <Tabs.List className="setup-mode-seg" aria-labelledby="cp-plot-mode-label">
                       <Tabs.Trigger value="manual" className={mode === 'manual' ? 'active' : ''} disabled={busy}>✍️ 自己填</Tabs.Trigger>
                       <Tabs.Trigger value="generate" className={mode === 'generate' ? 'active' : ''} disabled={busy}>✨ 系统生成选项</Tabs.Trigger>
                     </Tabs.List>
@@ -990,14 +1030,23 @@ export default function CreateProjectModal({
                     </div>
                     {(candidates.length === 0 || selectedIdx === null) && (
                       <button type="button" className="nf-btn blue" onClick={handleGenerate} disabled={busy}>
-                        {generating ? <><span className="nf-spin" /> 生成中…</> : candidates.length > 0 ? '🔄 重新换一批' : '✨ 生成 3 个候选'}
+                        {generating ? <><span className="nf-spin" aria-hidden="true" /> 生成中…</> : candidates.length > 0 ? '🔄 重新换一批' : '✨ 生成 3 个候选'}
                       </button>
                     )}
-                    {genError && <div className="nf-msg err full" role="alert"><span>⚠</span><span>{genError}</span></div>}
-                    {degraded && candidates.length > 0 && <div className="nf-msg full"><span>ℹ️</span><span>当前为示例数据；示例占位不会被保存，可切到「自己填」补充。</span></div>}
+                    {genError && <StatusBanner tone="err" full>{genError}</StatusBanner>}
+                    {degraded && candidates.length > 0 && (
+                      <StatusBanner tone="plain" full icon="ℹ️">
+                        当前为示例数据；示例占位不会被保存，可切到「自己填」补充。
+                      </StatusBanner>
+                    )}
                     {candidates.length > 0 && selectedIdx === null && <SettingOptionCards candidates={candidates} selectedIdx={selectedIdx} onPick={handlePick} />}
                     {candidates.length > 0 && selectedIdx !== null && (
-                      <div className="setting-picked"><span>✓ 已选候选 {selectedIdx + 1}（下方可编辑）</span><button type="button" className="nf-btn-sm" onClick={() => setSelectedIdx(null)} disabled={busy}>重新挑选</button></div>
+                      <div className="setting-picked">
+                        <StatusBanner as="span" tone="custom" icon="✓">
+                          {' '}已选候选 {selectedIdx + 1}（下方可编辑）
+                        </StatusBanner>
+                        <button type="button" className="nf-btn-sm" onClick={() => setSelectedIdx(null)} disabled={busy}>重新挑选</button>
+                      </div>
                     )}
                     {showEditor && renderPlotEditor()}
                   </Tabs.Content>
@@ -1024,7 +1073,7 @@ export default function CreateProjectModal({
           </div>
         )}
 
-        {error && <div className="nf-msg err full" role="alert"><span>⚠</span><span>{error}</span></div>}
+        {error && <StatusBanner tone="err" full>{error}</StatusBanner>}
         <div className="nf-actions wizard-actions">
           <div className="nf-actions-main">
             <button type="submit" className="nf-btn pink" disabled={busy}>

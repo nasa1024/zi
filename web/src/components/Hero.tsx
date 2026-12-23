@@ -48,16 +48,13 @@ export default function Hero({ onStart }: HeroProps) {
             同时把每一章都写出<b>追更的爽感</b>。
           </p>
           <div className="hero-cta">
-            <a
-              href="#cta"
+            <button
+              type="button"
               className="btn"
-              onClick={(e) => {
-                e.preventDefault();
-                onStart();
-              }}
+              onClick={onStart}
             >
               ⚡ 立即开写
-            </a>
+            </button>
             <a href="#saga" className="btn ghost">
               看它怎么救场 ↓
             </a>
