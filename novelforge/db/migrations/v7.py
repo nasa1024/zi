@@ -1,6 +1,9 @@
 """Migration v6 → v7: sessions/turns/turn_events（§13.2 会话/turn 模型）。"""
+
 from __future__ import annotations
+
 import sqlite3
+
 from . import register
 
 
@@ -41,9 +44,7 @@ def migrate_v7(conn: sqlite3.Connection) -> None:
             UNIQUE(session_id, seq)
         )
     """)
-    conn.execute(
-        "CREATE INDEX IF NOT EXISTS idx_turns_session ON turns(session_id, seq)"
-    )
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_turns_session ON turns(session_id, seq)")
 
     conn.execute("""
         CREATE TABLE IF NOT EXISTS turn_events (
@@ -54,6 +55,4 @@ def migrate_v7(conn: sqlite3.Connection) -> None:
             created_at    TEXT NOT NULL DEFAULT (datetime('now'))
         )
     """)
-    conn.execute(
-        "CREATE INDEX IF NOT EXISTS idx_turn_events_turn ON turn_events(turn_id, id)"
-    )
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_turn_events_turn ON turn_events(turn_id, id)")

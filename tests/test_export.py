@@ -1,4 +1,5 @@
 """Markdown / TXT 只读导出端点测试。"""
+
 from __future__ import annotations
 
 import pytest
@@ -11,8 +12,9 @@ def tmp_data(tmp_path, monkeypatch):
     monkeypatch.delenv("DEEPSEEK_API_KEY", raising=False)
     monkeypatch.delenv("GEMINI_API_KEY", raising=False)
     monkeypatch.delenv("NOVELFORGE_API_KEY", raising=False)
-    import novelforge.app.deps as deps_mod
     import novelforge.app.autopilot_manager as ap_mod
+    import novelforge.app.deps as deps_mod
+
     deps_mod._registry = None
     ap_mod._manager = None
     yield tmp_path
@@ -23,6 +25,7 @@ def tmp_data(tmp_path, monkeypatch):
 @pytest.fixture
 def client(tmp_data):
     from novelforge.app.main import app
+
     with TestClient(app) as c:
         yield c
 
@@ -209,8 +212,13 @@ class TestExportEndpoint:
                 conn.close()
 
         before = _counts()
-        assert client.get(f"/v1/{pid}/export?format=md&scope=book&include_bible=true").status_code == 200
-        assert client.get(f"/v1/{pid}/export?format=txt&scope=chapter&chapter_no=1").status_code == 200
+        assert (
+            client.get(f"/v1/{pid}/export?format=md&scope=book&include_bible=true").status_code
+            == 200
+        )
+        assert (
+            client.get(f"/v1/{pid}/export?format=txt&scope=chapter&chapter_no=1").status_code == 200
+        )
         assert client.get(f"/v1/{pid}/export?format=md&scope=bible").status_code == 200
         after = _counts()
         assert before == after

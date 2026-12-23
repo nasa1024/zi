@@ -1,17 +1,21 @@
 """项目 CRUD 端点 /v1/projects。"""
+
 from __future__ import annotations
 
 from fastapi import APIRouter, Depends, HTTPException
 
-from ..deps import ProjectRegistry, get_registry
-from ..models import (
-    PlotSetting, ProjectCreateRequest, ProjectResponse,
-    SettingSuggestRequest, SettingSuggestResponse,
-)
 from ...writing_profiles import (
     WritingProfileError,
     get_project_writing_profile,
     normalize_writing_selection,
+)
+from ..deps import ProjectRegistry, get_registry
+from ..models import (
+    PlotSetting,
+    ProjectCreateRequest,
+    ProjectResponse,
+    SettingSuggestRequest,
+    SettingSuggestResponse,
 )
 
 router = APIRouter(prefix="/projects", tags=["projects"])
@@ -51,7 +55,11 @@ _GENRE_AUTO_TITLES = {
 
 
 def _project_name(
-    name: str, genre: str, setting: dict | None, *, content_language: str = "zh-CN",
+    name: str,
+    genre: str,
+    setting: dict | None,
+    *,
+    content_language: str = "zh-CN",
 ) -> str:
     """Return a usable title for both form-based and zero-text Agent starts."""
     explicit = (name or "").strip()
@@ -62,7 +70,11 @@ def _project_name(
     if premise:
         # A concise premise-derived working title remains editable later while
         # avoiding an empty project chip in the Studio.
-        compact = " ".join(premise.split()) if content_language.startswith("en") else "".join(premise.split())
+        compact = (
+            " ".join(premise.split())
+            if content_language.startswith("en")
+            else "".join(premise.split())
+        )
         for separator in ("。", "，", ",", "；", ";", "：", ":", ".", "!", "?"):
             compact = compact.split(separator, 1)[0]
         if compact:
@@ -79,39 +91,44 @@ def _project_view(registry: ProjectRegistry, pid: str) -> dict:
     （而非只有 create 响应带回显）。
     """
     view: dict = {
-        "chapter_count": 0, "canon_fact_count": 0,
-        "power_system": None, "premise": None,
+        "chapter_count": 0,
+        "canon_fact_count": 0,
+        "power_system": None,
+        "premise": None,
     }
     conn = registry.open_conn(pid)
     try:
-        view["chapter_count"] = conn.execute(
-            "SELECT COUNT(DISTINCT chapter) FROM draft_index"
-        ).fetchone()[0] or 0
-        view["canon_fact_count"] = conn.execute(
-            "SELECT COUNT(*) FROM facts WHERE status='canon'"
-        ).fetchone()[0] or 0
+        view["chapter_count"] = (
+            conn.execute("SELECT COUNT(DISTINCT chapter) FROM draft_index").fetchone()[0] or 0
+        )
+        view["canon_fact_count"] = (
+            conn.execute("SELECT COUNT(*) FROM facts WHERE status='canon'").fetchone()[0] or 0
+        )
         from ...db.connection import get_meta
+
         view["power_system"] = get_meta(conn, "power_system")
         view["premise"] = get_meta(conn, "premise")
         writing = get_project_writing_profile(conn)
-        view.update({
-            "content_language": writing["content_language"],
-            "target_market": writing["target_market"],
-            "publication_format": writing["publication_format"],
-            "primary_genre": writing.get("primary_genre"),
-            "story_tags": writing.get("story_tags") or [],
-            "audience_rating": writing.get("audience_rating") or "general",
-            "content_warnings": writing.get("content_warnings") or [],
-            "writing_profile_id": writing["writing_profile_id"],
-            "writing_profile_version": writing["writing_profile_version"],
-            "writing_profile_effective_from_chapter": writing["effective_from_chapter"],
-            "writing_profile_summary": {
-                "id": writing["writing_profile_id"],
-                "display_name": writing["display_name"],
-                "version": writing["writing_profile_version"],
+        view.update(
+            {
                 "content_language": writing["content_language"],
-            },
-        })
+                "target_market": writing["target_market"],
+                "publication_format": writing["publication_format"],
+                "primary_genre": writing.get("primary_genre"),
+                "story_tags": writing.get("story_tags") or [],
+                "audience_rating": writing.get("audience_rating") or "general",
+                "content_warnings": writing.get("content_warnings") or [],
+                "writing_profile_id": writing["writing_profile_id"],
+                "writing_profile_version": writing["writing_profile_version"],
+                "writing_profile_effective_from_chapter": writing["effective_from_chapter"],
+                "writing_profile_summary": {
+                    "id": writing["writing_profile_id"],
+                    "display_name": writing["display_name"],
+                    "version": writing["writing_profile_version"],
+                    "content_language": writing["content_language"],
+                },
+            }
+        )
     finally:
         conn.close()
     return view
@@ -121,8 +138,12 @@ def _response(registry: ProjectRegistry, pm) -> ProjectResponse:
     view = _project_view(registry, pm.project_id)
     view.setdefault("primary_genre", pm.genre)
     return ProjectResponse(
-        project_id=pm.project_id, name=pm.name, genre=pm.genre,
-        db_path=pm.db_path, created_at=pm.created_at, archived=pm.archived,
+        project_id=pm.project_id,
+        name=pm.name,
+        genre=pm.genre,
+        db_path=pm.db_path,
+        created_at=pm.created_at,
+        archived=pm.archived,
         **view,
     )
 
@@ -139,10 +160,7 @@ def create_project(
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     genre = writing.get("primary_genre") or req.genre
     if req.setting and "genre" in req.setting.model_fields_set:
-        if (
-            writing["content_language"].startswith("en")
-            and req.setting.genre != genre
-        ):
+        if writing["content_language"].startswith("en") and req.setting.genre != genre:
             raise HTTPException(
                 status_code=422,
                 detail="setting.genre must match primary_genre for English projects",
@@ -154,7 +172,10 @@ def create_project(
         setting = {"power_system": req.power_system}
     pm = registry.create(
         name=_project_name(
-            req.name, genre, setting, content_language=writing["content_language"],
+            req.name,
+            genre,
+            setting,
+            content_language=writing["content_language"],
         ),
         genre=genre,
         setting=setting,
@@ -185,7 +206,7 @@ def suggest_setting(req: SettingSuggestRequest):
     apply_provider_env(cfg)
     degraded = False
     if cfg.provider.provider == "fake" or not cfg.provider.api_key:
-        cfg.provider.provider = "fake"      # 无 key 降级（同 cold_start）
+        cfg.provider.provider = "fake"  # 无 key 降级（同 cold_start）
         degraded = True
 
     # 独立小预算：建项目前的探索操作，不共享章节预算
@@ -196,9 +217,14 @@ def suggest_setting(req: SettingSuggestRequest):
     placeholder_conn = sqlite3.connect(":memory:")
     try:
         ws: dict = {
-            "name": req.name, "genre": req.genre, "hints": req.hints, "n": req.n,
+            "name": req.name,
+            "genre": req.genre,
+            "hints": req.hints,
+            "n": req.n,
             "locked": req.locked.model_dump() if req.locked else None,
-            "locked_fields": req.locked_fields, "field": req.field, "avoid": req.avoid,
+            "locked_fields": req.locked_fields,
+            "field": req.field,
+            "avoid": req.avoid,
             **writing,
         }
         ws["writing_profile"] = {
@@ -214,8 +240,14 @@ def suggest_setting(req: SettingSuggestRequest):
         if not ws.get("genre"):
             ws["genre"] = writing.get("primary_genre")
         ctx = SkillContext(
-            project_id="setup", target_chapter=0, mode="human_gate",
-            as_of_chapter=0, budget=ledger, llm=gw, conn=placeholder_conn, workspace=ws,
+            project_id="setup",
+            target_chapter=0,
+            mode="human_gate",
+            as_of_chapter=0,
+            budget=ledger,
+            llm=gw,
+            conn=placeholder_conn,
+            workspace=ws,
         )
         try:
             SettingGenSkill().run(ctx)

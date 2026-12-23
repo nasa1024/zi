@@ -4,11 +4,11 @@ Creative planning, chapter generation, memory settlement, and API helpers used
 to assemble providers independently.  Keeping that logic here prevents two
 entry points from silently using different credentials or model families.
 """
+
 from __future__ import annotations
 
 import os
 import sqlite3
-from typing import Optional
 
 from ...config import (
     NovelForgeConfig,
@@ -22,7 +22,7 @@ from .gateway import LLMGateway
 
 def build_configured_gateway(
     cfg: NovelForgeConfig,
-    ledger: Optional[BudgetLedger] = None,
+    ledger: BudgetLedger | None = None,
 ) -> LLMGateway:
     """Construct a gateway from an already-resolved config.
 
@@ -33,7 +33,7 @@ def build_configured_gateway(
     return llm_factory.build_gateway(cfg, ledger)
 
 
-def resolve_provider_env() -> tuple[Optional[str], Optional[str]]:
+def resolve_provider_env() -> tuple[str | None, str | None]:
     """Resolve ``(provider, api_key)`` from the process env without cross-wiring.
 
     An explicit ``NOVELFORGE_PROVIDER`` is only ever paired with its own key.
@@ -74,19 +74,15 @@ def resolve_provider_env() -> tuple[Optional[str], Optional[str]]:
 
 
 def _apply_tier_model_env(cfg: NovelForgeConfig) -> None:
-    cfg.provider.fast_model = os.environ.get(
-        "NOVELFORGE_FAST_MODEL", cfg.provider.fast_model
-    )
-    cfg.provider.mid_model = os.environ.get(
-        "NOVELFORGE_MID_MODEL", cfg.provider.mid_model
-    )
-    cfg.provider.strong_model = os.environ.get(
-        "NOVELFORGE_STRONG_MODEL", cfg.provider.strong_model
-    )
+    cfg.provider.fast_model = os.environ.get("NOVELFORGE_FAST_MODEL", cfg.provider.fast_model)
+    cfg.provider.mid_model = os.environ.get("NOVELFORGE_MID_MODEL", cfg.provider.mid_model)
+    cfg.provider.strong_model = os.environ.get("NOVELFORGE_STRONG_MODEL", cfg.provider.strong_model)
 
 
 def apply_provider_env(
-    cfg: NovelForgeConfig, *, api_key: Optional[str] = None,
+    cfg: NovelForgeConfig,
+    *,
+    api_key: str | None = None,
 ) -> None:
     """Inject provider, credential, endpoint and tier models from the env.
 
@@ -117,8 +113,7 @@ def apply_provider_env(
             or cfg.provider.base_url
         )
         cfg.provider.safety_threshold = (
-            os.environ.get("NOVELFORGE_GEMINI_SAFETY_THRESHOLD")
-            or cfg.provider.safety_threshold
+            os.environ.get("NOVELFORGE_GEMINI_SAFETY_THRESHOLD") or cfg.provider.safety_threshold
         )
         # Unset tiers keep the Gemini 4 defaults chosen by the factory.
         _apply_tier_model_env(cfg)
@@ -138,8 +133,8 @@ def build_project_config(
     return cfg
 
 
-DEFAULT_PLANNING_HORIZON = 10        # 普通模型：单次规划 ≤10 章防输出截断
-LONG_OUTPUT_PLANNING_HORIZON = 30    # 长输出模型（Gemini 4 long decode）：单次 ≤30 章
+DEFAULT_PLANNING_HORIZON = 10  # 普通模型：单次规划 ≤10 章防输出截断
+LONG_OUTPUT_PLANNING_HORIZON = 30  # 长输出模型（Gemini 4 long decode）：单次 ≤30 章
 
 
 def max_planning_horizon(cfg: NovelForgeConfig) -> int:
@@ -165,7 +160,7 @@ def build_project_gateway(
     db_path: str,
     conn: sqlite3.Connection | None = None,
     *,
-    ledger: Optional[BudgetLedger] = None,
+    ledger: BudgetLedger | None = None,
     allow_missing: bool = False,
 ) -> LLMGateway | None:
     """Return the one effective gateway for a project.

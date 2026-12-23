@@ -6,20 +6,20 @@ mention/advance 二分防假回收：
 - 新伏笔不许 LLM 直接建档：先与未解伏笔做字符 bigram Jaccard 确定性仲裁
   （≥0.5 映射为旧伏笔 mention；≤0.25 自动建档 origin='settle'；中间带拒绝）
 """
+
 from __future__ import annotations
 
 import json
 import re
 import sqlite3
-from typing import Optional
 
 from ..control_plane.llm.tiers import ModelTier
 from ..ids import new_id
 
 _OPEN_STATES = ("planted", "reinforced", "misled", "overdue")
-_MAP_THRESHOLD = 0.5      # ≥ 此值：映射为既有伏笔的 mention
-_NEW_THRESHOLD = 0.25     # ≤ 此值：自动建档；(0.25, 0.5) 拒绝（疑似重述）
-_MAX_EVALUATED = 20       # 每章交给结算员评估的未解伏笔上限
+_MAP_THRESHOLD = 0.5  # ≥ 此值：映射为既有伏笔的 mention
+_NEW_THRESHOLD = 0.25  # ≤ 此值：自动建档；(0.25, 0.5) 拒绝（疑似重述）
+_MAX_EVALUATED = 20  # 每章交给结算员评估的未解伏笔上限
 
 _SETTLE_SYSTEM = """\
 你是 NovelForge 的伏笔结算员。对照「未解伏笔列表」审读本章终稿，判定每条伏笔在本章的遭遇：
@@ -38,15 +38,26 @@ _SETTLE_SYSTEM = """\
 
 
 def settle_foreshadow(
-    gateway, tier: str, conn: sqlite3.Connection, chapter: int, draft_text: str,
-    *, max_new_hooks: int = 2,
+    gateway,
+    tier: str,
+    conn: sqlite3.Connection,
+    chapter: int,
+    draft_text: str,
+    *,
+    max_new_hooks: int = 2,
 ) -> dict:
     """章末伏笔结算。返回报告 dict（落 detail_json["foreshadow_settle"]）。
 
     解析/调用失败抛异常，由调用方（orchestrator 结算块降级保护）处理。
     """
-    report = {"mentions": 0, "advances": 0, "payoffs": 0,
-              "new_created": [], "rejected": [], "dropped_no_evidence": 0}
+    report = {
+        "mentions": 0,
+        "advances": 0,
+        "payoffs": 0,
+        "new_created": [],
+        "rejected": [],
+        "dropped_no_evidence": 0,
+    }
     open_rows = _evaluated_open_rows(conn, draft_text)
 
     data = _call_settler(gateway, tier, open_rows, chapter, draft_text)
@@ -66,7 +77,8 @@ def settle_foreshadow(
         evidence = str(s.get("evidence") or "").strip()
         # 确定性闸门（防假回收）：advance/payoff 证据必须在终稿中找到
         if action in ("advance", "payoff") and (
-                not evidence or _norm_ws(evidence) not in draft_norm):
+            not evidence or _norm_ws(evidence) not in draft_norm
+        ):
             report["dropped_no_evidence"] += 1
             action, evidence = "mention", ""
         _apply_settlement(conn, fs_id, action, chapter, evidence)
@@ -106,29 +118,41 @@ def _evaluated_open_rows(conn: sqlite3.Connection, draft_text: str) -> list[dict
 
     ph = ",".join("?" * len(_OPEN_STATES))
     try:
-        rows = [dict(r) for r in conn.execute(
-            "SELECT f.id, f.label, f.description, f.state, f.due_chapter, f.planted_chapter,"
-            "       f.last_mentioned_chapter, f.last_advanced_chapter,"
-            "       f.line_type, f.visibility, p.label AS parent_label,"
-            "       e.canonical_name AS entity_name"
-            " FROM foreshadow f LEFT JOIN entities e ON e.id = f.related_entity_id"
-            " LEFT JOIN foreshadow p ON p.id = f.parent_id"
-            f" WHERE f.state IN ({ph})", _OPEN_STATES).fetchall()]
-    except sqlite3.OperationalError:   # v22 之前的库：无承诺列，保留旧口径
-        return [dict(r) for r in conn.execute(
-            "SELECT f.id, f.label, f.description, f.state, f.due_chapter,"
-            "       e.canonical_name AS entity_name"
-            " FROM foreshadow f LEFT JOIN entities e ON e.id = f.related_entity_id"
-            f" WHERE f.state IN ({ph})"
-            f" ORDER BY f.planted_chapter LIMIT {_MAX_EVALUATED}", _OPEN_STATES).fetchall()]
+        rows = [
+            dict(r)
+            for r in conn.execute(
+                "SELECT f.id, f.label, f.description, f.state, f.due_chapter, f.planted_chapter,"
+                "       f.last_mentioned_chapter, f.last_advanced_chapter,"
+                "       f.line_type, f.visibility, p.label AS parent_label,"
+                "       e.canonical_name AS entity_name"
+                " FROM foreshadow f LEFT JOIN entities e ON e.id = f.related_entity_id"
+                " LEFT JOIN foreshadow p ON p.id = f.parent_id"
+                f" WHERE f.state IN ({ph})",
+                _OPEN_STATES,
+            ).fetchall()
+        ]
+    except sqlite3.OperationalError:  # v22 之前的库：无承诺列，保留旧口径
+        return [
+            dict(r)
+            for r in conn.execute(
+                "SELECT f.id, f.label, f.description, f.state, f.due_chapter,"
+                "       e.canonical_name AS entity_name"
+                " FROM foreshadow f LEFT JOIN entities e ON e.id = f.related_entity_id"
+                f" WHERE f.state IN ({ph})"
+                f" ORDER BY f.planted_chapter LIMIT {_MAX_EVALUATED}",
+                _OPEN_STATES,
+            ).fetchall()
+        ]
     matcher = DraftMatcher(draft_text)
-    rows.sort(key=lambda r: (
-        not matcher.mentions(r["label"], r["description"]),
-        r.get("visibility") != "reader",
-        last_touch_chapter(r),
-        r.get("planted_chapter") or 0,
-        str(r["id"]),
-    ))
+    rows.sort(
+        key=lambda r: (
+            not matcher.mentions(r["label"], r["description"]),
+            r.get("visibility") != "reader",
+            last_touch_chapter(r),
+            r.get("planted_chapter") or 0,
+            str(r["id"]),
+        )
+    )
     return rows[:_MAX_EVALUATED]
 
 
@@ -138,8 +162,14 @@ _VISIBILITY_TAGS = {"reader": "读者可见", "hidden": "仅作者知"}
 
 def _fs_line(r: dict) -> str:
     line = f"- id={r['id']} label={r['label']} 描述={r['description']}"
-    tags = [t for t in (_LINE_TAGS.get(r.get("line_type") or ""),
-                        _VISIBILITY_TAGS.get(r.get("visibility") or "")) if t]
+    tags = [
+        t
+        for t in (
+            _LINE_TAGS.get(r.get("line_type") or ""),
+            _VISIBILITY_TAGS.get(r.get("visibility") or ""),
+        )
+        if t
+    ]
     if tags:
         line += f"［{'·'.join(tags)}］"
     if r.get("due_chapter"):
@@ -153,7 +183,8 @@ def _fs_line(r: dict) -> str:
 
 # ── LLM 调用与解析 ────────────────────────────────────────────────────────────
 
-def _parse_settle_json(text: str) -> Optional[dict]:
+
+def _parse_settle_json(text: str) -> dict | None:
     m = re.search(r"\{.*\}", text, re.DOTALL)
     if not m:
         return None
@@ -164,9 +195,11 @@ def _parse_settle_json(text: str) -> Optional[dict]:
     return data if isinstance(data, dict) else None
 
 
-def _call_settler(gateway, tier: str, open_rows: list[dict],
-                  chapter: int, draft_text: str) -> Optional[dict]:
+def _call_settler(
+    gateway, tier: str, open_rows: list[dict], chapter: int, draft_text: str
+) -> dict | None:
     from ..control_plane.llm.provider import Message
+
     try:
         mt = ModelTier(tier)
     except ValueError:
@@ -181,10 +214,15 @@ def _call_settler(gateway, tier: str, open_rows: list[dict],
     # P2#14：FAST 默认、解析失败升 MID 抢救（结算不值得烧 STRONG）。
     result = gateway.generate_validated(
         mt,
-        [Message(role="user", content=(
-            f"## 未解伏笔列表\n{fs_lines}\n\n"
-            f"## 本章（第 {chapter} 章）终稿（节选）\n{excerpt}"
-        ))],
+        [
+            Message(
+                role="user",
+                content=(
+                    f"## 未解伏笔列表\n{fs_lines}\n\n"
+                    f"## 本章（第 {chapter} 章）终稿（节选）\n{excerpt}"
+                ),
+            )
+        ],
         parse=_parse_settle_json,
         system=_SETTLE_SYSTEM,
         max_tokens=2048,
@@ -195,25 +233,32 @@ def _call_settler(gateway, tier: str, open_rows: list[dict],
 
 # ── 确定性写回 ────────────────────────────────────────────────────────────────
 
+
 def _apply_settlement(conn, fs_id: str, action: str, chapter: int, evidence: str) -> None:
     if action == "mention":
         conn.execute(
-            "UPDATE foreshadow SET last_mentioned_chapter=?, updated_at=datetime('now')"
-            " WHERE id=?", (chapter, fs_id))
+            "UPDATE foreshadow SET last_mentioned_chapter=?, updated_at=datetime('now') WHERE id=?",
+            (chapter, fs_id),
+        )
     elif action == "advance":
         conn.execute(
             "UPDATE foreshadow SET advance_count=advance_count+1,"
             " last_advanced_chapter=?, last_mentioned_chapter=?,"
             " state=CASE WHEN state='planted' THEN 'reinforced' ELSE state END,"
-            " updated_at=datetime('now') WHERE id=?", (chapter, chapter, fs_id))
+            " updated_at=datetime('now') WHERE id=?",
+            (chapter, chapter, fs_id),
+        )
     elif action == "payoff":
         conn.execute(
             "UPDATE foreshadow SET state='paid_off', paid_off_chapter=?,"
             " last_mentioned_chapter=?, updated_at=datetime('now') WHERE id=?",
-            (chapter, chapter, fs_id))
+            (chapter, chapter, fs_id),
+        )
     conn.execute(
         "INSERT INTO foreshadow_log(id, foreshadow_id, chapter, action, evidence)"
-        " VALUES(?,?,?,?,?)", (new_id("fsl"), fs_id, chapter, action, evidence or None))
+        " VALUES(?,?,?,?,?)",
+        (new_id("fsl"), fs_id, chapter, action, evidence or None),
+    )
 
 
 def _create_foreshadow(conn, label: str, desc: str, chapter: int, entity) -> None:
@@ -221,7 +266,8 @@ def _create_foreshadow(conn, label: str, desc: str, chapter: int, entity) -> Non
     if entity:
         row = conn.execute(
             "SELECT id FROM entities WHERE id=? OR canonical_name=? LIMIT 1",
-            (str(entity), str(entity))).fetchone()
+            (str(entity), str(entity)),
+        ).fetchone()
         entity_id = row["id"] if row else None
     fs_id = new_id("fs")
     try:
@@ -230,19 +276,24 @@ def _create_foreshadow(conn, label: str, desc: str, chapter: int, entity) -> Non
             "INSERT INTO foreshadow(id, label, description, state, planted_chapter,"
             " related_entity_id, importance, origin, line_type, visibility)"
             " VALUES(?,?,?,'planted',?,?,2,'settle','short','reader')",
-            (fs_id, label, desc, chapter, entity_id))
-    except sqlite3.OperationalError:   # v22 之前的库
+            (fs_id, label, desc, chapter, entity_id),
+        )
+    except sqlite3.OperationalError:  # v22 之前的库
         conn.execute(
             "INSERT INTO foreshadow(id, label, description, state, planted_chapter,"
             " related_entity_id, importance, origin)"
             " VALUES(?,?,?,'planted',?,?,2,'settle')",
-            (fs_id, label, desc, chapter, entity_id))
+            (fs_id, label, desc, chapter, entity_id),
+        )
     conn.execute(
         "INSERT INTO foreshadow_log(id, foreshadow_id, chapter, action, evidence)"
-        " VALUES(?,?,?,'plant',NULL)", (new_id("fsl"), fs_id, chapter))
+        " VALUES(?,?,?,'plant',NULL)",
+        (new_id("fsl"), fs_id, chapter),
+    )
 
 
 # ── 确定性仲裁（零 LLM）──────────────────────────────────────────────────────
+
 
 def _norm_ws(s: str) -> str:
     return re.sub(r"\s+", "", s or "")
@@ -250,7 +301,7 @@ def _norm_ws(s: str) -> str:
 
 def _bigrams(s: str) -> set:
     s = _norm_ws(s)
-    return {s[i:i + 2] for i in range(len(s) - 1)} if len(s) > 1 else ({s} if s else set())
+    return {s[i : i + 2] for i in range(len(s) - 1)} if len(s) > 1 else ({s} if s else set())
 
 
 def _similarity(a: str, b: str) -> float:
@@ -260,7 +311,7 @@ def _similarity(a: str, b: str) -> float:
     return len(ba & bb) / len(ba | bb)
 
 
-def _best_match(text: str, open_rows: list[dict]) -> tuple[Optional[str], float]:
+def _best_match(text: str, open_rows: list[dict]) -> tuple[str | None, float]:
     best_id, best_sim = None, 0.0
     for r in open_rows:
         sim = _similarity(text, f"{r['label']} {r['description']}")

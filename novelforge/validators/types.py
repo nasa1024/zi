@@ -1,30 +1,37 @@
 """Shared types for NovelForge MVP0 validators."""
+
 from __future__ import annotations
+
 import sqlite3
-from enum import Enum
-from typing import Literal, Optional
+from enum import StrEnum
+from typing import Literal
+
 from pydantic import BaseModel, Field
 
 
-
-class ClaimType(str, Enum):
-    POWER_LEVEL    = "power_level"
-    KNOWLEDGE      = "knowledge"
-    TIMELINE       = "timeline"
-    LOCATION_MOVE  = "location_move"
-    NUMERIC        = "numeric"
+class ClaimType(StrEnum):
+    POWER_LEVEL = "power_level"
+    KNOWLEDGE = "knowledge"
+    TIMELINE = "timeline"
+    LOCATION_MOVE = "location_move"
+    NUMERIC = "numeric"
     ITEM_OWNERSHIP = "item_ownership"
-    GIMMICK        = "gimmick"
-    FORESHADOW     = "foreshadow"
-    TONE           = "tone"
-    MOTIVATION     = "motivation"
-    SETTING_FUZZY  = "setting_fuzzy"
+    GIMMICK = "gimmick"
+    FORESHADOW = "foreshadow"
+    TONE = "tone"
+    MOTIVATION = "motivation"
+    SETTING_FUZZY = "setting_fuzzy"
 
 
 HARD_CLAIM_TYPES = {
-    ClaimType.POWER_LEVEL, ClaimType.KNOWLEDGE, ClaimType.TIMELINE,
-    ClaimType.LOCATION_MOVE, ClaimType.NUMERIC, ClaimType.ITEM_OWNERSHIP,
-    ClaimType.GIMMICK, ClaimType.FORESHADOW,
+    ClaimType.POWER_LEVEL,
+    ClaimType.KNOWLEDGE,
+    ClaimType.TIMELINE,
+    ClaimType.LOCATION_MOVE,
+    ClaimType.NUMERIC,
+    ClaimType.ITEM_OWNERSHIP,
+    ClaimType.GIMMICK,
+    ClaimType.FORESHADOW,
 }
 
 
@@ -32,8 +39,8 @@ class Claim(BaseModel):
     claim_id: str
     chapter: int
     ctype: ClaimType
-    subject_entity: Optional[str] = None
-    object_entity: Optional[str] = None
+    subject_entity: str | None = None
+    object_entity: str | None = None
     span: str = ""
     span_offset: int = 0
     payload: dict = Field(default_factory=dict)
@@ -48,33 +55,36 @@ class Issue(BaseModel):
     chapter: int
     message: str
     evidence_refs: list = Field(default_factory=list)
-    suggested_fix: Optional[str] = None
+    suggested_fix: str | None = None
 
 
 class PowerEntry(BaseModel):
     """A row from character_power_log."""
+
     entity_id: str
     system_name: str
     rank_id: str
     rank_order: int
     change_chapter: int
     change_type: str  # breakthrough|injury_drop|seal|unseal|init|self_cripple
-    source_fact_id: Optional[str] = None
+    source_fact_id: str | None = None
 
 
 class KnowledgeEntry(BaseModel):
     """A row from knowledge_edges."""
+
     knower_entity_id: str
     secret_key: str
     knowledge_state: str
     learned_chapter: int
-    public_from_chapter: Optional[int] = None
-    secrecy_level: Optional[str] = None
+    public_from_chapter: int | None = None
+    secrecy_level: str | None = None
 
 
 class NumericEntry(BaseModel):
     """A row from numeric_facts."""
-    entity_id: Optional[str]
+
+    entity_id: str | None
     metric_key: str
     value: float
     unit: str
@@ -84,8 +94,9 @@ class NumericEntry(BaseModel):
 
 class ItemOwnershipEntry(BaseModel):
     """A row from item_ownership."""
+
     item_entity_id: str
-    owner_entity_id: Optional[str]
+    owner_entity_id: str | None
     quantity: int
     since_chapter: int
 
@@ -102,7 +113,7 @@ class WorldState:
         self,
         as_of: int,
         conn: sqlite3.Connection,
-        branch_id: Optional[str] = None,
+        branch_id: str | None = None,
     ):
         self.as_of = as_of
         self._conn = conn
@@ -114,6 +125,7 @@ class WorldState:
         self._rank_order_cache: dict | None = None
         # Precompute branch filter; deferred import avoids circular dependency
         from ..world.branch import build_branch_filter
+
         self._bf: tuple[str, tuple] = build_branch_filter(conn, branch_id)
 
     @property
@@ -147,8 +159,7 @@ class WorldState:
         rows = self._conn.execute(
             "SELECT x.secret_key FROM knowledge_edges x "
             "LEFT JOIN facts f ON f.id=x.source_fact_id "
-            "WHERE x.knower_entity_id=? AND x.learned_chapter<=? "
-            + branch_sql,
+            "WHERE x.knower_entity_id=? AND x.learned_chapter<=? " + branch_sql,
             (entity_id, chapter) + branch_params,
         ).fetchall()
         return {r[0] for r in rows}
@@ -162,7 +173,7 @@ class WorldState:
         ).fetchone()
         return row is not None and row[0] is not None and row[0] <= chapter
 
-    def numeric_state(self, entity_id: Optional[str], metric_key: str) -> Optional[dict]:
+    def numeric_state(self, entity_id: str | None, metric_key: str) -> dict | None:
         """Latest numeric fact for (entity_id, metric_key) as of self.as_of."""
         branch_sql, branch_params = self._bf
         row = self._conn.execute(
@@ -192,9 +203,7 @@ class WorldState:
         row = self._conn.execute(
             "SELECT 1 FROM item_log x "
             "LEFT JOIN facts f ON f.id=x.source_fact_id "
-            "WHERE x.item_entity_id=? AND x.to_owner_id=? "
-            + branch_sql
-            + " LIMIT 1",
+            "WHERE x.item_entity_id=? AND x.to_owner_id=? " + branch_sql + " LIMIT 1",
             (item_entity_id, owner_entity_id) + branch_params,
         ).fetchone()
         return row is not None

@@ -1,10 +1,12 @@
 """SQLite repository for decisions and future plans."""
+
 from __future__ import annotations
 
 import json
 import sqlite3
+from collections.abc import Iterable
 from dataclasses import dataclass, field
-from typing import Any, Iterable
+from typing import Any
 
 from ..craft.volume_kr import normalize_key_results
 from ..ids import new_id
@@ -51,9 +53,14 @@ def _chapter_payload(value: ChapterPlanDraft | dict[str, Any]) -> dict[str, Any]
 
 
 def _json_columns(payload: dict[str, Any]) -> list[str]:
-    return [_dump(payload.get(name) if payload.get(name) is not None else (
-        {} if name == "target_state" else []
-    )) for name in _CONTRACT_JSON_FIELDS]
+    return [
+        _dump(
+            payload.get(name)
+            if payload.get(name) is not None
+            else ({} if name == "target_state" else [])
+        )
+        for name in _CONTRACT_JSON_FIELDS
+    ]
 
 
 def _dump(value: Any) -> str:
@@ -105,15 +112,32 @@ def create_decision(
     conn.execute(
         "INSERT INTO decision_sets(id, session_id, stage, scope_type, scope_id, question,"
         " recommended_option_id, context_json) VALUES(?,?,?,?,?,?,?,?)",
-        (decision_id, session_id, stage, scope_type, scope_id, question,
-         option_ids[recommended_index], _dump(context or {})),
+        (
+            decision_id,
+            session_id,
+            stage,
+            scope_type,
+            scope_id,
+            question,
+            option_ids[recommended_index],
+            _dump(context or {}),
+        ),
     )
     for index, (option_id, option) in enumerate(zip(option_ids, normalized)):
         conn.execute(
             "INSERT INTO decision_options(id, decision_id, option_index, title, summary,"
             " payload_json, rationale, impact_json, score) VALUES(?,?,?,?,?,?,?,?,?)",
-            (option_id, decision_id, index, option.title, option.summary,
-             _dump(option.payload), option.rationale, _dump(option.impact), option.score),
+            (
+                option_id,
+                decision_id,
+                index,
+                option.title,
+                option.summary,
+                _dump(option.payload),
+                option.rationale,
+                _dump(option.impact),
+                option.score,
+            ),
         )
     conn.commit()
     return load_decision(conn, decision_id)
@@ -179,8 +203,7 @@ def resolve_decision(
         if decision_row["selected_option_id"] == option_id:
             return load_decision(conn, decision_id)
         raise DecisionConflictError(
-            f"decision {decision_id} already resolved with "
-            f"{decision_row['selected_option_id']}"
+            f"decision {decision_id} already resolved with {decision_row['selected_option_id']}"
         )
 
     row = conn.execute(
@@ -209,12 +232,10 @@ def resolve_decision(
         if current["selected_option_id"] == option_id:
             return load_decision(conn, decision_id)
         raise DecisionConflictError(
-            f"decision {decision_id} already resolved with "
-            f"{current['selected_option_id']}"
+            f"decision {decision_id} already resolved with {current['selected_option_id']}"
         )
     conn.execute(
-        "UPDATE decision_options SET selected=CASE WHEN id=? THEN 1 ELSE 0 END"
-        " WHERE decision_id=?",
+        "UPDATE decision_options SET selected=CASE WHEN id=? THEN 1 ELSE 0 END WHERE decision_id=?",
         (option_id, decision_id),
     )
     if commit:
@@ -260,29 +281,51 @@ def apply_story_plan(conn: sqlite3.Connection, decision: dict[str, Any]) -> str:
     conn.execute(
         "INSERT INTO story_plans(id, version, title, premise, ending_direction, phase_summary,"
         " constraints_json, status, source_decision_id) VALUES(?,?,?,?,?,?,?,'active',?)",
-        (plan_id, version, plan["title"], plan.get("premise"),
-         plan.get("ending_direction"), plan.get("phase_summary"),
-         _dump(plan.get("constraints") or {}), decision["decision_id"]),
+        (
+            plan_id,
+            version,
+            plan["title"],
+            plan.get("premise"),
+            plan.get("ending_direction"),
+            plan.get("phase_summary"),
+            _dump(plan.get("constraints") or {}),
+            decision["decision_id"],
+        ),
     )
     for arc_data in plan.get("arcs") or []:
         arc_id = new_id("arc")
         conn.execute(
             "INSERT INTO story_arcs(id, plan_id, arc_type, title, summary, objective,"
             " start_chapter, end_chapter, priority, constraints_json) VALUES(?,?,?,?,?,?,?,?,?,?)",
-            (arc_id, plan_id, arc_data.get("arc_type", "main"), arc_data["title"],
-             arc_data["summary"], arc_data.get("objective"),
-             int(arc_data.get("start_chapter") or 1), arc_data.get("end_chapter"),
-             int(arc_data.get("priority") or 3), _dump(arc_data.get("constraints") or {})),
+            (
+                arc_id,
+                plan_id,
+                arc_data.get("arc_type", "main"),
+                arc_data["title"],
+                arc_data["summary"],
+                arc_data.get("objective"),
+                int(arc_data.get("start_chapter") or 1),
+                arc_data.get("end_chapter"),
+                int(arc_data.get("priority") or 3),
+                _dump(arc_data.get("constraints") or {}),
+            ),
         )
         for milestone in arc_data.get("milestones") or []:
             conn.execute(
                 "INSERT INTO arc_milestones(id, arc_id, title, summary, due_start_chapter,"
                 " due_end_chapter, not_before_chapter, target_state_json, source_decision_id)"
                 " VALUES(?,?,?,?,?,?,?,?,?)",
-                (new_id("mile"), arc_id, milestone["title"], milestone["summary"],
-                 milestone.get("due_start_chapter"), milestone.get("due_end_chapter"),
-                 milestone.get("not_before_chapter"),
-                 _dump(milestone.get("target_state") or {}), decision["decision_id"]),
+                (
+                    new_id("mile"),
+                    arc_id,
+                    milestone["title"],
+                    milestone["summary"],
+                    milestone.get("due_start_chapter"),
+                    milestone.get("due_end_chapter"),
+                    milestone.get("not_before_chapter"),
+                    _dump(milestone.get("target_state") or {}),
+                    decision["decision_id"],
+                ),
             )
     conn.commit()
     return plan_id
@@ -303,11 +346,17 @@ def apply_volume_plan(conn: sqlite3.Connection, decision: dict[str, Any]) -> int
     conn.execute(
         "INSERT INTO volumes(id, volume_no, title, synopsis, start_chapter, end_chapter,"
         " objective, key_results, source_decision_id) VALUES(?,?,?,?,?,?,?,?,?)",
-        (new_id("vol"), volume_no, payload["title"], payload["synopsis"],
-         int(payload["start_chapter"]), int(payload["end_chapter"]),
-         payload.get("objective"),
-         _dump(normalize_key_results(payload.get("key_results") or [])),
-         decision["decision_id"]),
+        (
+            new_id("vol"),
+            volume_no,
+            payload["title"],
+            payload["synopsis"],
+            int(payload["start_chapter"]),
+            int(payload["end_chapter"]),
+            payload.get("objective"),
+            _dump(normalize_key_results(payload.get("key_results") or [])),
+            decision["decision_id"],
+        ),
     )
     conn.commit()
     return volume_no
@@ -363,8 +412,7 @@ def apply_plan_window(
             continue
 
         row = conn.execute(
-            "SELECT COALESCE(MAX(version),0)+1 AS v FROM chapter_plan_versions"
-            " WHERE chapter=?",
+            "SELECT COALESCE(MAX(version),0)+1 AS v FROM chapter_plan_versions WHERE chapter=?",
             (chapter,),
         ).fetchone()
         next_version = int(row["v"] if row else 1)
@@ -532,11 +580,14 @@ def story_map(conn: sqlite3.Connection) -> dict[str, Any]:
         volume = dict(row)
         volume["key_results"] = _load(volume.get("key_results"), [])
         volumes.append(volume)
-    chapters = [dict(r) for r in conn.execute(
-        "SELECT c.chapter, c.title, c.goal, c.hook_text, c.status, c.plan_version,"
-        " c.locked, c.source_decision_id, c.current_plan_version_id,"
-        " r.divergence_score, r.divergence_level, r.decision AS recommended_plan_action"
-        " FROM chapter_cards c LEFT JOIN plan_alignment_reports r"
-        " ON r.chapter=c.chapter AND r.status='current' ORDER BY c.chapter"
-    ).fetchall()]
+    chapters = [
+        dict(r)
+        for r in conn.execute(
+            "SELECT c.chapter, c.title, c.goal, c.hook_text, c.status, c.plan_version,"
+            " c.locked, c.source_decision_id, c.current_plan_version_id,"
+            " r.divergence_score, r.divergence_level, r.decision AS recommended_plan_action"
+            " FROM chapter_cards c LEFT JOIN plan_alignment_reports r"
+            " ON r.chapter=c.chapter AND r.status='current' ORDER BY c.chapter"
+        ).fetchall()
+    ]
     return {"plan": plan, "arcs": arcs, "volumes": volumes, "chapters": chapters}

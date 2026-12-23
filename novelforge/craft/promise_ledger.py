@@ -13,14 +13,16 @@ Sanderson："读者弃书主因是进展路标不足"；MICE 线程后开先关�
 
 所有阈值来自 ``cfg.promises``（:class:`~novelforge.config.PromiseConfig`）。
 """
+
 from __future__ import annotations
 
 import logging
 import math
 import re
 import sqlite3
+from collections.abc import Iterable, Mapping
 from dataclasses import asdict, fields
-from typing import Any, Iterable, Mapping, Optional
+from typing import Any
 
 from ..config import PromiseConfig
 from ..ids import new_id
@@ -32,21 +34,33 @@ OPEN_STATES: tuple[str, ...] = ("planted", "reinforced", "misled", "overdue")
 LINE_TYPES: tuple[str, ...] = ("long", "short", "micro")
 VISIBILITIES: tuple[str, ...] = ("reader", "hidden")
 PROMISE_KINDS: tuple[str, ...] = (
-    "mice_milieu", "mice_inquiry", "mice_character", "mice_event",
-    "clue", "vow", "grudge", "treasure", "info_gap", "relationship", "other",
+    "mice_milieu",
+    "mice_inquiry",
+    "mice_character",
+    "mice_event",
+    "clue",
+    "vow",
+    "grudge",
+    "treasure",
+    "info_gap",
+    "relationship",
+    "other",
 )
 
 # 章节字数缺失时的兜底（zh 按字、en 按词；与 PromiseConfig 的 short_line_max_* 口径一致）
 ZH_UNITS_PER_CHAPTER = 3000
 EN_UNITS_PER_CHAPTER = 2000
 
-_ISSUE_CAP = 3                 # 每类逐条告警的上限（最严重的在前）
-_BRIEF_ACTION_LIMIT = 6        # 承诺提醒块里最多列出的契约承诺操作
-_LABEL_MATCH_THRESHOLD = 0.5   # 契约 label → 账本行的模糊映射阈值（同 foreshadow_settle._MAP_THRESHOLD）
+_ISSUE_CAP = 3  # 每类逐条告警的上限（最严重的在前）
+_BRIEF_ACTION_LIMIT = 6  # 承诺提醒块里最多列出的契约承诺操作
+_LABEL_MATCH_THRESHOLD = (
+    0.5  # 契约 label → 账本行的模糊映射阈值（同 foreshadow_settle._MAP_THRESHOLD）
+)
 _WORKSPACE_CFG_KEY = "promise_config"
 
 
 # ── 配置与语言 ────────────────────────────────────────────────────────────────
+
 
 def resolve_config(source: Any) -> PromiseConfig:
     """Accept a NovelForgeConfig, a PromiseConfig or a plain dict; default otherwise."""
@@ -85,14 +99,15 @@ def short_line_limit(cfg: PromiseConfig, language: Any) -> int:
 
 # ── 行级纯函数 ────────────────────────────────────────────────────────────────
 
-def _int(value: Any, default: Optional[int] = None) -> Optional[int]:
+
+def _int(value: Any, default: int | None = None) -> int | None:
     try:
         return int(value)
     except (TypeError, ValueError):
         return default
 
 
-def normalize_promise_kind(raw: Any) -> Optional[str]:
+def normalize_promise_kind(raw: Any) -> str | None:
     """Clean a free-text kind.  Known vocabulary is canonicalised
     (``"MICE-Inquiry"`` → ``"mice_inquiry"``); unknown kinds are kept as typed."""
     if raw is None:
@@ -178,9 +193,8 @@ def is_dormant(row: Mapping[str, Any], chapter: int, cfg: PromiseConfig) -> bool
 
 
 def is_due_for_reminder(row: Mapping[str, Any], chapter: int, cfg: PromiseConfig) -> bool:
-    return (
-        is_remindable(row)
-        and chapters_since_touch(row, chapter) >= effective_remind_every(row, cfg)
+    return is_remindable(row) and chapters_since_touch(row, chapter) >= effective_remind_every(
+        row, cfg
     )
 
 
@@ -219,12 +233,53 @@ _CJK_STOP_CHARS = frozenset(
     "的地得之了着过是在有和与及或而也都就才又还再已很不没未这那此其"
     "他她它我你您们个人把被给让对向从于以为所者吗呢吧啊呀么一会能要"
 )
-_EN_STOPWORDS = frozenset({
-    "a", "an", "and", "are", "as", "at", "be", "but", "by", "for", "from", "has",
-    "had", "her", "his", "its", "in", "into", "is", "it", "of", "on", "or", "our",
-    "the", "their", "them", "they", "this", "that", "to", "was", "were", "who",
-    "whom", "whose", "will", "with", "what", "when", "where", "why", "how",
-})
+_EN_STOPWORDS = frozenset(
+    {
+        "a",
+        "an",
+        "and",
+        "are",
+        "as",
+        "at",
+        "be",
+        "but",
+        "by",
+        "for",
+        "from",
+        "has",
+        "had",
+        "her",
+        "his",
+        "its",
+        "in",
+        "into",
+        "is",
+        "it",
+        "of",
+        "on",
+        "or",
+        "our",
+        "the",
+        "their",
+        "them",
+        "they",
+        "this",
+        "that",
+        "to",
+        "was",
+        "were",
+        "who",
+        "whom",
+        "whose",
+        "will",
+        "with",
+        "what",
+        "when",
+        "where",
+        "why",
+        "how",
+    }
+)
 
 
 def _key(text: Any) -> str:
@@ -233,14 +288,15 @@ def _key(text: Any) -> str:
 
 
 def _char_bigrams(key: str) -> set[str]:
-    return {key[i:i + 2] for i in range(len(key) - 1)}
+    return {key[i : i + 2] for i in range(len(key) - 1)}
 
 
 def _content_pieces(key: str) -> list[tuple[int, str]]:
     """``(position, bigram)`` of a CJK key, dropping bigrams that contain a
     function character (``_CJK_STOP_CHARS``)."""
     return [
-        (i, key[i:i + 2]) for i in range(len(key) - 1)
+        (i, key[i : i + 2])
+        for i in range(len(key) - 1)
         if key[i] not in _CJK_STOP_CHARS and key[i + 1] not in _CJK_STOP_CHARS
     ]
 
@@ -272,7 +328,7 @@ def _stem(word: str) -> str:
 
 def _snippet(text: str, limit: int = 80) -> str:
     text = re.sub(r"\s+", " ", text).strip()
-    return text if len(text) <= limit else text[:limit - 1] + "…"
+    return text if len(text) <= limit else text[: limit - 1] + "…"
 
 
 class DraftMatcher:
@@ -303,9 +359,9 @@ class DraftMatcher:
         self._sentences = [
             s.strip() for s in _SENTENCE_SPLIT_RE.split(self.text) if s and s.strip()
         ]
-        self._sentence_keys: Optional[list[str]] = None
-        self._sentence_bigrams: Optional[list[set[str]]] = None
-        self._sentence_stems: Optional[list[set[str]]] = None
+        self._sentence_keys: list[str] | None = None
+        self._sentence_bigrams: list[set[str]] | None = None
+        self._sentence_stems: list[set[str]] | None = None
 
     # -- lazy per-sentence indexes -------------------------------------------------
     def _keys(self) -> list[str]:
@@ -320,9 +376,7 @@ class DraftMatcher:
 
     def _stem_index(self) -> list[set[str]]:
         if self._sentence_stems is None:
-            self._sentence_stems = [
-                {_stem(w) for w in _en_words(s)} for s in self._sentences
-            ]
+            self._sentence_stems = [{_stem(w) for w in _en_words(s)} for s in self._sentences]
         return self._sentence_stems
 
     def _sentence_with_key(self, key: str) -> str:
@@ -332,7 +386,7 @@ class DraftMatcher:
         return ""
 
     # -- matching ----------------------------------------------------------------
-    def _exact(self, phrase: str) -> Optional[str]:
+    def _exact(self, phrase: str) -> str | None:
         if _CJK_RE.search(phrase):
             key = _key(phrase)
             if len(key) >= 2 and key in self._key:
@@ -347,7 +401,7 @@ class DraftMatcher:
         key = "".join(words)
         return _snippet(self._sentence_with_key(key) or phrase)
 
-    def _fuzzy_cjk(self, label: str) -> Optional[str]:
+    def _fuzzy_cjk(self, label: str) -> str | None:
         key = _key(label)
         pieces = _content_pieces(key)
         distinct = {gram for _, gram in pieces}
@@ -355,25 +409,32 @@ class DraftMatcher:
             return None
         window = len(key) + max(4, len(key) // 2)
         for sentence, sentence_grams, sentence_key in zip(
-                self._sentences, self._bigram_index(), self._keys()):
+            self._sentences, self._bigram_index(), self._keys()
+        ):
             if len(distinct & sentence_grams) < 2:
                 continue
             # (sentence position, label position, bigram) of every occurrence
             occurrences = sorted(
                 (start, pos, gram)
-                for pos, gram in pieces if gram in sentence_grams
+                for pos, gram in pieces
+                if gram in sentence_grams
                 for start in _find_all(sentence_key, gram)
             )
             for i, (first, _, _) in enumerate(occurrences):
-                inside = [(pos, gram) for start, pos, gram in occurrences[i:]
-                          if start + 2 - first <= window]
+                inside = [
+                    (pos, gram)
+                    for start, pos, gram in occurrences[i:]
+                    if start + 2 - first <= window
+                ]
                 grams = {gram for _, gram in inside}
-                if (len(grams) * 2 >= len(distinct)
-                        and _disjoint_count(pos for pos, _ in inside) >= 2):
+                if (
+                    len(grams) * 2 >= len(distinct)
+                    and _disjoint_count(pos for pos, _ in inside) >= 2
+                ):
                     return _snippet(sentence)
         return None
 
-    def _fuzzy(self, label: str) -> Optional[str]:
+    def _fuzzy(self, label: str) -> str | None:
         if _CJK_RE.search(label):
             return self._fuzzy_cjk(label)
         tokens = [_stem(t) for t in _content_tokens(label)]
@@ -385,8 +446,7 @@ class DraftMatcher:
                 return _snippet(sentence)
         return None
 
-    def find(self, label: Any, description: Any = None, *,
-             fuzzy: bool = True) -> Optional[str]:
+    def find(self, label: Any, description: Any = None, *, fuzzy: bool = True) -> str | None:
         """Return an evidence snippet when the promise is referenced, else ``None``.
 
         ``fuzzy=False`` accepts exact phrase hits only (used before writing
@@ -431,8 +491,13 @@ def label_in_text(label: Any, text: str, *, description: Any = None) -> bool:
     return DraftMatcher(text).mentions(label, description)
 
 
-def _row_found(matcher: DraftMatcher, row: Optional[Mapping[str, Any]],
-               extra_label: Any = None, *, fuzzy: bool = True) -> Optional[str]:
+def _row_found(
+    matcher: DraftMatcher,
+    row: Mapping[str, Any] | None,
+    extra_label: Any = None,
+    *,
+    fuzzy: bool = True,
+) -> str | None:
     if extra_label:
         hit = matcher.find(extra_label, fuzzy=fuzzy)
         if hit:
@@ -454,13 +519,17 @@ def _label_similarity(a: Any, b: Any) -> float:
 
 # ── 数据库读取（全部容错：老库/缺表 → 空）──────────────────────────────────────
 
+
 def _dicts(cursor: sqlite3.Cursor) -> list[dict]:
     names = [d[0] for d in cursor.description or ()]
     return [dict(zip(names, tuple(row))) for row in cursor.fetchall()]
 
 
 def fetch_promises(
-    conn: sqlite3.Connection, *, as_of_chapter: Optional[int] = None, open_only: bool = True,
+    conn: sqlite3.Connection,
+    *,
+    as_of_chapter: int | None = None,
+    open_only: bool = True,
 ) -> list[dict]:
     """Promise rows (all columns, v22 defaults filled) ordered by planted chapter.
 
@@ -485,25 +554,34 @@ def fetch_promises(
 
 
 def fetch_open_promises(
-    conn: sqlite3.Connection, *, as_of_chapter: Optional[int] = None,
+    conn: sqlite3.Connection,
+    *,
+    as_of_chapter: int | None = None,
 ) -> list[dict]:
     return fetch_promises(conn, as_of_chapter=as_of_chapter, open_only=True)
 
 
 def dormant_promises(
-    conn: sqlite3.Connection, chapter: int, cfg: Any = None,
+    conn: sqlite3.Connection,
+    chapter: int,
+    cfg: Any = None,
 ) -> list[dict]:
     """Dormant reader-visible long/short promises as of ``chapter``, most dormant
     first, annotated with ``chapters_since_touch`` and friends."""
     pcfg = resolve_config(cfg)
-    rows = [r for r in fetch_open_promises(conn, as_of_chapter=chapter)
-            if is_dormant(r, chapter, pcfg)]
+    rows = [
+        r for r in fetch_open_promises(conn, as_of_chapter=chapter) if is_dormant(r, chapter, pcfg)
+    ]
     rows.sort(key=lambda r: dormancy_rank(r, chapter, pcfg))
     return [annotate(r, chapter, pcfg) for r in rows]
 
 
 def content_units_between(
-    conn: Optional[sqlite3.Connection], start: int, end: int, *, language: Any = "zh-CN",
+    conn: sqlite3.Connection | None,
+    start: int,
+    end: int,
+    *,
+    language: Any = "zh-CN",
 ) -> int:
     """Content units (zh 字 / en words) of chapters ``start <= c < end``.
 
@@ -519,22 +597,25 @@ def content_units_between(
         try:
             for ch, wc in conn.execute(
                 "SELECT chapter, word_count FROM chapter_cards"
-                " WHERE chapter>=? AND chapter<? AND word_count>0", (start, end),
+                " WHERE chapter>=? AND chapter<? AND word_count>0",
+                (start, end),
             ).fetchall():
                 cards[int(ch)] = int(wc)
             for ch, wc in conn.execute(
                 "SELECT chapter, word_count FROM draft_index"
                 " WHERE chapter>=? AND chapter<? AND word_count>0"
-                " ORDER BY chapter, revision_round", (start, end),
+                " ORDER BY chapter, revision_round",
+                (start, end),
             ).fetchall():
-                drafts[int(ch)] = int(wc)   # 升序遍历：最终留下最新修订
+                drafts[int(ch)] = int(wc)  # 升序遍历：最终留下最新修订
         except sqlite3.Error:
             pass
     return sum(cards.get(c, drafts.get(c, per_chapter)) for c in range(start, end))
 
 
-def touch_count(conn: Optional[sqlite3.Connection], row: Mapping[str, Any],
-                before_chapter: int) -> int:
+def touch_count(
+    conn: sqlite3.Connection | None, row: Mapping[str, Any], before_chapter: int
+) -> int:
     """Setup depth before ``before_chapter``: 1 for planting + distinct later
     chapters with a mention/advance (``foreshadow_log`` ∪ last_* columns)."""
     planted = _int(row.get("planted_chapter"), 0) or 0
@@ -573,8 +654,13 @@ def is_unconfirmed_settle_hook(row: Mapping[str, Any]) -> bool:
 
 
 def overdue_short_lines(
-    conn: Optional[sqlite3.Connection], rows: Iterable[Mapping[str, Any]], chapter: int,
-    cfg: PromiseConfig, language: Any, *, skip_ids: Iterable[str] = (),
+    conn: sqlite3.Connection | None,
+    rows: Iterable[Mapping[str, Any]],
+    chapter: int,
+    cfg: PromiseConfig,
+    language: Any,
+    *,
+    skip_ids: Iterable[str] = (),
 ) -> list[tuple[int, dict]]:
     """Open reader-visible short lines whose content since planting (chapters
     ``planted <= c < chapter``) exceeds the short-line budget, as
@@ -584,8 +670,13 @@ def overdue_short_lines(
     skip = set(skip_ids)
     out: list[tuple[int, dict]] = []
     for row in rows:
-        if (row["id"] in skip or not is_open(row) or row.get("line_type") != "short"
-                or row.get("visibility") != "reader" or is_unconfirmed_settle_hook(row)):
+        if (
+            row["id"] in skip
+            or not is_open(row)
+            or row.get("line_type") != "short"
+            or row.get("visibility") != "reader"
+            or is_unconfirmed_settle_hook(row)
+        ):
             continue
         planted = _int(row.get("planted_chapter"), chapter) or chapter
         units = content_units_between(conn, planted, chapter, language=language)
@@ -595,23 +686,26 @@ def overdue_short_lines(
     return out
 
 
-def _open_children(conn: Optional[sqlite3.Connection], parent_id: str,
-                   *, exclude: Iterable[str] = ()) -> list[dict]:
+def _open_children(
+    conn: sqlite3.Connection | None, parent_id: str, *, exclude: Iterable[str] = ()
+) -> list[dict]:
     if conn is None or not parent_id:
         return []
     try:
-        rows = _dicts(conn.execute(
-            "SELECT id, label FROM foreshadow WHERE parent_id=?"
-            f" AND state IN ({','.join('?' * len(OPEN_STATES))}) ORDER BY planted_chapter, id",
-            (parent_id, *OPEN_STATES),
-        ))
+        rows = _dicts(
+            conn.execute(
+                "SELECT id, label FROM foreshadow WHERE parent_id=?"
+                f" AND state IN ({','.join('?' * len(OPEN_STATES))}) ORDER BY planted_chapter, id",
+                (parent_id, *OPEN_STATES),
+            )
+        )
     except sqlite3.Error:
         return []
     skip = set(exclude)
     return [r for r in rows if r["id"] not in skip]
 
 
-def _ledger_has_rows(conn: Optional[sqlite3.Connection]) -> bool:
+def _ledger_has_rows(conn: sqlite3.Connection | None) -> bool:
     if conn is None:
         return False
     try:
@@ -621,6 +715,7 @@ def _ledger_has_rows(conn: Optional[sqlite3.Connection]) -> bool:
 
 
 # ── 契约承诺操作 ──────────────────────────────────────────────────────────────
+
 
 def contract_promise_actions(workspace: Any, chapter: int) -> list[dict]:
     """Normalised ``promise_actions`` of this chapter's contract (``[]`` if absent)."""
@@ -640,16 +735,19 @@ def contract_promise_actions(workspace: Any, chapter: int) -> list[dict]:
     return normalize_promise_actions(contract.get("promise_actions"))
 
 
-def _volume_end(workspace: Any) -> Optional[int]:
+def _volume_end(workspace: Any) -> int | None:
     if not isinstance(workspace, Mapping):
         return None
     plan_context = workspace.get("plan_context")
-    volume = (plan_context.get("current_volume") if isinstance(plan_context, Mapping)
-              else getattr(plan_context, "current_volume", None))
+    volume = (
+        plan_context.get("current_volume")
+        if isinstance(plan_context, Mapping)
+        else getattr(plan_context, "current_volume", None)
+    )
     return _int(volume.get("end_chapter")) if isinstance(volume, Mapping) else None
 
 
-def resolve_action(action: Mapping[str, Any], rows: list[dict]) -> Optional[dict]:
+def resolve_action(action: Mapping[str, Any], rows: list[dict]) -> dict | None:
     """Map a contract action onto a ledger row: id, then exact label, then the
     best bigram/word match ≥ 0.5.  Open rows win ties."""
     by_id = {r["id"]: r for r in rows}
@@ -695,36 +793,36 @@ _ACTION_VERBS = {
     "zh": {"plant": "埋设", "remind": "提醒", "advance": "推进", "payoff": "兑现"},
     "en": {"plant": "plant", "remind": "remind", "advance": "advance", "payoff": "pay off"},
 }
-_ACTION_NOUNS = {   # 提醒块里的名词形式（中文与动词同形）
+_ACTION_NOUNS = {  # 提醒块里的名词形式（中文与动词同形）
     "zh": _ACTION_VERBS["zh"],
     "en": {"plant": "plant", "remind": "reminder", "advance": "advance", "payoff": "payoff"},
 }
 _TEXT = {
     "zh": {
         "dormant": "读者承诺「{label}」（{line}，第{planted}章埋下）已 {gap} 章未被提及或推进"
-                   "（提醒周期 {every} 章），读者可能已经忘了它",
+        "（提醒周期 {every} 章），读者可能已经忘了它",
         "dormant_fix": "在本章自然呼应/提醒「{label}」：让角色想起、线索浮现或相关人物出场，不要生硬复述",
         "short": "短线承诺「{label}」第{planted}章埋下，至今约 {units} 字仍未收束"
-                 "（短线建议 {limit} 字内揭开），本章也没有推进或兑现它",
+        "（短线建议 {limit} 字内揭开），本章也没有推进或兑现它",
         "short_fix": "本章推进或揭开「{label}」；若它其实是长线，请在账本中改为 long",
         "opening": "开篇第{chapter}章结束前应至少埋下 1 条长线 + 1 条短线读者可见承诺"
-                   "（一长一短），目前缺少：{missing}",
+        "（一长一短），目前缺少：{missing}",
         "opening_fix": "在本章埋下缺少的{missing}承诺（短线：几章内就会揭晓的悬念/约定/威胁；"
-                       "长线：贯穿全卷的大目标或大谜团），并在账本里标注 line_type",
+        "长线：贯穿全卷的大目标或大谜团），并在账本里标注 line_type",
         "opening_one": "开篇第{chapter}章结束前应至少埋下 1 条长线 + 1 条短线读者可见承诺"
-                       "（一长一短）；账本里两类都还没有，本章计划的新埋设只能补上其中一类",
+        "（一长一短）；账本里两类都还没有，本章计划的新埋设只能补上其中一类",
         "opening_one_fix": "除计划中的埋设外再埋下 1 条承诺，保证长线、短线各有一条"
-                           "（短线：几章内就会揭晓的悬念/约定/威胁；长线：贯穿全卷的大目标或大谜团），"
-                           "并在账本里标注 line_type",
+        "（短线：几章内就会揭晓的悬念/约定/威胁；长线：贯穿全卷的大目标或大谜团），"
+        "并在账本里标注 line_type",
         "missing": "本章契约计划{verb}承诺「{label}」，但正文里找不到相关内容",
         "missing_fix": "在本章{verb}「{label}」{note}",
         "thin": "本章计划兑现「{label}」，但它自第{planted}章埋下后只被触及 {touches} 次"
-                "（埋设算 1 次；大爽点前建议至少触及 {need} 次）——扣子没挖够，兑现会显得突兀",
+        "（埋设算 1 次；大爽点前建议至少触及 {need} 次）——扣子没挖够，兑现会显得突兀",
         "thin_fix": "兑现时回扣此前埋下的细节，让兑现有来处；铺垫按此前章节的提醒/推进计数，"
-                    "本章内补的提醒不算——若扣子确实不够，把本章的兑现改为推进（advance），"
-                    "后续章节再提醒/推进 {more} 次后兑现",
+        "本章内补的提醒不算——若扣子确实不够，把本章的兑现改为推进（advance），"
+        "后续章节再提醒/推进 {more} 次后兑现",
         "cliff": "本章计划同时兑现 {count} 条承诺（{labels}），超过每章 {limit} 条——"
-                 "集中兑现会造成张力断崖，后续章节失去期待",
+        "集中兑现会造成张力断崖，后续章节失去期待",
         "cliff_fix": "把部分兑现拆到后续章节，或把其中一条改为推进（advance）",
         "nesting": "本章计划兑现外层承诺「{label}」，但内层承诺{children}仍未收束（后开先关：内层先收）",
         "nesting_fix": "先收束内层承诺{children}，再兑现「{label}」；或调整承诺的嵌套关系",
@@ -738,54 +836,55 @@ _TEXT = {
         "brief_children": "；先收束内层承诺{children}",
         "brief_thin": "；铺垫尚浅（仅触及 {touches} 次）：兑现时回扣此前埋下的细节，让兑现有来处",
         "brief_overdue": "- {label}（短线，第{planted}章埋下，约 {units} 字仍未收束，"
-                         "超出 {limit} 字预算）",
+        "超出 {limit} 字预算）",
         "brief_overdue_tail": "；本章推进或揭开它",
         "brief_overdue_suffix": "；短线已超出 {limit} 字预算（约 {units} 字），本章推进或揭开它",
         "colon": "：",
-        "long": "长线", "short_line": "短线",
+        "long": "长线",
+        "short_line": "短线",
     },
     "en": {
         "dormant": 'Reader promise "{label}" ({line}, planted in chapter {planted}) has gone '
-                   "{gap} chapters without a mention or advance (reminder cadence: every "
-                   "{every} chapters); readers may have forgotten it.",
+        "{gap} chapters without a mention or advance (reminder cadence: every "
+        "{every} chapters); readers may have forgotten it.",
         "dormant_fix": 'Weave a natural reminder of "{label}" into this chapter (a thought, a '
-                       "surfacing clue, or a related character) without recapping it.",
+        "surfacing clue, or a related character) without recapping it.",
         "short": 'Short-line promise "{label}" was planted in chapter {planted} and is still '
-                 "open after about {units} words (short lines should close within {limit}); "
-                 "this chapter neither advances nor pays it off.",
+        "open after about {units} words (short lines should close within {limit}); "
+        "this chapter neither advances nor pays it off.",
         "short_fix": 'Advance or resolve "{label}" in this chapter; if it is really a long '
-                     "line, retag it as long in the promise ledger.",
+        "line, retag it as long in the promise ledger.",
         "opening": "By the end of chapter {chapter} the opening should have planted at least "
-                   "one long-line and one short-line reader promise; missing: {missing}.",
+        "one long-line and one short-line reader promise; missing: {missing}.",
         "opening_fix": "Plant the missing {missing} promise in this chapter (short: a question "
-                       "answered within a few chapters; long: a goal or mystery spanning the "
-                       "volume) and tag its line_type in the ledger.",
+        "answered within a few chapters; long: a goal or mystery spanning the "
+        "volume) and tag its line_type in the ledger.",
         "opening_one": "By the end of chapter {chapter} the opening should have planted at least "
-                       "one long-line and one short-line reader promise; the ledger has neither "
-                       "yet, and the plant planned for this chapter can cover only one of them.",
+        "one long-line and one short-line reader promise; the ledger has neither "
+        "yet, and the plant planned for this chapter can cover only one of them.",
         "opening_one_fix": "Besides the planned plant, plant one more promise so there is one "
-                           "long line (a goal or mystery spanning the volume) and one short line "
-                           "(a question answered within a few chapters), and tag their line_type "
-                           "in the ledger.",
+        "long line (a goal or mystery spanning the volume) and one short line "
+        "(a question answered within a few chapters), and tag their line_type "
+        "in the ledger.",
         "missing": 'The chapter contract plans to {verb} promise "{label}", but the draft '
-                   "never touches it.",
+        "never touches it.",
         "missing_fix": '{verb_cap} "{label}" in this chapter{note}.',
         "thin": 'This chapter plans to pay off "{label}", but since it was planted in '
-                "chapter {planted} it has been touched only {touches} time(s), counting the "
-                "plant (a big payoff wants at least {need} touches); the setup is too thin and "
-                "the payoff may feel unearned.",
+        "chapter {planted} it has been touched only {touches} time(s), counting the "
+        "plant (a big payoff wants at least {need} touches); the setup is too thin and "
+        "the payoff may feel unearned.",
         "thin_fix": "Call back to the details planted earlier so the payoff feels earned. Setup "
-                    "is counted from earlier chapters, so a reminder added in this chapter does "
-                    "not count; if the setup really is too thin, turn this chapter's payoff into "
-                    "an advance and pay it off after {more} more reminder(s) or advance(s) in "
-                    "later chapters.",
+        "is counted from earlier chapters, so a reminder added in this chapter does "
+        "not count; if the setup really is too thin, turn this chapter's payoff into "
+        "an advance and pay it off after {more} more reminder(s) or advance(s) in "
+        "later chapters.",
         "cliff": "This chapter plans to pay off {count} promises at once ({labels}), more than "
-                 "{limit} per chapter; bunching payoffs causes a tension cliff afterwards.",
+        "{limit} per chapter; bunching payoffs causes a tension cliff afterwards.",
         "cliff_fix": "Move some payoffs to later chapters, or turn one of them into an advance.",
         "nesting": 'This chapter plans to pay off the outer promise "{label}" while inner '
-                   "promise(s) {children} are still open (first in, last out).",
+        "promise(s) {children} are still open (first in, last out).",
         "nesting_fix": 'Close the inner promise(s) {children} before paying off "{label}", or '
-                       "restructure the nesting.",
+        "restructure the nesting.",
         "and": ", ",
         "quote": '"{}"',
         "brief_header": "## Promise reminders (weave in naturally, do not recap)",
@@ -795,21 +894,22 @@ _TEXT = {
         "brief_planned_suffix": "; planned this chapter: {verb}",
         "brief_children": "; close the inner promise(s) {children} first",
         "brief_thin": "; setup is thin (touched {touches} time(s)): call back to the details "
-                      "planted earlier so the payoff feels earned",
+        "planted earlier so the payoff feels earned",
         "brief_overdue": "- {label} (short line, planted in chapter {planted}, still open after "
-                         "about {units} words, over the {limit}-word budget)",
+        "about {units} words, over the {limit}-word budget)",
         "brief_overdue_tail": "; advance or resolve it this chapter",
         "brief_overdue_suffix": "; short line over its {limit}-word budget (about {units} words),"
-                                " advance or resolve it this chapter",
+        " advance or resolve it this chapter",
         "colon": ": ",
-        "long": "long line", "short_line": "short line",
+        "long": "long line",
+        "short_line": "short line",
     },
 }
 
 
 def _clip(text: Any, limit: int) -> str:
     text = re.sub(r"\s+", " ", str(text or "")).strip()
-    return text if len(text) <= limit else text[:limit - 1] + "…"
+    return text if len(text) <= limit else text[: limit - 1] + "…"
 
 
 def _quote_list(lang: str, labels: Iterable[str]) -> str:
@@ -821,12 +921,17 @@ def _issue(check: str, detail: str, fix: str) -> dict:
     """Craft issue dict (extensions.normalize_issue shape); ledger findings are
     about absence, so they carry no draft span."""
     return {
-        "check": check, "severity": "warn", "detail": detail, "fix": fix,
-        "repair_scope": "local", "category": f"craft.{check}",
+        "check": check,
+        "severity": "warn",
+        "detail": detail,
+        "fix": fix,
+        "repair_scope": "local",
+        "category": f"craft.{check}",
     }
 
 
 # ── craft_checks ─────────────────────────────────────────────────────────────
+
 
 def _ctx_language(ctx: Any) -> str:
     workspace = getattr(ctx, "workspace", None) or {}
@@ -840,11 +945,13 @@ def _ctx_language(ctx: Any) -> str:
     if conn is not None:
         try:
             from ..writing_profiles import get_project_writing_profile
+
             profile = get_project_writing_profile(
-                conn, chapter=getattr(ctx, "target_chapter", None),
+                conn,
+                chapter=getattr(ctx, "target_chapter", None),
             )
             return str(profile.get("content_language") or "zh-CN")
-        except Exception:   # 读取 profile 失败不应让检查报错；按中文处理
+        except Exception:  # 读取 profile 失败不应让检查报错；按中文处理
             logger.debug("promise ledger: writing profile unavailable", exc_info=True)
     return "zh-CN"
 
@@ -877,14 +984,22 @@ def craft_checks(ctx: Any) -> list[dict]:
     resolved = [(a, resolve_action(a, all_rows)) for a in actions]
     # 契约已安排触及的承诺交给契约检查，不再重复报休眠/超时
     planned_ids = {
-        row["id"] for action, row in resolved
+        row["id"]
+        for action, row in resolved
         if row is not None and action["action"] in ("remind", "advance", "payoff")
     }
 
-    overdue = _check_short_overdue(conn, open_rows, chapter, cfg, matcher, language,
-                                   skip_ids=planned_ids)
-    issues = _check_dormant(open_rows, chapter, cfg, matcher, lang,
-                            skip_ids=planned_ids | {row_id for row_id, _ in overdue})
+    overdue = _check_short_overdue(
+        conn, open_rows, chapter, cfg, matcher, language, skip_ids=planned_ids
+    )
+    issues = _check_dormant(
+        open_rows,
+        chapter,
+        cfg,
+        matcher,
+        lang,
+        skip_ids=planned_ids | {row_id for row_id, _ in overdue},
+    )
     issues += [issue for _, issue in overdue]
     if opening:
         issues += _check_opening(conn, chapter, resolved, lang)
@@ -893,8 +1008,15 @@ def craft_checks(ctx: Any) -> list[dict]:
     return issues
 
 
-def _check_dormant(rows: list[dict], chapter: int, cfg: PromiseConfig,
-                   matcher: DraftMatcher, lang: str, *, skip_ids: set[str]) -> list[dict]:
+def _check_dormant(
+    rows: list[dict],
+    chapter: int,
+    cfg: PromiseConfig,
+    matcher: DraftMatcher,
+    lang: str,
+    *,
+    skip_ids: set[str],
+) -> list[dict]:
     """休眠：读者可见的长/短线超过 remind_every × dormant_factor 章未触及，且本章正文也没提。"""
     t = _TEXT[lang]
     dormant = [r for r in rows if r["id"] not in skip_ids and is_dormant(r, chapter, cfg)]
@@ -906,45 +1028,65 @@ def _check_dormant(rows: list[dict], chapter: int, cfg: PromiseConfig,
         if matcher.mentions(row["label"], row["description"]):
             continue
         label = _clip(row["label"], 40)
-        out.append(_issue(
-            "promise_dormant",
-            t["dormant"].format(
-                label=label, line=_LINE_LABELS[lang][row["line_type"]],
-                planted=row["planted_chapter"], gap=chapters_since_touch(row, chapter),
-                every=effective_remind_every(row, cfg),
-            ),
-            t["dormant_fix"].format(label=label),
-        ))
+        out.append(
+            _issue(
+                "promise_dormant",
+                t["dormant"].format(
+                    label=label,
+                    line=_LINE_LABELS[lang][row["line_type"]],
+                    planted=row["planted_chapter"],
+                    gap=chapters_since_touch(row, chapter),
+                    every=effective_remind_every(row, cfg),
+                ),
+                t["dormant_fix"].format(label=label),
+            )
+        )
     return out
 
 
-def _check_short_overdue(conn, rows: list[dict], chapter: int, cfg: PromiseConfig,
-                         matcher: DraftMatcher, language: str, *,
-                         skip_ids: set[str]) -> list[tuple[str, dict]]:
+def _check_short_overdue(
+    conn,
+    rows: list[dict],
+    chapter: int,
+    cfg: PromiseConfig,
+    matcher: DraftMatcher,
+    language: str,
+    *,
+    skip_ids: set[str],
+) -> list[tuple[str, dict]]:
     """短线超时：读者可见短线自埋下起（不含本章）累计字数超过上限，且本章正文未触及。
 
     Returns ``[(row_id, issue)]`` so the caller can suppress a duplicate dormant warn."""
     t = _TEXT[_lang(language)]
     limit = short_line_limit(cfg, language)
     out: list[tuple[str, dict]] = []
-    for units, row in overdue_short_lines(conn, rows, chapter, cfg, language,
-                                          skip_ids=skip_ids):
+    for units, row in overdue_short_lines(conn, rows, chapter, cfg, language, skip_ids=skip_ids):
         if len(out) >= _ISSUE_CAP:
             break
         if matcher.mentions(row["label"], row["description"]):
             continue
         label = _clip(row["label"], 40)
-        out.append((row["id"], _issue(
-            "promise_short_overdue",
-            t["short"].format(label=label, planted=row["planted_chapter"],
-                              units=f"{units:,}", limit=f"{limit:,}"),
-            t["short_fix"].format(label=label),
-        )))
+        out.append(
+            (
+                row["id"],
+                _issue(
+                    "promise_short_overdue",
+                    t["short"].format(
+                        label=label,
+                        planted=row["planted_chapter"],
+                        units=f"{units:,}",
+                        limit=f"{limit:,}",
+                    ),
+                    t["short_fix"].format(label=label),
+                ),
+            )
+        )
     return out
 
 
-def _check_opening(conn, chapter: int, resolved: list[tuple[dict, Optional[dict]]],
-                   lang: str) -> list[dict]:
+def _check_opening(
+    conn, chapter: int, resolved: list[tuple[dict, dict | None]], lang: str
+) -> list[dict]:
     """开篇一长一短：读者可见的长线/短线承诺各至少 1 条（任何状态都算"已承诺"）。"""
     if not _ledger_has_rows(conn) and not resolved:
         return []
@@ -955,7 +1097,7 @@ def _check_opening(conn, chapter: int, resolved: list[tuple[dict, Optional[dict]
         if action["action"] != "plant":
             continue
         if row is None:
-            wildcards += 1        # 未建档的计划埋设：类型未知，宽容地补一个空缺
+            wildcards += 1  # 未建档的计划埋设：类型未知，宽容地补一个空缺
         elif row["visibility"] == "reader":
             present.add(row["line_type"])
     missing = [lt for lt in ("long", "short") if lt not in present]
@@ -964,22 +1106,32 @@ def _check_opening(conn, chapter: int, resolved: list[tuple[dict, Optional[dict]
     t = _TEXT[lang]
     if wildcards:
         # 两类都缺、本章只计划埋 1 条未建档承诺：它能补哪一类未知，只提示"还差一条"
-        return [_issue(
-            "promise_opening",
-            t["opening_one"].format(chapter=chapter),
-            t["opening_one_fix"],
-        )]
+        return [
+            _issue(
+                "promise_opening",
+                t["opening_one"].format(chapter=chapter),
+                t["opening_one_fix"],
+            )
+        ]
     names = t["and"].join(t["long"] if lt == "long" else t["short_line"] for lt in missing)
-    return [_issue(
-        "promise_opening",
-        t["opening"].format(chapter=chapter, missing=names),
-        t["opening_fix"].format(missing=names),
-    )]
+    return [
+        _issue(
+            "promise_opening",
+            t["opening"].format(chapter=chapter, missing=names),
+            t["opening_fix"].format(missing=names),
+        )
+    ]
 
 
-def _check_contract(conn, chapter: int, cfg: PromiseConfig,
-                    resolved: list[tuple[dict, Optional[dict]]], matcher: DraftMatcher,
-                    lang: str, workspace: Mapping[str, Any]) -> list[dict]:
+def _check_contract(
+    conn,
+    chapter: int,
+    cfg: PromiseConfig,
+    resolved: list[tuple[dict, dict | None]],
+    matcher: DraftMatcher,
+    lang: str,
+    workspace: Mapping[str, Any],
+) -> list[dict]:
     t = _TEXT[lang]
     verbs = _ACTION_VERBS[lang]
     out: list[dict] = []
@@ -990,7 +1142,7 @@ def _check_contract(conn, chapter: int, cfg: PromiseConfig,
         if action["action"] not in ("remind", "advance", "payoff"):
             continue
         if row is None and not action.get("label"):
-            continue     # 只给了未知 promise_id：无从判断，不误报
+            continue  # 只给了未知 promise_id：无从判断，不误报
         name = _clip((row or {}).get("label") or action.get("label"), 40)
         ident = (row or {}).get("id") or _key(name)
         if ident in seen:
@@ -1000,16 +1152,20 @@ def _check_contract(conn, chapter: int, cfg: PromiseConfig,
             continue
         verb = verbs[action["action"]]
         note = action.get("note")
-        note_text = (f"（{_clip(note, 60)}）" if lang == "zh" else f" ({_clip(note, 80)})") \
-            if note else ""
-        out.append(_issue(
-            "promise_contract_missing",
-            t["missing"].format(verb=verb, label=name),
-            t["missing_fix"].format(verb=verb, verb_cap=verb[:1].upper() + verb[1:],
-                                    label=name, note=note_text),
-        ))
+        note_text = (
+            (f"（{_clip(note, 60)}）" if lang == "zh" else f" ({_clip(note, 80)})") if note else ""
+        )
+        out.append(
+            _issue(
+                "promise_contract_missing",
+                t["missing"].format(verb=verb, label=name),
+                t["missing_fix"].format(
+                    verb=verb, verb_cap=verb[:1].upper() + verb[1:], label=name, note=note_text
+                ),
+            )
+        )
 
-    payoffs: list[tuple[dict, Optional[dict]]] = []
+    payoffs: list[tuple[dict, dict | None]] = []
     payoff_keys: set[str] = set()
     for action, row in resolved:
         if action["action"] != "payoff":
@@ -1028,23 +1184,32 @@ def _check_contract(conn, chapter: int, cfg: PromiseConfig,
         touches = touch_count(conn, row, chapter)
         if touches < need:
             label = _clip(row["label"], 40)
-            out.append(_issue(
-                "promise_thin_setup",
-                t["thin"].format(label=label, planted=row["planted_chapter"],
-                                 touches=touches, need=need),
-                t["thin_fix"].format(more=need - touches),
-            ))
+            out.append(
+                _issue(
+                    "promise_thin_setup",
+                    t["thin"].format(
+                        label=label, planted=row["planted_chapter"], touches=touches, need=need
+                    ),
+                    t["thin_fix"].format(more=need - touches),
+                )
+            )
 
     # c) 张力断崖：同章兑现过多（卷末章除外）
     limit = max(1, _int(cfg.max_payoffs_per_chapter, 2) or 2)
     if len(payoffs) > limit and _volume_end(workspace) != chapter:
-        labels = [(row or {}).get("label") or action.get("label") or action.get("promise_id")
-                  for action, row in payoffs]
-        out.append(_issue(
-            "promise_payoff_cliff",
-            t["cliff"].format(count=len(payoffs), labels=_quote_list(lang, labels), limit=limit),
-            t["cliff_fix"],
-        ))
+        labels = [
+            (row or {}).get("label") or action.get("label") or action.get("promise_id")
+            for action, row in payoffs
+        ]
+        out.append(
+            _issue(
+                "promise_payoff_cliff",
+                t["cliff"].format(
+                    count=len(payoffs), labels=_quote_list(lang, labels), limit=limit
+                ),
+                t["cliff_fix"],
+            )
+        )
 
     # d) 嵌套关闭顺序：外层兑现时内层仍开着（同章一并兑现的内层不算）
     for _, row in payoffs:
@@ -1054,11 +1219,13 @@ def _check_contract(conn, chapter: int, cfg: PromiseConfig,
         if children:
             label = _clip(row["label"], 40)
             child_text = _quote_list(lang, [c["label"] for c in children[:3]])
-            out.append(_issue(
-                "promise_nesting",
-                t["nesting"].format(label=label, children=child_text),
-                t["nesting_fix"].format(label=label, children=child_text),
-            ))
+            out.append(
+                _issue(
+                    "promise_nesting",
+                    t["nesting"].format(label=label, children=child_text),
+                    t["nesting_fix"].format(label=label, children=child_text),
+                )
+            )
     return out
 
 
@@ -1068,8 +1235,10 @@ def _is_big(row: Mapping[str, Any]) -> bool:
 
 # ── draft_brief ──────────────────────────────────────────────────────────────
 
-def draft_brief(conn: Optional[sqlite3.Connection], chapter: int, workspace: Any, *,
-                language: str, cfg: Any) -> str:
+
+def draft_brief(
+    conn: sqlite3.Connection | None, chapter: int, workspace: Any, *, language: str, cfg: Any
+) -> str:
     """Dynamic "promise reminders" block for the planner and the drafter.
 
     Lists up to ``inject_dormant_limit`` reader-visible open promises that are
@@ -1103,8 +1272,9 @@ def draft_brief(conn: Optional[sqlite3.Connection], chapter: int, workspace: Any
         if row is not None:
             planned_verb.setdefault(row["id"], action["action"])
 
-    payoff_ids = {row["id"] for action, row in resolved
-                  if row is not None and action["action"] == "payoff"}
+    payoff_ids = {
+        row["id"] for action, row in resolved if row is not None and action["action"] == "payoff"
+    }
     need = max(1, _int(pcfg.big_payoff_min_touches, 2) or 2)
 
     def payoff_hints(row: dict) -> str:
@@ -1114,7 +1284,8 @@ def draft_brief(conn: Optional[sqlite3.Connection], chapter: int, workspace: Any
         children = _open_children(conn, row["id"], exclude=payoff_ids)
         if children:
             hints += t["brief_children"].format(
-                children=_quote_list(lang, [c["label"] for c in children[:3]]))
+                children=_quote_list(lang, [c["label"] for c in children[:3]])
+            )
         if _is_big(row):
             touches = touch_count(conn, row, chapter)
             if touches < need:
@@ -1127,8 +1298,10 @@ def draft_brief(conn: Optional[sqlite3.Connection], chapter: int, workspace: Any
     # 否则照提示写完的稿子仍会因第 3 条休眠承诺挨一条 warn。
     dormant_count = sum(1 for r in open_rows if is_dormant(r, chapter, pcfg))
     due_limit = max(limit, min(_ISSUE_CAP, dormant_count)) if limit else 0
-    due = sorted((r for r in open_rows if is_due_for_reminder(r, chapter, pcfg)),
-                 key=lambda r: dormancy_rank(r, chapter, pcfg))[:due_limit]
+    due = sorted(
+        (r for r in open_rows if is_due_for_reminder(r, chapter, pcfg)),
+        key=lambda r: dormancy_rank(r, chapter, pcfg),
+    )[:due_limit]
     # 超出预算的短线（craft check promise_short_overdue 的同一口径）：即使刚推进过、
     # 不在提醒周期内，也要让写手知道它该收了——否则告警无从预见。
     short_limit = short_line_limit(pcfg, language)
@@ -1141,13 +1314,16 @@ def draft_brief(conn: Optional[sqlite3.Connection], chapter: int, workspace: Any
         if row["id"] not in overdue_units:
             return ""
         return t["brief_overdue_suffix"].format(
-            units=f"{overdue_units[row['id']]:,}", limit=f"{short_limit:,}")
+            units=f"{overdue_units[row['id']]:,}", limit=f"{short_limit:,}"
+        )
 
     for row in due:
         listed.add(row["id"])
-        line = t["brief_due"].format(label=_clip(row["label"], 40),
-                                     planted=row["planted_chapter"],
-                                     gap=chapters_since_touch(row, chapter))
+        line = t["brief_due"].format(
+            label=_clip(row["label"], 40),
+            planted=row["planted_chapter"],
+            gap=chapters_since_touch(row, chapter),
+        )
         if row["description"]:
             line += t["colon"] + _clip(row["description"], desc_limit)
         line += overdue_suffix(row)
@@ -1163,9 +1339,12 @@ def draft_brief(conn: Optional[sqlite3.Connection], chapter: int, workspace: Any
         if row["id"] in listed or row["id"] in planned_verb:
             continue
         listed.add(row["id"])
-        line = t["brief_overdue"].format(label=_clip(row["label"], 40),
-                                         planted=row["planted_chapter"],
-                                         units=f"{units:,}", limit=f"{short_limit:,}")
+        line = t["brief_overdue"].format(
+            label=_clip(row["label"], 40),
+            planted=row["planted_chapter"],
+            units=f"{units:,}",
+            limit=f"{short_limit:,}",
+        )
         if row["description"]:
             line += t["colon"] + _clip(row["description"], desc_limit)
         lines.append(line + t["brief_overdue_tail"] + payoff_hints(row))
@@ -1180,8 +1359,9 @@ def draft_brief(conn: Optional[sqlite3.Connection], chapter: int, workspace: Any
         if row is None or not is_open(row) or row["id"] in listed:
             continue
         listed.add(row["id"])
-        line = t["brief_action"].format(verb=nouns[planned_verb[row["id"]]],
-                                        label=_clip(row["label"], 40))
+        line = t["brief_action"].format(
+            verb=nouns[planned_verb[row["id"]]], label=_clip(row["label"], 40)
+        )
         line += t["brief_planted"].format(planted=row["planted_chapter"])
         if row["description"]:
             line += t["colon"] + _clip(row["description"], desc_limit)
@@ -1200,8 +1380,9 @@ def draft_brief(conn: Optional[sqlite3.Connection], chapter: int, workspace: Any
 _SAVEPOINT = "promise_ledger_settle"
 
 
-def settle(conn: sqlite3.Connection, chapter: int, workspace: Any, *,
-           gateway: Any = None, cfg: Any = None) -> dict:
+def settle(
+    conn: sqlite3.Connection, chapter: int, workspace: Any, *, gateway: Any = None, cfg: Any = None
+) -> dict:
     """Post-commit deterministic ledger step (runs after ``foreshadow_settle``).
 
     1. Applies the contract's ``remind`` actions whose promise appears in the
@@ -1228,12 +1409,21 @@ def settle(conn: sqlite3.Connection, chapter: int, workspace: Any, *,
     chapter = int(chapter)
     try:
         report["reminded"] = _apply_contract_reminders(
-            conn, chapter, ws, str(ws.get("draft_text") or ""),
+            conn,
+            chapter,
+            ws,
+            str(ws.get("draft_text") or ""),
         )
-        paid = [_with_defaults(r) for r in _dicts(conn.execute(
-            "SELECT * FROM foreshadow WHERE state='paid_off' AND paid_off_chapter=?"
-            " ORDER BY planted_chapter, id", (chapter,),
-        ))]
+        paid = [
+            _with_defaults(r)
+            for r in _dicts(
+                conn.execute(
+                    "SELECT * FROM foreshadow WHERE state='paid_off' AND paid_off_chapter=?"
+                    " ORDER BY planted_chapter, id",
+                    (chapter,),
+                )
+            )
+        ]
         report["payoffs"] = len(paid)
         report["violations"] = _settle_violations(conn, chapter, paid, pcfg, ws)
         report["dormant"] = len(dormant_promises(conn, chapter + 1, pcfg))
@@ -1243,8 +1433,9 @@ def settle(conn: sqlite3.Connection, chapter: int, workspace: Any, *,
     return report
 
 
-def _apply_contract_reminders(conn: sqlite3.Connection, chapter: int,
-                              workspace: Mapping[str, Any], draft: str) -> list[dict]:
+def _apply_contract_reminders(
+    conn: sqlite3.Connection, chapter: int, workspace: Mapping[str, Any], draft: str
+) -> list[dict]:
     actions = [a for a in contract_promise_actions(workspace, chapter) if a["action"] == "remind"]
     if not actions or not draft.strip():
         return []
@@ -1298,30 +1489,48 @@ def _apply_contract_reminders(conn: sqlite3.Connection, chapter: int,
     return applied
 
 
-def _settle_violations(conn: sqlite3.Connection, chapter: int, paid: list[dict],
-                       cfg: PromiseConfig, workspace: Mapping[str, Any]) -> list[dict]:
+def _settle_violations(
+    conn: sqlite3.Connection,
+    chapter: int,
+    paid: list[dict],
+    cfg: PromiseConfig,
+    workspace: Mapping[str, Any],
+) -> list[dict]:
     violations: list[dict] = []
     for row in paid:
         children = _open_children(conn, row["id"])
         if children:
-            violations.append({
-                "type": "nesting", "id": row["id"], "label": row["label"],
-                "open_children": [{"id": c["id"], "label": c["label"]} for c in children],
-            })
+            violations.append(
+                {
+                    "type": "nesting",
+                    "id": row["id"],
+                    "label": row["label"],
+                    "open_children": [{"id": c["id"], "label": c["label"]} for c in children],
+                }
+            )
     limit = max(1, _int(cfg.max_payoffs_per_chapter, 2) or 2)
     if len(paid) > limit and _volume_end(workspace) != chapter:
-        violations.append({
-            "type": "payoff_cliff", "count": len(paid), "limit": limit,
-            "ids": [r["id"] for r in paid],
-        })
+        violations.append(
+            {
+                "type": "payoff_cliff",
+                "count": len(paid),
+                "limit": limit,
+                "ids": [r["id"] for r in paid],
+            }
+        )
     need = max(1, _int(cfg.big_payoff_min_touches, 2) or 2)
     for row in paid:
         if not _is_big(row):
             continue
         touches = touch_count(conn, row, chapter)
         if touches < need:
-            violations.append({
-                "type": "thin_setup", "id": row["id"], "label": row["label"],
-                "touches": touches, "min_touches": need,
-            })
+            violations.append(
+                {
+                    "type": "thin_setup",
+                    "id": row["id"],
+                    "label": row["label"],
+                    "touches": touches,
+                    "min_touches": need,
+                }
+            )
     return violations

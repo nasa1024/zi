@@ -4,14 +4,15 @@
 复用 §06.3.3 高风险锚点扫描（境界词表/数值正则/地名词表/时间正则）。
 召回率优先，宁多报漏，validator 自行过滤。
 """
+
 from __future__ import annotations
+
 import re
 import sqlite3
-from typing import Optional
 
-from .types import Claim, ClaimType
 from novelforge.ids import new_id
 
+from .types import Claim, ClaimType
 
 # ── 数值正则 ──────────────────────────────────────────────────────────────────
 _NUMERIC_PATTERN = re.compile(
@@ -35,7 +36,9 @@ _MOVE_PATTERN = re.compile(
 )
 
 
-def extract_claims_rule(draft_text: str, chapter: int, conn: Optional[sqlite3.Connection] = None) -> list[Claim]:
+def extract_claims_rule(
+    draft_text: str, chapter: int, conn: sqlite3.Connection | None = None
+) -> list[Claim]:
     """Deterministic claim extraction via regex + DB wordlist.
 
     Args:
@@ -59,14 +62,16 @@ def extract_claims_rule(draft_text: str, chapter: int, conn: Optional[sqlite3.Co
         sorted_ranks = sorted(rank_names, key=len, reverse=True)
         rank_pattern = re.compile("|".join(re.escape(r) for r in sorted_ranks))
         for m in rank_pattern.finditer(draft_text):
-            claims.append(Claim(
-                claim_id=new_id("clm"),
-                chapter=chapter,
-                ctype=ClaimType.POWER_LEVEL,
-                span=m.group(),
-                span_offset=m.start(),
-                payload={"rank_label": m.group(), "direction": "state"},
-            ))
+            claims.append(
+                Claim(
+                    claim_id=new_id("clm"),
+                    chapter=chapter,
+                    ctype=ClaimType.POWER_LEVEL,
+                    span=m.group(),
+                    span_offset=m.start(),
+                    payload={"rank_label": m.group(), "direction": "state"},
+                )
+            )
 
     # ── 2. 数值事实 (numeric) ────────────────────────────────────────────────
     for m in _NUMERIC_PATTERN.finditer(draft_text):
@@ -76,41 +81,46 @@ def extract_claims_rule(draft_text: str, chapter: int, conn: Optional[sqlite3.Co
             val = _cn_to_float(val_str)
         except ValueError:
             continue
-        claims.append(Claim(
-            claim_id=new_id("clm"),
-            chapter=chapter,
-            ctype=ClaimType.NUMERIC,
-            span=m.group(),
-            span_offset=m.start(),
-            payload={"key": f"numeric_{unit}", "value": val, "unit": unit, "op": "set"},
-        ))
+        claims.append(
+            Claim(
+                claim_id=new_id("clm"),
+                chapter=chapter,
+                ctype=ClaimType.NUMERIC,
+                span=m.group(),
+                span_offset=m.start(),
+                payload={"key": f"numeric_{unit}", "value": val, "unit": unit, "op": "set"},
+            )
+        )
 
     # ── 3. 相对时间 (timeline) ───────────────────────────────────────────────
     for m in _TIME_REL_PATTERN.finditer(draft_text):
-        rel = m.group("rel") or "后"
-        claims.append(Claim(
-            claim_id=new_id("clm"),
-            chapter=chapter,
-            ctype=ClaimType.TIMELINE,
-            span=m.group(),
-            span_offset=m.start(),
-            payload={"rel_expr": m.group(), "event_key": f"ch{chapter}_event"},
-        ))
+        claims.append(
+            Claim(
+                claim_id=new_id("clm"),
+                chapter=chapter,
+                ctype=ClaimType.TIMELINE,
+                span=m.group(),
+                span_offset=m.start(),
+                payload={"rel_expr": m.group(), "event_key": f"ch{chapter}_event"},
+            )
+        )
 
     # ── 4. 移动 (location_move) ──────────────────────────────────────────────
     for m in _MOVE_PATTERN.finditer(draft_text):
-        claims.append(Claim(
-            claim_id=new_id("clm"),
-            chapter=chapter,
-            ctype=ClaimType.LOCATION_MOVE,
-            subject_entity=m.group("subject"),
-            span=m.group(),
-            span_offset=m.start(),
-            payload={
-                "from_loc": m.group("from_loc"),
-                "to_loc": m.group("to_loc"),
-            },
-        ))
+        claims.append(
+            Claim(
+                claim_id=new_id("clm"),
+                chapter=chapter,
+                ctype=ClaimType.LOCATION_MOVE,
+                subject_entity=m.group("subject"),
+                span=m.group(),
+                span_offset=m.start(),
+                payload={
+                    "from_loc": m.group("from_loc"),
+                    "to_loc": m.group("to_loc"),
+                },
+            )
+        )
 
     # ── 5. 实体名触及知识 (knowledge) ────────────────────────────────────────
     # MVP0: 每次提到"知道/发现/得知/告知/透露"等动词 + 信息关键词 → knowledge claim
@@ -119,22 +129,34 @@ def extract_claims_rule(draft_text: str, chapter: int, conn: Optional[sqlite3.Co
         r"(?:了|到)?(?P<info>[一-鿿]{2,16})"
     )
     for m in _KNOWLEDGE_PATTERN.finditer(draft_text):
-        claims.append(Claim(
-            claim_id=new_id("clm"),
-            chapter=chapter,
-            ctype=ClaimType.KNOWLEDGE,
-            subject_entity=m.group("subject"),
-            span=m.group(),
-            span_offset=m.start(),
-            payload={"info_key": m.group("info"), "act": "reference"},
-        ))
+        claims.append(
+            Claim(
+                claim_id=new_id("clm"),
+                chapter=chapter,
+                ctype=ClaimType.KNOWLEDGE,
+                subject_entity=m.group("subject"),
+                span=m.group(),
+                span_offset=m.start(),
+                payload={"info_key": m.group("info"), "act": "reference"},
+            )
+        )
 
     return claims
 
 
 # ── 汉字数字转 float ──────────────────────────────────────────────────────────
-_CN_DIGIT = {"零": 0, "一": 1, "二": 2, "三": 3, "四": 4,
-              "五": 5, "六": 6, "七": 7, "八": 8, "九": 9}
+_CN_DIGIT = {
+    "零": 0,
+    "一": 1,
+    "二": 2,
+    "三": 3,
+    "四": 4,
+    "五": 5,
+    "六": 6,
+    "七": 7,
+    "八": 8,
+    "九": 9,
+}
 _CN_UNIT = {"十": 10, "百": 100, "千": 1000, "万": 10000, "亿": 100000000}
 
 

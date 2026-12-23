@@ -3,12 +3,14 @@
 Both the legacy volume endpoint and the choice-driven Agent use this service,
 so a chapter plan has one storage meaning regardless of how it was created.
 """
+
 from __future__ import annotations
 
 import json
 import sqlite3
+from collections.abc import Iterable
 from dataclasses import dataclass, field
-from typing import Any, Iterable
+from typing import Any
 
 from ..control_plane.llm.runtime import (
     DEFAULT_PLANNING_HORIZON,
@@ -118,9 +120,7 @@ class PlanningService:
             embedder = build_embedder(cfg.memory, dim=cfg.memory.embedding_dim)
         profile = get_project_writing_profile(conn, chapter=start_chapter)
         content_language = str(profile.get("content_language") or "zh-CN")
-        scene_query = (
-            hints or context.render_for_planner(content_language)
-        )[:2000]
+        scene_query = (hints or context.render_for_planner(content_language))[:2000]
 
         pack = recall_mod.gather_hard_context(
             entity_ids,
@@ -237,11 +237,13 @@ class PlanningService:
             start_chapter=start,
             horizon=len(plans),
             source=source,
-            options=[DecisionOptionDraft(
-                title=option.get("title") or "已选路线",
-                summary=option.get("summary") or "",
-                payload=payload,
-            )],
+            options=[
+                DecisionOptionDraft(
+                    title=option.get("title") or "已选路线",
+                    summary=option.get("summary") or "",
+                    payload=payload,
+                )
+            ],
         )
         return self.apply_window(
             conn,
@@ -341,9 +343,7 @@ class PlanningService:
 
         db_path = self._db_path(conn)
         cfg = build_project_config(project_id, db_path, conn)
-        gateway = build_project_gateway(
-            project_id, db_path, conn, allow_missing=True
-        )
+        gateway = build_project_gateway(project_id, db_path, conn, allow_missing=True)
         if gateway is None:
             return GeneratedPlanWindow(
                 project_id=project_id,
@@ -353,7 +353,8 @@ class PlanningService:
                 hints=hints,
                 error=(
                     "The creative model is unavailable because no API key is configured."
-                    if is_english else "LLM 网关不可用（缺 API key）"
+                    if is_english
+                    else "LLM 网关不可用（缺 API key）"
                 ),
                 metadata={"degraded": True, "reason": "no_llm_key"},
             )
@@ -403,10 +404,11 @@ class PlanningService:
                 "stable_context": (
                     (
                         f"## Stable World Context\n{stable_recall}"
-                        if is_english else
-                        f"## 世界设定（稳定）\n{stable_recall}"
+                        if is_english
+                        else f"## 世界设定（稳定）\n{stable_recall}"
                     )
-                    if stable_recall else ""
+                    if stable_recall
+                    else ""
                 ),
                 "future_plan_context": context.render_for_planner(content_language),
                 "planning_hints": hints or "",
@@ -415,9 +417,14 @@ class PlanningService:
         )
         result = registry.invoke("volume_plan", skill_ctx)
         plans = skill_ctx.workspace.get("chapter_plans") or []
-        error = None if result.ok else (
-            "Planning could not produce a complete chapter window."
-            if is_english else "规划未能产出完整章节窗"
+        error = (
+            None
+            if result.ok
+            else (
+                "Planning could not produce a complete chapter window."
+                if is_english
+                else "规划未能产出完整章节窗"
+            )
         )
         if error:
             metadata: dict[str, Any] = {
@@ -433,25 +440,27 @@ class PlanningService:
                 error=error,
                 metadata=metadata,
             )
-        route = ChapterRoutePayload.model_validate({
-            "route_title": (
-                f"Volume {volume_no} Chapter Plan"
-                if is_english else f"第{volume_no}卷兼容规划"
-            ),
-            "route_summary": str(
-                volume["objective"] or volume["synopsis"] or (
-                    "Rolling chapter progression" if is_english else "滚动推进"
-                )
-            ),
-            "chapters": plans,
-        })
+        route = ChapterRoutePayload.model_validate(
+            {
+                "route_title": (
+                    f"Volume {volume_no} Chapter Plan" if is_english else f"第{volume_no}卷兼容规划"
+                ),
+                "route_summary": str(
+                    volume["objective"]
+                    or volume["synopsis"]
+                    or ("Rolling chapter progression" if is_english else "滚动推进")
+                ),
+                "chapters": plans,
+            }
+        )
         option = DecisionOptionDraft(
             title=route.route_title,
             summary=route.route_summary,
             payload=route.model_dump(mode="json"),
             rationale=(
                 "Generated by the unified planning service and applied as one transactional window."
-                if is_english else "由统一规划服务生成并按整窗事务应用"
+                if is_english
+                else "由统一规划服务生成并按整窗事务应用"
             ),
             impact={"chapter_range": [start_chapter, plan_to], "source": "volume_api"},
             score=8.0,
@@ -467,11 +476,13 @@ class PlanningService:
             metadata={
                 "degraded": bool(skill_ctx.workspace.get("volume_plan_degraded")),
                 "tier_used": skill_ctx.workspace.get(
-                    "volume_plan_tier_used", result.usage_summary,
+                    "volume_plan_tier_used",
+                    result.usage_summary,
                 ),
                 **(
                     {"reason": skill_ctx.workspace["volume_plan_fallback_reason"]}
-                    if skill_ctx.workspace.get("volume_plan_fallback_reason") else {}
+                    if skill_ctx.workspace.get("volume_plan_fallback_reason")
+                    else {}
                 ),
             },
         )
@@ -487,12 +498,14 @@ class PlanningService:
         for option in options:
             route = ChapterRoutePayload.model_validate(option.payload)
             self._validate_window(conn, route.chapters, start_chapter, horizon)
-            normalized.append(DecisionOptionDraft(
-                **{
-                    **option.model_dump(),
-                    "payload": route.model_dump(mode="json"),
-                }
-            ))
+            normalized.append(
+                DecisionOptionDraft(
+                    **{
+                        **option.model_dump(),
+                        "payload": route.model_dump(mode="json"),
+                    }
+                )
+            )
         if not normalized:
             raise ValueError("planning generator returned no valid candidates")
         return normalized
@@ -508,9 +521,7 @@ class PlanningService:
         expected = list(range(start_chapter, start_chapter + horizon))
         chapters = [item.chapter for item in values]
         if chapters != expected:
-            raise ValueError(
-                f"planning window must exactly cover {expected}; got {chapters}"
-            )
+            raise ValueError(f"planning window must exactly cover {expected}; got {chapters}")
         for item in values:
             for beat in item.beats:
                 if beat.constraint_level != "hard" or not beat.arc_id:
@@ -523,8 +534,7 @@ class PlanningService:
                 ).fetchone()
                 if row is None:
                     raise ValueError(
-                        f"hard beat arc_id is not active at chapter {item.chapter}: "
-                        f"{beat.arc_id}"
+                        f"hard beat arc_id is not active at chapter {item.chapter}: {beat.arc_id}"
                     )
 
     def _db_path(self, conn: sqlite3.Connection) -> str:
@@ -565,8 +575,7 @@ def _planning_entity_ids(
     ).fetchall():
         texts.extend(str(row[key] or "") for key in ("title", "summary", "objective"))
     for row in conn.execute(
-        "SELECT summary FROM chapter_summaries WHERE chapter<?"
-        " ORDER BY chapter DESC LIMIT 5",
+        "SELECT summary FROM chapter_summaries WHERE chapter<? ORDER BY chapter DESC LIMIT 5",
         (start_chapter,),
     ).fetchall():
         texts.append(str(row["summary"] or ""))

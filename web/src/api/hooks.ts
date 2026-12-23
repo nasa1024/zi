@@ -1,7 +1,7 @@
 // React hooks over the zi API client. See SHARED CONTRACT.
 
 import { useCallback, useEffect, useState } from 'react';
-import { api } from './client';
+import { ApiError, api } from './client';
 import type { ProjectResponse } from './types';
 import { userFacingError } from '../utils/uiText';
 
@@ -61,10 +61,31 @@ export interface UseProjectsResult {
   addProject: (p: ProjectResponse) => void;
 }
 
+export type ProjectErrorKind = 'not_found' | 'load_error';
+
+export interface ClassifiedProjectError {
+  kind: ProjectErrorKind;
+  message: string;
+}
+
+export function classifyProjectError(err: unknown): ClassifiedProjectError {
+  if (err instanceof ApiError && err.status === 404) {
+    return {
+      kind: 'not_found',
+      message: '没有找到这本书，请返回书架重新选择。',
+    };
+  }
+  return {
+    kind: 'load_error',
+    message: userFacingError(err, '作品加载失败，请稍后重试。'),
+  };
+}
+
 export interface UseProjectResult {
   project: ProjectResponse | null;
   loading: boolean;
   error: string | null;
+  errorKind: ProjectErrorKind | null;
   refetch: () => void;
 }
 
@@ -75,20 +96,25 @@ export function useProject(projectId: string): UseProjectResult {
   const [project, setProject] = useState<ProjectResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [errorKind, setErrorKind] = useState<ProjectErrorKind | null>(null);
 
   const refetch = useCallback(() => {
     let cancelled = false;
     setLoading(true);
-    setError(null);
     api
       .getProject(projectId)
       .then((response) => {
-        if (!cancelled) setProject(response);
+        if (cancelled) return;
+        setProject(response);
+        setError(null);
+        setErrorKind(null);
       })
       .catch((err: unknown) => {
         if (cancelled) return;
+        const classified = classifyProjectError(err);
         setProject(null);
-        setError(userFacingError(err, '作品加载失败，请稍后重试。'));
+        setError(classified.message);
+        setErrorKind(classified.kind);
       })
       .finally(() => {
         if (!cancelled) setLoading(false);
@@ -97,11 +123,14 @@ export function useProject(projectId: string): UseProjectResult {
   }, [projectId]);
 
   useEffect(() => {
+    setProject(null);
+    setError(null);
+    setErrorKind(null);
     const cancel = refetch();
     return cancel;
-  }, [refetch]);
+  }, [projectId, refetch]);
 
-  return { project, loading, error, refetch };
+  return { project, loading, error, errorKind, refetch };
 }
 
 export function useProjects(): UseProjectsResult {

@@ -9,12 +9,12 @@ status 非法 → 保持原值。不进 generate_chapter 热路径，仅显式�
 
 KR 归一（normalize_key_results）：建卷/改卷时纯字符串列表 → 补全 id/status/evidence。
 """
+
 from __future__ import annotations
 
 import json
 import re
 import sqlite3
-from typing import Optional
 
 from ..control_plane.llm.tiers import ModelTier
 
@@ -42,28 +42,33 @@ def normalize_key_results(raw) -> list[dict]:
         if isinstance(item, str):
             text = item.strip()
             if text:
-                out.append({"id": f"kr{i}", "text": text[:300],
-                            "status": "pending", "evidence": ""})
+                out.append(
+                    {"id": f"kr{i}", "text": text[:300], "status": "pending", "evidence": ""}
+                )
         elif isinstance(item, dict):
             text = str(item.get("text") or "").strip()
             if not text:
                 continue
             status = item.get("status")
-            out.append({
-                "id": str(item.get("id") or f"kr{i}"),
-                "text": text[:300],
-                "status": status if status in _VALID_STATUS else "pending",
-                "evidence": str(item.get("evidence") or "")[:500],
-            })
+            out.append(
+                {
+                    "id": str(item.get("id") or f"kr{i}"),
+                    "text": text[:300],
+                    "status": status if status in _VALID_STATUS else "pending",
+                    "evidence": str(item.get("evidence") or "")[:500],
+                }
+            )
     return out
 
 
-def settle_volume_kr(gateway, conn: sqlite3.Connection, volume_no: int,
-                     *, tier: str = "fast") -> dict:
+def settle_volume_kr(
+    gateway, conn: sqlite3.Connection, volume_no: int, *, tier: str = "fast"
+) -> dict:
     """结算指定卷的 KR，写回 volumes.key_results。返回报告 dict。"""
     row = conn.execute(
         "SELECT objective, key_results, rolling_summary FROM volumes WHERE volume_no=?",
-        (volume_no,)).fetchone()
+        (volume_no,),
+    ).fetchone()
     if row is None:
         return {"settled": False, "reason": "volume_not_found"}
     objective = row["objective"]
@@ -74,17 +79,19 @@ def settle_volume_kr(gateway, conn: sqlite3.Connection, volume_no: int,
         return {"settled": False, "reason": "no_key_results"}
 
     summaries = "\n".join(
-        f"第{r['chapter']}章：{r['summary']}" for r in conn.execute(
-            "SELECT chapter, summary FROM chapter_summaries"
-            " WHERE volume_no=? ORDER BY chapter", (volume_no,)).fetchall())
+        f"第{r['chapter']}章：{r['summary']}"
+        for r in conn.execute(
+            "SELECT chapter, summary FROM chapter_summaries WHERE volume_no=? ORDER BY chapter",
+            (volume_no,),
+        ).fetchall()
+    )
     material = (row["rolling_summary"] or "") + ("\n" + summaries if summaries else "")
 
     verdict = _call_kr_judge(gateway, tier, objective, krs, material.strip())
     if verdict is None:
         return {"settled": False, "reason": "unparseable"}
 
-    by_id = {str(v.get("id")): v for v in (verdict.get("results") or [])
-             if isinstance(v, dict)}
+    by_id = {str(v.get("id")): v for v in (verdict.get("results") or []) if isinstance(v, dict)}
     counts = {"met": 0, "partial": 0, "missed": 0, "pending": 0}
     for kr in krs:
         v = by_id.get(kr["id"])
@@ -95,7 +102,7 @@ def settle_volume_kr(gateway, conn: sqlite3.Connection, volume_no: int,
         evidence = str(v.get("evidence") or "").strip()[:500]
         if status not in _VALID_STATUS:
             counts[kr["status"] if kr["status"] in counts else "pending"] += 1
-            continue   # 非法判定 → 保持原值
+            continue  # 非法判定 → 保持原值
         # 确定性兜底：判 met 但无证据 → 降 partial
         if status == "met" and not evidence:
             status = "partial"
@@ -105,14 +112,21 @@ def settle_volume_kr(gateway, conn: sqlite3.Connection, volume_no: int,
 
     conn.execute(
         "UPDATE volumes SET key_results=? WHERE volume_no=?",
-        (json.dumps(krs, ensure_ascii=False), volume_no))
+        (json.dumps(krs, ensure_ascii=False), volume_no),
+    )
     conn.commit()
-    return {"settled": True, "objective": objective,
-            "met": counts["met"], "partial": counts["partial"],
-            "missed": counts["missed"], "results": krs}
+    return {
+        "settled": True,
+        "objective": objective,
+        "met": counts["met"],
+        "partial": counts["partial"],
+        "missed": counts["missed"],
+        "results": krs,
+    }
 
 
 # ── helpers ───────────────────────────────────────────────────────────────────
+
 
 def _load_krs(raw) -> list[dict]:
     if not raw:
@@ -124,7 +138,7 @@ def _load_krs(raw) -> list[dict]:
     return normalize_key_results(data)
 
 
-def _parse_kr_verdict(text: str) -> Optional[dict]:
+def _parse_kr_verdict(text: str) -> dict | None:
     m = re.search(r"\{.*\}", text, re.DOTALL)
     if not m:
         return None
@@ -135,20 +149,28 @@ def _parse_kr_verdict(text: str) -> Optional[dict]:
     return data if isinstance(data, dict) and "results" in data else None
 
 
-def _call_kr_judge(gateway, tier: str, objective: str, krs: list[dict],
-                   material: str) -> Optional[dict]:
+def _call_kr_judge(
+    gateway, tier: str, objective: str, krs: list[dict], material: str
+) -> dict | None:
     from ..control_plane.llm.provider import Message
+
     try:
         mt = ModelTier(tier)
     except ValueError:
         mt = ModelTier.FAST
     kr_lines = "\n".join(f"- {k['id']}: {k['text']}" for k in krs)
-    user = (f"## 本卷目标（Objective）\n{objective}\n\n"
-            f"## 关键结果（KR）\n{kr_lines}\n\n"
-            f"## 本卷剧情概要\n{material or '（暂无概要）'}")
+    user = (
+        f"## 本卷目标（Objective）\n{objective}\n\n"
+        f"## 关键结果（KR）\n{kr_lines}\n\n"
+        f"## 本卷剧情概要\n{material or '（暂无概要）'}"
+    )
     # P2#14：FAST 起跑、JSON 畸形升 MID 抢救
     result = gateway.generate_validated(
-        mt, [Message(role="user", content=user)],
-        parse=_parse_kr_verdict, system=_KR_SYSTEM,
-        max_tokens=1024, max_tier=ModelTier.MID)
+        mt,
+        [Message(role="user", content=user)],
+        parse=_parse_kr_verdict,
+        system=_KR_SYSTEM,
+        max_tokens=1024,
+        max_tier=ModelTier.MID,
+    )
     return result.value

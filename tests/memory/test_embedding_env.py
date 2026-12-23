@@ -2,17 +2,20 @@
 
 不设 env → 默认 hash（旧行为）；设 NOVELFORGE_EMBEDDING_PROVIDER → 进 cfg.memory。
 """
-from __future__ import annotations
 
-import pytest
+from __future__ import annotations
 
 from novelforge.app.api.orchestrator import _apply_embedding_env
 from novelforge.config import NovelForgeConfig
 
 
 def test_no_env_keeps_hash(monkeypatch):
-    for k in ("NOVELFORGE_EMBEDDING_PROVIDER", "NOVELFORGE_EMBEDDING_MODEL",
-              "NOVELFORGE_EMBEDDING_BASE_URL", "NOVELFORGE_EMBEDDING_API_KEY"):
+    for k in (
+        "NOVELFORGE_EMBEDDING_PROVIDER",
+        "NOVELFORGE_EMBEDDING_MODEL",
+        "NOVELFORGE_EMBEDDING_BASE_URL",
+        "NOVELFORGE_EMBEDDING_API_KEY",
+    ):
         monkeypatch.delenv(k, raising=False)
     cfg = NovelForgeConfig()
     _apply_embedding_env(cfg)
@@ -34,8 +37,12 @@ def test_env_switches_to_openai(monkeypatch):
 
 def test_env_falls_back_only_to_explicit_provider_creds(monkeypatch):
     """REST 鉴权 key 不得外发；只复用明确的 provider 凭据。"""
-    for k in ("NOVELFORGE_EMBEDDING_MODEL", "NOVELFORGE_EMBEDDING_BASE_URL",
-              "NOVELFORGE_EMBEDDING_API_KEY", "OPENAI_API_KEY"):
+    for k in (
+        "NOVELFORGE_EMBEDDING_MODEL",
+        "NOVELFORGE_EMBEDDING_BASE_URL",
+        "NOVELFORGE_EMBEDDING_API_KEY",
+        "OPENAI_API_KEY",
+    ):
         monkeypatch.delenv(k, raising=False)
     monkeypatch.setenv("NOVELFORGE_EMBEDDING_PROVIDER", "openai")
     monkeypatch.setenv("NOVELFORGE_API_KEY", "rest-auth-only")

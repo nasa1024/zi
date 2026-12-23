@@ -17,13 +17,15 @@
 "欠余波"判定会重读窗口内前几章已提交的 L0 正文再跑检测器（只读）：非爽点章的
 actuals 不记录反应，单看 actuals 永远无法了结上一爽点章的义务。
 """
+
 from __future__ import annotations
 
 import json
 import re
 import sqlite3
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
-from typing import Any, Callable, Iterable, Mapping, Optional, Sequence
+from typing import Any
 
 from ..planning.actuals import find_evidence_span
 from ..planning.contract_fields import normalize_witnesses
@@ -41,30 +43,43 @@ _ZH_CUES: tuple[tuple[str, str], ...] = (
     (r"愣住|愣在|一愣|愣了|呆住|呆立|怔住|一怔|怔在|傻眼|(?:傻|懵)(?:住)?了|人都傻了", "shock"),
     (r"瞳孔(?:猛地|骤然)?(?:一缩|骤缩|猛缩|收缩|紧缩)", "shock"),
     (r"惊呼|惊叫|失声|哗然|心头一震|心中一震|浑身一震", "shock"),
-    (r"(?:心中|心头|心里|心下)(?:一凛|一紧|一沉|大骇|暗惊|一突|巨震|大震|狂震)"
-     r"|暗自心惊|心惊肉跳|如遭雷击|面面相觑|议论纷纷|交头接耳", "shock"),
+    (
+        r"(?:心中|心头|心里|心下)(?:一凛|一紧|一沉|大骇|暗惊|一突|巨震|大震|狂震)"
+        r"|暗自心惊|心惊肉跳|如遭雷击|面面相觑|议论纷纷|交头接耳",
+        "shock",
+    ),
     (r"瞪大(?:了)?(?:眼睛|双眼|眼)|双眼圆睁|眼珠子(?:都)?(?:快)?(?:要)?(?:瞪|掉)", "shock"),
-    (r"僵在(?:了)?(?:原地|那里|当场)|(?:身子|身体|浑身)一僵|笑容(?:一僵|僵住|僵在|凝固|消失)"
-     r"|嘴角(?:抽搐|抽动|一抽)|眼中闪过一丝(?:忌惮|惧意|惊骇|惊恐|慌乱)", "shock"),
+    (
+        r"僵在(?:了)?(?:原地|那里|当场)|(?:身子|身体|浑身)一僵|笑容(?:一僵|僵住|僵在|凝固|消失)"
+        r"|嘴角(?:抽搐|抽动|一抽)|眼中闪过一丝(?:忌惮|惧意|惊骇|惊恐|慌乱)",
+        "shock",
+    ),
     # 惧 / 色变（"脸色变了""脸色顿时变得难看""面色一白"等都算）
-    (r"(?:脸色|面色|神色)(?:顿时|瞬间|骤然|立刻|陡然|当即|一下子|猛地)?"
-     r"(?:大变|骤变|剧变|一变|狂变|微变|变了|一僵|一白|一青|煞白|惨白|发白|苍白|铁青|难看"
-     r"|阴晴不定|青一阵白一阵|变得(?:极为|十分|异常|无比|很|极其)?(?:难看|苍白|煞白|惨白|铁青))",
-     "fear"),
+    (
+        r"(?:脸色|面色|神色)(?:顿时|瞬间|骤然|立刻|陡然|当即|一下子|猛地)?"
+        r"(?:大变|骤变|剧变|一变|狂变|微变|变了|一僵|一白|一青|煞白|惨白|发白|苍白|铁青|难看"
+        r"|阴晴不定|青一阵白一阵|变得(?:极为|十分|异常|无比|很|极其)?(?:难看|苍白|煞白|惨白|铁青))",
+        "fear",
+    ),
     (r"变了脸色|面如死灰|面无人色|冷汗|头皮发麻|双腿发软|腿一软|双膝一软", "fear"),
-    (r"两股战战|瘫(?:软|坐)在地|浑身冰凉|吓了一(?:大)?跳|吓得"
-     r"|(?:手|双手|身子|身体|双腿|嘴唇)(?:都|在|不停地|不住地)?(?:微微)?(?:发抖|颤抖|哆嗦)", "fear"),
+    (
+        r"两股战战|瘫(?:软|坐)在地|浑身冰凉|吓了一(?:大)?跳|吓得"
+        r"|(?:手|双手|身子|身体|双腿|嘴唇)(?:都|在|不停地|不住地)?(?:微微)?(?:发抖|颤抖|哆嗦)",
+        "fear",
+    ),
     # 后退须带"受惊"限定：单纯的"后退一步"多是招式身法，不算反应。
-    (r"连退|连连后退|踉跄(?:着)?(?:后退|倒退)|(?:吓|惊)得(?:连连)?(?:后退|倒退)"
-     r"|(?:后|倒)?退了(?:一|两|三|几|半|数)步|倒退(?:一|两|三|几|半|数)步", "fear"),
+    (
+        r"连退|连连后退|踉跄(?:着)?(?:后退|倒退)|(?:吓|惊)得(?:连连)?(?:后退|倒退)"
+        r"|(?:后|倒)?退了(?:一|两|三|几|半|数)步|倒退(?:一|两|三|几|半|数)步",
+        "fear",
+    ),
     (r"浑身(?:发抖|颤抖|一颤|发颤)|惊恐|恐惧|畏惧", "fear"),
     (r"(?:咽|吞)了(?:一)?口唾沫", "fear"),
     # 服 / 跪 / 改口。"跪"须带结果（排除"跪坐"等姿态描写）；拱手/抱拳/躬身/行礼是
     # 日常礼节，只有接认输/赔罪/求饶等才算服软。
     (r"跪(?:下|倒|地|伏|拜|了|在地)", "submission"),
     (r"(?:拱手|抱拳|躬身|行礼)(?:认输|赔罪|告罪|求饶|致歉|认错|请罪)", "submission"),
-    (r"(?:低|垂)下(?:了)?头|赔笑|赔罪|道歉|认输|心服口服|(?<![说制征降克])服了|改口",
-     "submission"),
+    (r"(?:低|垂)下(?:了)?头|赔笑|赔罪|道歉|认输|心服口服|(?<![说制征降克])服了|改口", "submission"),
     # 敬畏 / 叫好
     (r"敬畏|肃然起敬|刮目相看|佩服|叹服|折服|崇拜|欢呼|喝彩|叫好|沸腾", "awe"),
     # 噤声
@@ -78,65 +93,124 @@ _ZH_CUES: tuple[tuple[str, str], ...] = (
 )
 
 _EN_CUES: tuple[tuple[str, str], ...] = (
-    (r"gasp(?:ed|s|ing)?|stunned|shocked|astonish(?:ed|ment)|aghast|dumbstruck|thunderstruck",
-     "shock"),
+    (
+        r"gasp(?:ed|s|ing)?|stunned|shocked|astonish(?:ed|ment)|aghast|dumbstruck|thunderstruck",
+        "shock",
+    ),
     (r"speechless|disbelief|(?:could|can)(?:\s*not|n['’]t)\s+believe", "shock"),
     (r"(?:jaws?|mouths?)\s+(?:dropped|fell open|hung open|fell slack)", "shock"),
     (r"eyes\s+(?:widened|went wide|bulged)", "shock"),
     (r"(?:face|expression|features)\s+(?:went|fell)\s+slack|slack-jawed", "shock"),
     (r"stiffened|went (?:rigid|stiff|still)|(?:breath|breathing)\s+(?:caught|hitched)", "shock"),
-    (r"(?:grin|smile|smirk|sneer)s?\s+(?:vanished|faded|froze|died|slipped|disappeared"
-     r"|fell away)", "shock"),
+    (
+        r"(?:grin|smile|smirk|sneer)s?\s+(?:vanished|faded|froze|died|slipped|disappeared"
+        r"|fell away)",
+        "shock",
+    ),
     (r"sputtered|spluttered|stammered|stuttered", "shock"),
     # 单独的 murmured 多是说话动词（"Elder Wang murmured, ..."），只认群像或带情绪的。
-    (r"(?<=crowd )murmured|(?<=onlookers )murmured|(?<=spectators )murmured"
-     r"|(?<=audience )murmured|murmured in (?:surprise|astonishment|disbelief|shock|awe)"
-     r"|whispers?\s+(?:broke out|spread|rippled|ran)"
-     r"|murmurs?\s+(?:ran|rippled|spread|broke out|rose)", "shock"),
+    (
+        r"(?<=crowd )murmured|(?<=onlookers )murmured|(?<=spectators )murmured"
+        r"|(?<=audience )murmured|murmured in (?:surprise|astonishment|disbelief|shock|awe)"
+        r"|whispers?\s+(?:broke out|spread|rippled|ran)"
+        r"|murmurs?\s+(?:ran|rippled|spread|broke out|rose)",
+        "shock",
+    ),
     # A bare "stared" is a stage direction; only a dumbstruck stare counts.
-    (r"froze|frozen in place|gaped|gawked|did a double take"
-     r"|star(?:ed|ing)\s+(?:dumbly|blankly|wide-eyed|open-mouthed"
-     r"|in (?:disbelief|shock|horror|astonishment))", "shock"),
-    (r"erupted (?:in(?:to)? )?(?:an )?(?:uproar|gasps|exclamations)|(?:in|into) an uproar", "shock"),
+    (
+        r"froze|frozen in place|gaped|gawked|did a double take"
+        r"|star(?:ed|ing)\s+(?:dumbly|blankly|wide-eyed|open-mouthed"
+        r"|in (?:disbelief|shock|horror|astonishment))",
+        "shock",
+    ),
+    (
+        r"erupted (?:in(?:to)? )?(?:an )?(?:uproar|gasps|exclamations)|(?:in|into) an uproar",
+        "shock",
+    ),
     (r"(?:went|turned|grew)\s+(?:pale|white|ashen|gr[ae]y|bloodless)|paled|blanched|ashen", "fear"),
     (r"flinch(?:ed|es)?|trembl(?:ed|ing)|shudder(?:ed|ing)|recoiled", "fear"),
     (r"(?:colou?r|blood)\s+drain(?:ed|ing|s)?\s+from|drained of colou?r", "fear"),
     (r"(?:hands?|fingers|knees|legs)\s+(?:shook|were shaking|began to shake|went weak)", "fear"),
-    (r"swallowed (?:nervously|dryly|thickly|convulsively)"
-     r"|took an? (?:involuntary|half|hasty|startled|nervous|unsteady) step back(?:ward)?", "fear"),
+    (
+        r"swallowed (?:nervously|dryly|thickly|convulsively)"
+        r"|took an? (?:involuntary|half|hasty|startled|nervous|unsteady) step back(?:ward)?",
+        "fear",
+    ),
     # Stepping back is often just footwork; it needs a scared qualifier.
-    (r"backed away|stumbled back(?:ward)?|staggered back(?:ward)?|swallowed hard|cold sweat"
-     r"|(?:stepped|took a step) back (?:involuntarily|in (?:fear|shock|alarm|horror))", "fear"),
+    (
+        r"backed away|stumbled back(?:ward)?|staggered back(?:ward)?|swallowed hard|cold sweat"
+        r"|(?:stepped|took a step) back (?:involuntarily|in (?:fear|shock|alarm|horror))",
+        "fear",
+    ),
     (r"broke (?:out )?in(?:to)? a (?:cold )?sweat", "fear"),
     (r"knelt|kneel(?:s|ing)?|(?:dropped|fell|sank) to (?:his|her|their|one) knees?", "submission"),
     # A polite bow is etiquette: only a bowed head or a bow of defeat counts.
-    (r"bowed (?:his|her|their) heads?"
-     r"|bow(?:ed|ing) (?:low|deeply|apologetically|in (?:defeat|submission|apology))"
-     r"|lowered (?:his|her|their) (?:heads?|eyes|gaze)", "submission"),
+    (
+        r"bowed (?:his|her|their) heads?"
+        r"|bow(?:ed|ing) (?:low|deeply|apologetically|in (?:defeat|submission|apology))"
+        r"|lowered (?:his|her|their) (?:heads?|eyes|gaze)",
+        "submission",
+    ),
     (r"apologi[sz](?:ed|es|ing)|conceded|yielded", "submission"),
     (r"in awe|awed|awestruck|reverence", "awe"),
-    (r"cheered|cheers (?:erupted|rang out|went up)|erupted (?:in(?:to)? )?(?:cheers|applause)"
-     r"|applaud(?:ed)?|applause", "awe"),
-    (r"fell silent|went silent|(?:fell|went) quiet|(?:fell|went|grew) hushed|a hush fell"
-     r"|silence fell", "silence"),
+    (
+        r"cheered|cheers (?:erupted|rang out|went up)|erupted (?:in(?:to)? )?(?:cheers|applause)"
+        r"|applaud(?:ed)?|applause",
+        "awe",
+    ),
+    (
+        r"fell silent|went silent|(?:fell|went) quiet|(?:fell|went|grew) hushed|a hush fell"
+        r"|silence fell",
+        "silence",
+    ),
     (r"a murmur (?:ran|spread|rippled)", "silence"),
-    (r"regret(?:ted|ting|s)?|took back (?:his|her|their) words|changed (?:his|her|their) tune"
-     r"|retracted", "regret"),
-    (r"gritted (?:his|her|their) teeth|clenched (?:his|her|their) (?:jaw|fists?)"
-     r"|(?:face|expression) darkened|scowled|glared", "resentment"),
-    (r"jaws?\s+(?:tightened|clenched|set)|eyes\s+narrowed|narrowed (?:his|her|their) eyes",
-     "resentment"),
+    (
+        r"regret(?:ted|ting|s)?|took back (?:his|her|their) words|changed (?:his|her|their) tune"
+        r"|retracted",
+        "regret",
+    ),
+    (
+        r"gritted (?:his|her|their) teeth|clenched (?:his|her|their) (?:jaw|fists?)"
+        r"|(?:face|expression) darkened|scowled|glared",
+        "resentment",
+    ),
+    (
+        r"jaws?\s+(?:tightened|clenched|set)|eyes\s+narrowed|narrowed (?:his|her|their) eyes",
+        "resentment",
+    ),
 )
 
 # 通用群像反应者（不需要在 witnesses 里点名）。
 CROWD_REACTORS_ZH: tuple[str, ...] = (
-    "在场众人", "围观众人", "众人", "全场", "满场", "围观者", "围观的人", "所有人",
-    "其他人", "人群", "众弟子", "众长老", "四座", "满堂",
+    "在场众人",
+    "围观众人",
+    "众人",
+    "全场",
+    "满场",
+    "围观者",
+    "围观的人",
+    "所有人",
+    "其他人",
+    "人群",
+    "众弟子",
+    "众长老",
+    "四座",
+    "满堂",
 )
 CROWD_REACTORS_EN: tuple[str, ...] = (
-    "everyone", "everybody", "the crowd", "the hall", "the room", "the onlookers",
-    "the spectators", "the audience", "the courtyard", "the whole hall", "the whole room",
-    "onlookers", "spectators",
+    "everyone",
+    "everybody",
+    "the crowd",
+    "the hall",
+    "the room",
+    "the onlookers",
+    "the spectators",
+    "the audience",
+    "the courtyard",
+    "the whole hall",
+    "the whole room",
+    "onlookers",
+    "spectators",
 )
 _CROWD_SET = frozenset(CROWD_REACTORS_ZH) | frozenset(CROWD_REACTORS_EN)
 
@@ -187,11 +261,38 @@ _CJK_RE = re.compile(r"[\u3400-\u9fff]")
 _LATIN_RE = re.compile(r"[A-Za-z]")
 _PAREN_RE = re.compile(r"[（(][^）)]*[）)]")
 _QUOTE_PAIRS = {"“": "”", "「": "」", "『": "』", '"': '"'}
-_EN_TITLES = frozenset({
-    "elder", "lord", "lady", "master", "sir", "mr", "mrs", "ms", "miss", "dr", "doctor",
-    "captain", "king", "queen", "prince", "princess", "young", "old", "brother", "sister",
-    "uncle", "aunt", "grand", "great", "saint", "senior", "junior", "the",
-})
+_EN_TITLES = frozenset(
+    {
+        "elder",
+        "lord",
+        "lady",
+        "master",
+        "sir",
+        "mr",
+        "mrs",
+        "ms",
+        "miss",
+        "dr",
+        "doctor",
+        "captain",
+        "king",
+        "queen",
+        "prince",
+        "princess",
+        "young",
+        "old",
+        "brother",
+        "sister",
+        "uncle",
+        "aunt",
+        "grand",
+        "great",
+        "saint",
+        "senior",
+        "junior",
+        "the",
+    }
+)
 
 _ZH_CUE_RES = tuple((re.compile(p), a) for p, a in _ZH_CUES)
 _EN_CUE_RES = tuple(
@@ -209,7 +310,7 @@ def is_crowd_reactor(name: str) -> bool:
     return value in _CROWD_SET or value.lower() in _CROWD_SET
 
 
-def is_english(language: Optional[str]) -> bool:
+def is_english(language: str | None) -> bool:
     return str(language or "").strip().lower().replace("_", "-").startswith("en")
 
 
@@ -225,12 +326,13 @@ def infer_language(text: str) -> str:
 
 # ── 纯函数检测器 ─────────────────────────────────────────────────────────────
 
+
 @dataclass(frozen=True)
 class _Hit:
     start: int
     end: int
-    label: str          # 反应者标签（witness 原名 / 群像词）或 cue 原文
-    kind: str           # protagonist | witness | crowd | cue
+    label: str  # 反应者标签（witness 原名 / 群像词）或 cue 原文
+    kind: str  # protagonist | witness | crowd | cue
     attitude: str = ""
 
 
@@ -245,14 +347,14 @@ class _Sentence:
 def _quote_mask(text: str) -> bytearray:
     """Mark quoted speech (“…” 「…」 『…』 "…"); an unclosed quote ends at the line."""
     mask = bytearray(len(text))
-    closer: Optional[str] = None
+    closer: str | None = None
     opened = 0
     for idx, char in enumerate(text):
         if closer is None:
             if char in _QUOTE_PAIRS:
                 closer, opened = _QUOTE_PAIRS[char], idx
         elif char == closer or char == "\n":
-            mask[opened:idx + 1] = b"\x01" * (idx + 1 - opened)
+            mask[opened : idx + 1] = b"\x01" * (idx + 1 - opened)
             closer = None
     if closer is not None:
         mask[opened:] = b"\x01" * (len(text) - opened)
@@ -340,7 +442,7 @@ def _find_mentions(
 
 def _negated(text: str, pos: int, en: bool) -> bool:
     """A negator right before the cue, inside the same clause ("没有丝毫震惊" / "did not flinch")."""
-    window = _NEGATION_WINDOW_SPLIT_RE.split(text[max(0, pos - (24 if en else 8)):pos])[-1]
+    window = _NEGATION_WINDOW_SPLIT_RE.split(text[max(0, pos - (24 if en else 8)) : pos])[-1]
     if en:
         return bool(_EN_NEGATED_RE.search(window))
     return not _ZH_DOUBLE_NEGATION_RE.search(window) and bool(_ZH_NEGATED_RE.search(window))
@@ -348,7 +450,7 @@ def _negated(text: str, pos: int, en: bool) -> bool:
 
 def _find_cues(text: str, mask: bytearray, en: bool) -> list[_Hit]:
     hits: list[_Hit] = []
-    for pattern, attitude in (_EN_CUE_RES if en else _ZH_CUE_RES):
+    for pattern, attitude in _EN_CUE_RES if en else _ZH_CUE_RES:
         for match in pattern.finditer(text):
             if not mask[match.start()]:
                 hits.append(_Hit(match.start(), match.end(), match.group(0), "cue", attitude))
@@ -356,11 +458,13 @@ def _find_cues(text: str, mask: bytearray, en: bool) -> list[_Hit]:
 
 
 def _coordinated(text: str, left: _Hit, right: _Hit, en: bool) -> bool:
-    gap = text[left.end:right.start]
+    gap = text[left.end : right.start]
     return bool((_EN_COORD_RE if en else _ZH_COORD_RE).fullmatch(gap))
 
 
-def _group_around(text: str, mentions: list[_Hit], idx: int, en: bool, *, forward: bool) -> list[_Hit]:
+def _group_around(
+    text: str, mentions: list[_Hit], idx: int, en: bool, *, forward: bool
+) -> list[_Hit]:
     """Coordinated mentions ("王长老、赵师兄" / "Wang and Li") starting/ending at ``idx``."""
     group = [mentions[idx]]
     step = 1 if forward else -1
@@ -391,7 +495,10 @@ def _clause_of(sentence: _Sentence, pos: int) -> tuple[int, int]:
 
 
 def _subject_of(
-    text: str, mentions: list[_Hit], sentence: _Sentence, en: bool,
+    text: str,
+    mentions: list[_Hit],
+    sentence: _Sentence,
+    en: bool,
 ) -> list[_Hit]:
     """Subject group of a sentence whose first mention opens its clause; [] otherwise."""
     if not mentions:
@@ -432,7 +539,7 @@ def _attribute(
             return [], 0.0, clause
         group = _group_around(text, before, others[-1], en, forward=False)
         lead_start = max((m.end for m in before if m.end <= group[0].start), default=clause[0])
-        lead = text[lead_start:group[0].start].strip()
+        lead = text[lead_start : group[0].start].strip()
         if (_EN_DIRECTION_RE if en else _ZH_DIRECTION_RE).search(lead):
             return [], 0.0, clause
         return _non_protagonist(group), 0.7, clause
@@ -441,10 +548,12 @@ def _attribute(
     #    群像在 cue 之后："A murmur ran through the crowd" / "惊呼声响彻全场"。
     after = [m for m in in_clause if m.start >= cue.end]
     if after:
-        gap = text[cue.end:after[0].start].strip()
+        gap = text[cue.end : after[0].start].strip()
         if (en and gap == "") or (not en and gap == "的"):
             return _non_protagonist([after[0]]), 0.8, clause
-        if after[0].kind == "crowd" and (_EN_CROWD_GAP_RE if en else _ZH_CROWD_GAP_RE).fullmatch(gap):
+        if after[0].kind == "crowd" and (_EN_CROWD_GAP_RE if en else _ZH_CROWD_GAP_RE).fullmatch(
+            gap
+        ):
             return [after[0]], 0.7, clause
 
     # C. "对方面如死灰"：对手指代只会指向非主角——本句 cue 前、否则同段前两句里最近的一个。
@@ -458,7 +567,7 @@ def _attribute(
         return [], 0.0, clause
 
     # D. 承前省略主语："王长老看着林凡，脸色大变"。
-    for prev_clause in reversed(sentence.clauses[:sentence.clauses.index(clause)]):
+    for prev_clause in reversed(sentence.clauses[: sentence.clauses.index(clause)]):
         prev_mentions = [
             m for m in sentence_mentions if prev_clause[0] <= m.start and m.end <= prev_clause[1]
         ]
@@ -492,11 +601,11 @@ def detect_reactions(
     draft_text: str,
     witnesses: Sequence[str],
     *,
-    language: Optional[str] = None,
+    language: str | None = None,
     protagonist_names: Sequence[str] = (),
-    aliases: Optional[Mapping[str, Sequence[str]]] = None,
-    beat_seq: Optional[int] = None,
-    target: Optional[str] = None,
+    aliases: Mapping[str, Sequence[str]] | None = None,
+    beat_seq: int | None = None,
+    target: str | None = None,
     max_per_reactor: int = 3,
     max_total: int = 30,
 ) -> list[ReactionEvidence]:
@@ -533,7 +642,7 @@ def detect_reactions(
             if _usable_name(name) and name not in seen:
                 seen.add(name)
                 surfaces.append((name, label, "witness"))
-    for term in (CROWD_REACTORS_EN if en else CROWD_REACTORS_ZH):
+    for term in CROWD_REACTORS_EN if en else CROWD_REACTORS_ZH:
         if term not in seen:
             surfaces.append((term, term, "crowd"))
 
@@ -557,7 +666,12 @@ def detect_reactions(
         credited: set[str] = set()
         for cue in cues_by_sentence[idx]:
             reactors, confidence, clause = _attribute(
-                text, cue, sentence, mentions.get(idx, []), history, en,
+                text,
+                cue,
+                sentence,
+                mentions.get(idx, []),
+                history,
+                en,
             )
             for reactor in reactors:
                 label = reactor.label
@@ -569,23 +683,31 @@ def detect_reactions(
                 if end - start > _MAX_EVIDENCE_CHARS:
                     anchor = reactor.start if start <= reactor.start < end else clause[0]
                     start, end = min(anchor, clause[0]), clause[1]
-                out.append(ReactionEvidence(
-                    reactor=label,
-                    target=target or None,
-                    reaction=cue.label,
-                    attitude_shift=cue.attitude or None,
-                    beat_seq=beat_seq if beat_seq and beat_seq >= 1 else None,
-                    evidence_spans=[EvidenceSpan(
-                        start_char=start, end_char=end, text=text[start:end], label="reaction",
-                    )],
-                    confidence=confidence,
-                ))
+                out.append(
+                    ReactionEvidence(
+                        reactor=label,
+                        target=target or None,
+                        reaction=cue.label,
+                        attitude_shift=cue.attitude or None,
+                        beat_seq=beat_seq if beat_seq and beat_seq >= 1 else None,
+                        evidence_spans=[
+                            EvidenceSpan(
+                                start_char=start,
+                                end_char=end,
+                                text=text[start:end],
+                                label="reaction",
+                            )
+                        ],
+                        confidence=confidence,
+                    )
+                )
                 if len(out) >= max_total:
                     return out
     return out
 
 
 # ── 契约 / beats 辅助 ────────────────────────────────────────────────────────
+
 
 @dataclass(frozen=True)
 class PayoffBeat:
@@ -599,9 +721,21 @@ class PayoffBeat:
 # 本拍文字写明"要有人看着"的爽点（打脸/羞辱/当众…，与 payoff_binding 的在场者要求同口径）。
 # 未点名在场者、也不属于此类的爽点（闭关突破、独自获宝）本章可能本就无人在场。
 _AUDIENCE_WORDS: tuple[str, ...] = (
-    "打脸", "羞辱", "当众", "众目睽睽", "众人面前", "face_slap", "face-slap", "face slap",
-    "humiliat", "comeuppance", "turn the tables", "turns the tables", "in public",
-    "publicly", "in front of",
+    "打脸",
+    "羞辱",
+    "当众",
+    "众目睽睽",
+    "众人面前",
+    "face_slap",
+    "face-slap",
+    "face slap",
+    "humiliat",
+    "comeuppance",
+    "turn the tables",
+    "turns the tables",
+    "in public",
+    "publicly",
+    "in front of",
 )
 
 
@@ -631,12 +765,14 @@ def payoff_beats(beats: Any) -> list[PayoffBeat]:
             seq = int(beat.get("seq") or index)
         except (TypeError, ValueError):
             seq = index
-        out.append(PayoffBeat(
-            seq=max(1, seq),
-            summary=str(beat.get("summary") or "").strip(),
-            witnesses=tuple(_witness_list(beat.get("witnesses"))),
-            audience=_needs_audience(beat),
-        ))
+        out.append(
+            PayoffBeat(
+                seq=max(1, seq),
+                summary=str(beat.get("summary") or "").strip(),
+                witnesses=tuple(_witness_list(beat.get("witnesses"))),
+                audience=_needs_audience(beat),
+            )
+        )
     return out
 
 
@@ -680,9 +816,9 @@ def detect_for_payoff_beats(
     draft_text: str,
     beats: Sequence[PayoffBeat],
     *,
-    language: Optional[str],
+    language: str | None,
     protagonist_names: Sequence[str] = (),
-    aliases: Optional[Mapping[str, Sequence[str]]] = None,
+    aliases: Mapping[str, Sequence[str]] | None = None,
 ) -> list[ReactionEvidence]:
     """Run the detector once with every payoff witness and bind each hit to a beat.
 
@@ -693,8 +829,11 @@ def detect_for_payoff_beats(
         return []
     protagonist = {_clean_name(n) for n in protagonist_names}
     found = detect_reactions(
-        draft_text, _union_witnesses(beats, protagonist), language=language,
-        protagonist_names=protagonist_names, aliases=aliases,
+        draft_text,
+        _union_witnesses(beats, protagonist),
+        language=language,
+        protagonist_names=protagonist_names,
+        aliases=aliases,
     )
     if not found:
         return []
@@ -710,14 +849,19 @@ def detect_for_payoff_beats(
         position = reaction.evidence_spans[0].start_char if reaction.evidence_spans else 0
         positioned = [b for b in owners if b.seq in anchors and anchors[b.seq] <= position]
         chosen = max(positioned, key=lambda b: anchors[b.seq]) if positioned else owners[0]
-        out.append(reaction.model_copy(update={
-            "beat_seq": chosen.seq,
-            "target": chosen.summary[:120] or None,
-        }))
+        out.append(
+            reaction.model_copy(
+                update={
+                    "beat_seq": chosen.seq,
+                    "target": chosen.summary[:120] or None,
+                }
+            )
+        )
     return out
 
 
 # ── 配置 ──────────────────────────────────────────────────────────────────────
+
 
 @dataclass(frozen=True)
 class _Settings:
@@ -749,10 +893,10 @@ def _settings(source: Any) -> _Settings:
     enabled = values.get("enabled")
     return _Settings(
         enabled=default.enabled if enabled is None else bool(enabled),
-        window=_bounded(values.get("reaction_window_chapters"),
-                        default.reaction_window_chapters, 0, 10),
-        info_gaps=_bounded(values.get("info_gap_suggestions"),
-                           default.info_gap_suggestions, 0, 10),
+        window=_bounded(
+            values.get("reaction_window_chapters"), default.reaction_window_chapters, 0, 10
+        ),
+        info_gaps=_bounded(values.get("info_gap_suggestions"), default.info_gap_suggestions, 0, 10),
     )
 
 
@@ -777,6 +921,7 @@ def _ctx_settings(workspace: Mapping[str, Any], extra: Any) -> _Settings:
 
 # ── 数据库读取（全部只读、容忍老库）────────────────────────────────────────────
 
+
 def _query(conn: Any, sql: str, params: Sequence[Any] = ()) -> list[Any]:
     if conn is None:
         return []
@@ -787,15 +932,22 @@ def _query(conn: Any, sql: str, params: Sequence[Any] = ()) -> list[Any]:
 
 
 def _entity_names(conn: Any, entity_id: str) -> list[str]:
-    names = [str(r[0]) for r in _query(conn, "SELECT canonical_name FROM entities WHERE id=?",
-                                       (entity_id,))]
-    names += [str(r[0]) for r in _query(
-        conn, "SELECT alias FROM entity_aliases WHERE entity_id=? ORDER BY alias", (entity_id,),
-    )]
+    names = [
+        str(r[0])
+        for r in _query(conn, "SELECT canonical_name FROM entities WHERE id=?", (entity_id,))
+    ]
+    names += [
+        str(r[0])
+        for r in _query(
+            conn,
+            "SELECT alias FROM entity_aliases WHERE entity_id=? ORDER BY alias",
+            (entity_id,),
+        )
+    ]
     return [n for n in dict.fromkeys(_clean_name(n) for n in names) if _usable_name(n)]
 
 
-def _resolve_entity_id(conn: Any, name: str) -> Optional[str]:
+def _resolve_entity_id(conn: Any, name: str) -> str | None:
     name = _clean_name(name)
     if not name:
         return None
@@ -824,7 +976,7 @@ def _looks_like_name(text: str) -> bool:
 
 @dataclass(frozen=True)
 class Protagonist:
-    entity_id: Optional[str] = None
+    entity_id: str | None = None
     names: tuple[str, ...] = ()
 
 
@@ -836,6 +988,7 @@ def _once(fn: Callable[[], Any]) -> Callable[[], Any]:
         if not cache:
             cache.append(fn())
         return cache[0]
+
     return get
 
 
@@ -843,7 +996,7 @@ def resolve_protagonist(conn: Any, chapter: int) -> Protagonist:
     """``meta_kv['protagonist']`` (free-text setting → named character), else the POV card."""
     meta_rows = _query(conn, "SELECT value FROM meta_kv WHERE key='protagonist'")
     meta = str(meta_rows[0][0] or "").strip() if meta_rows else ""
-    entity_id: Optional[str] = None
+    entity_id: str | None = None
     if meta:
         candidates: list[tuple[int, int, str]] = []
         for row in _query(
@@ -869,7 +1022,9 @@ def resolve_protagonist(conn: Any, chapter: int) -> Protagonist:
 
 
 def _drop_protagonist(
-    conn: Any, witnesses: Sequence[str], protagonist: Protagonist,
+    conn: Any,
+    witnesses: Sequence[str],
+    protagonist: Protagonist,
 ) -> tuple[list[str], dict[str, list[str]]]:
     """Remove witnesses that are the protagonist; collect entity aliases for the rest."""
     kept: list[str] = []
@@ -896,7 +1051,9 @@ def _is_protagonist(conn: Any, name: str, protagonist: Protagonist) -> bool:
 
 
 def _visible_reactors(
-    conn: Any, reactions: Iterable[Any], protagonist: Protagonist,
+    conn: Any,
+    reactions: Iterable[Any],
+    protagonist: Protagonist,
 ) -> list[str]:
     """Reactors of stored/detected reactions minus the protagonist.
 
@@ -914,24 +1071,30 @@ def _visible_reactors(
 
 def _restrict(beats: Sequence[PayoffBeat], kept: Sequence[str]) -> list[PayoffBeat]:
     allowed = set(kept)
-    return [PayoffBeat(b.seq, b.summary, tuple(w for w in b.witnesses if w in allowed),
-                       b.audience)
-            for b in beats]
+    return [
+        PayoffBeat(b.seq, b.summary, tuple(w for w in b.witnesses if w in allowed), b.audience)
+        for b in beats
+    ]
 
 
 def _stored_contract_beats(conn: Any, chapter: int) -> list[dict[str, Any]]:
-    rows = _query(conn, "SELECT current_plan_version_id FROM chapter_cards WHERE chapter=?", (chapter,))
+    rows = _query(
+        conn, "SELECT current_plan_version_id FROM chapter_cards WHERE chapter=?", (chapter,)
+    )
     version_id = rows[0][0] if rows else None
     tails: list[tuple[str, tuple[Any, ...]]] = []
     if version_id:
-        tails.append(("FROM chapter_plan_version_beats WHERE plan_version_id=? ORDER BY seq",
-                      (version_id,)))
+        tails.append(
+            ("FROM chapter_plan_version_beats WHERE plan_version_id=? ORDER BY seq", (version_id,))
+        )
     tails.append(("FROM beats WHERE chapter=? AND status<>'dropped' ORDER BY seq", (chapter,)))
     for tail, params in tails:
         result = _query(conn, f"SELECT seq, beat_type, summary, witnesses_json {tail}", params)
-        if not result:   # 无数据，或 v22 前老库没有 witnesses_json 列
-            result = [(*row, None) for row in _query(conn, f"SELECT seq, beat_type, summary {tail}",
-                                                     params)]
+        if not result:  # 无数据，或 v22 前老库没有 witnesses_json 列
+            result = [
+                (*row, None)
+                for row in _query(conn, f"SELECT seq, beat_type, summary {tail}", params)
+            ]
         if result:
             beats = []
             for row in result:
@@ -939,13 +1102,14 @@ def _stored_contract_beats(conn: Any, chapter: int) -> list[dict[str, Any]]:
                     witnesses = json.loads(row[3]) if row[3] else []
                 except (TypeError, ValueError):
                     witnesses = []
-                beats.append({"seq": row[0], "beat_type": row[1], "summary": row[2],
-                              "witnesses": witnesses})
+                beats.append(
+                    {"seq": row[0], "beat_type": row[1], "summary": row[2], "witnesses": witnesses}
+                )
             return beats
     return []
 
 
-def _stored_reactions(conn: Any, chapter: int) -> Optional[list[dict[str, Any]]]:
+def _stored_reactions(conn: Any, chapter: int) -> list[dict[str, Any]] | None:
     """Reactions in the chapter's current actuals; ``None`` when unknown (no v22 actuals)."""
     rows = _query(
         conn,
@@ -971,7 +1135,7 @@ def _reacted(reactors: Iterable[str], witnesses: Sequence[str]) -> bool:
     return bool(names)
 
 
-def _committed_text(conn: Any, chapter: int) -> Optional[str]:
+def _committed_text(conn: Any, chapter: int) -> str | None:
     """Committed prose of an earlier chapter (latest L0 revision); None when unreadable.
 
     In-memory databases have no project ``l0/`` directory, so they never read files.
@@ -1010,7 +1174,7 @@ def _pending_payoffs(
     chapter: int,
     window: int,
     protagonist: Callable[[], Protagonist],
-    language: Callable[[], Optional[str]] = lambda: None,
+    language: Callable[[], str | None] = lambda: None,
 ) -> list[_Obligation]:
     """Earlier payoff chapters (within the window) whose reactions are still missing.
 
@@ -1027,10 +1191,15 @@ def _pending_payoffs(
         return []
     first = max(1, chapter - window)
     stored = {q: _stored_reactions(conn, q) for q in range(first, chapter)}
-    texts: dict[int, Optional[str]] = {}
+    texts: dict[int, str | None] = {}
 
-    def seen(q: int, witnesses: Sequence[str], aliases: Mapping[str, Sequence[str]],
-             hero: Protagonist, accept: Callable[[list[str]], bool]) -> bool:
+    def seen(
+        q: int,
+        witnesses: Sequence[str],
+        aliases: Mapping[str, Sequence[str]],
+        hero: Protagonist,
+        accept: Callable[[list[str]], bool],
+    ) -> bool:
         """Stored actuals first; the committed text is read only when they don't suffice."""
         if accept(_visible_reactors(conn, stored.get(q) or [], hero)):
             return True
@@ -1039,14 +1208,22 @@ def _pending_payoffs(
         text = texts[q]
         if not text or not text.strip():
             return False
-        return accept([r.reactor for r in detect_reactions(
-            text, witnesses, language=language() or None,
-            protagonist_names=hero.names, aliases=aliases,
-        )])
+        return accept(
+            [
+                r.reactor
+                for r in detect_reactions(
+                    text,
+                    witnesses,
+                    language=language() or None,
+                    protagonist_names=hero.names,
+                    aliases=aliases,
+                )
+            ]
+        )
 
     out: list[_Obligation] = []
     for p in range(first, chapter):
-        if stored[p] is None:          # 无 v22 actuals：未知，不追究
+        if stored[p] is None:  # 无 v22 actuals：未知，不追究
             continue
         beats = payoff_beats(_stored_contract_beats(conn, p))
         if not beats:
@@ -1055,24 +1232,36 @@ def _pending_payoffs(
         witnesses, aliases = _drop_protagonist(conn, _union_witnesses(beats), hero)
         if seen(p, witnesses, aliases, hero, bool):
             continue
-        if any(seen(q, witnesses, aliases, hero, lambda rs: _reacted(rs, witnesses))
-               for q in range(p + 1, chapter)):
+        if any(
+            seen(q, witnesses, aliases, hero, lambda rs: _reacted(rs, witnesses))
+            for q in range(p + 1, chapter)
+        ):
             continue
-        out.append(_Obligation(
-            p, beats[0].summary, tuple(witnesses),
-            tuple((name, tuple(extra)) for name, extra in aliases.items()),
-        ))
+        out.append(
+            _Obligation(
+                p,
+                beats[0].summary,
+                tuple(witnesses),
+                tuple((name, tuple(extra)) for name, extra in aliases.items()),
+            )
+        )
     return out
 
 
 # ── 语言 ──────────────────────────────────────────────────────────────────────
 
+
 def _resolve_language(
-    workspace: Mapping[str, Any], extra: Any, conn: Any, draft_text: str,
+    workspace: Mapping[str, Any],
+    extra: Any,
+    conn: Any,
+    draft_text: str,
 ) -> str:
     """Writing profile (workspace/extra) → project meta → CJK heuristic on the draft."""
-    for profile in (workspace.get("writing_profile"),
-                    extra.get("writing_profile") if isinstance(extra, Mapping) else None):
+    for profile in (
+        workspace.get("writing_profile"),
+        extra.get("writing_profile") if isinstance(extra, Mapping) else None,
+    ):
         if isinstance(profile, Mapping):
             language = profile.get("content_language") or profile.get("language")
             if language:
@@ -1085,7 +1274,8 @@ def _resolve_language(
 
 # ── 文案 ──────────────────────────────────────────────────────────────────────
 
-def _names(names: Sequence[str], en: bool, *, sep: Optional[str] = None) -> str:
+
+def _names(names: Sequence[str], en: bool, *, sep: str | None = None) -> str:
     items = list(names)
     if sep is not None:
         return sep.join(items)
@@ -1117,54 +1307,86 @@ def _payoff_anchor(draft_text: str, beats: Sequence[PayoffBeat]) -> str:
 
 def _issue(detail: str, fix: str, category: str, span: str = "") -> dict[str, Any]:
     return {
-        "check": "payoff_reaction", "severity": "warn", "detail": detail, "span": span,
-        "fix": fix, "repair_scope": "local", "category": category,
+        "check": "payoff_reaction",
+        "severity": "warn",
+        "detail": detail,
+        "span": span,
+        "fix": fix,
+        "repair_scope": "local",
+        "category": category,
     }
 
 
 def _no_reaction_issue(
-    beats: Sequence[PayoffBeat], witnesses: Sequence[str], draft_text: str,
-    *, en: bool, window: int,
+    beats: Sequence[PayoffBeat],
+    witnesses: Sequence[str],
+    draft_text: str,
+    *,
+    en: bool,
+    window: int,
 ) -> dict[str, Any]:
     ref = _beat_ref(beats, en)
     if en:
-        who = (f"witnesses {_names(witnesses, en, sep='/')} show none" if witnesses
-               else "no witnesses are named and no onlookers react")
-        detail = (f"Payoff without a reaction: {ref} draws no visible reaction from anyone "
-                  f"but the protagonist ({who})")
+        who = (
+            f"witnesses {_names(witnesses, en, sep='/')} show none"
+            if witnesses
+            else "no witnesses are named and no onlookers react"
+        )
+        detail = (
+            f"Payoff without a reaction: {ref} draws no visible reaction from anyone "
+            f"but the protagonist ({who})"
+        )
         whom = _names(witnesses, en) if witnesses else "a rival or the onlookers"
-        fix = (f"Right after the payoff action, show {whom} reacting visibly (a changed "
-               "expression, stunned silence, a retraction, a shift in attitude), then a line or "
-               "two on what the win means")
+        fix = (
+            f"Right after the payoff action, show {whom} reacting visibly (a changed "
+            "expression, stunned silence, a retraction, a shift in attitude), then a line or "
+            "two on what the win means"
+        )
         if window:
             fix += "; or open the next chapter with that aftermath"
     else:
-        who = (f"在场者 {_names(witnesses, en, sep='/')} 没有可见反应" if witnesses
-               else "未点名在场者，围观众人也没有反应")
+        who = (
+            f"在场者 {_names(witnesses, en, sep='/')} 没有可见反应"
+            if witnesses
+            else "未点名在场者，围观众人也没有反应"
+        )
         detail = f"爽点无反应：{ref}之后没有任何非主角角色的可见反应（{who}）"
         whom = _names(witnesses, en) if witnesses else "对手或围观众人"
-        fix = (f"在爽点动作之后补写{whom}的可见反应（神色剧变、失语、改口、态度转变等），"
-               "再用一两句点明这次收获的分量")
+        fix = (
+            f"在爽点动作之后补写{whom}的可见反应（神色剧变、失语、改口、态度转变等），"
+            "再用一两句点明这次收获的分量"
+        )
         if window:
             fix += "；也可在下一章开头用余波补上"
     return _issue(detail, fix, "craft.payoff_no_reaction", _payoff_anchor(draft_text, beats))
 
 
 def _crowd_only_issue(
-    missing: Sequence[str], crowd: Sequence[ReactionEvidence], *, en: bool,
+    missing: Sequence[str],
+    crowd: Sequence[ReactionEvidence],
+    *,
+    en: bool,
 ) -> dict[str, Any]:
     crowd_names = list(dict.fromkeys(r.reactor for r in crowd))
     span = crowd[0].evidence_spans[0].text if crowd and crowd[0].evidence_spans else ""
     if en:
-        detail = (f"Only the crowd reacts to the payoff ({_names(crowd_names, en)}): the named "
-                  f"witnesses {_names(missing, en, sep='/')} show no visible reaction")
-        fix = (f"Give {_names(missing, en)} at least one concrete reaction (expression, gesture, "
-               "retraction or change in attitude) so the payoff lands on a specific character")
+        detail = (
+            f"Only the crowd reacts to the payoff ({_names(crowd_names, en)}): the named "
+            f"witnesses {_names(missing, en, sep='/')} show no visible reaction"
+        )
+        fix = (
+            f"Give {_names(missing, en)} at least one concrete reaction (expression, gesture, "
+            "retraction or change in attitude) so the payoff lands on a specific character"
+        )
     else:
-        detail = (f"爽点反应只有群像：已有{_names(crowd_names, en)}的反应，"
-                  f"但点名的在场者 {_names(missing, en, sep='/')} 没有可见反应")
-        fix = (f"给{_names(missing, en)}至少一处具体反应（表情、动作、改口或态度变化），"
-               "让“看对方怎么输”落到具体人物身上")
+        detail = (
+            f"爽点反应只有群像：已有{_names(crowd_names, en)}的反应，"
+            f"但点名的在场者 {_names(missing, en, sep='/')} 没有可见反应"
+        )
+        fix = (
+            f"给{_names(missing, en)}至少一处具体反应（表情、动作、改口或态度变化），"
+            "让“看对方怎么输”落到具体人物身上"
+        )
     return _issue(detail, fix, "craft.payoff_crowd_only", span)
 
 
@@ -1175,25 +1397,31 @@ def _deferred_issue(obligation: _Obligation, chapter: int, *, en: bool) -> dict[
     if en:
         lead = "The previous chapter's payoff" if p == chapter - 1 else f"Chapter {p}'s payoff"
         payoff = f"chapter {p}'s payoff “{summary}”" if summary else f"chapter {p}'s payoff"
-        whom = (f"witnesses {_names(witnesses, en, sep='/')}" if witnesses
-                else "the people present")
-        detail = (f"{lead} got no reaction; show its aftermath here: {whom} of {payoff} "
-                  "still have not reacted visibly")
+        whom = f"witnesses {_names(witnesses, en, sep='/')}" if witnesses else "the people present"
+        detail = (
+            f"{lead} got no reaction; show its aftermath here: {whom} of {payoff} "
+            "still have not reacted visibly"
+        )
         target = _names(witnesses, en) if witnesses else "the rivals or onlookers"
-        fix = (f"Open this chapter with the aftermath: show {target} reacting to chapter {p}'s "
-               "payoff (shock, a retraction, a shift in attitude) and what the gain has changed")
+        fix = (
+            f"Open this chapter with the aftermath: show {target} reacting to chapter {p}'s "
+            "payoff (shock, a retraction, a shift in attitude) and what the gain has changed"
+        )
     else:
         lead = "上一章" if p == chapter - 1 else f"第{p}章"
         payoff = f"第{p}章「{summary}」" if summary else f"第{p}章爽点"
         whom = f"在场者 {_names(witnesses, en, sep='/')}" if witnesses else "在场众人"
         detail = f"{lead}爽点缺少反应，本章应补上余波反应：{payoff}的{whom}至今没有可见反应"
         target = _names(witnesses, en) if witnesses else "对手或围观众人"
-        fix = (f"在本章开头用一段余波写出{target}对第{p}章那次爽点的反应（震惊、改口、态度转变），"
-               "并点明这次收获带来的变化")
+        fix = (
+            f"在本章开头用一段余波写出{target}对第{p}章那次爽点的反应（震惊、改口、态度转变），"
+            "并点明这次收获带来的变化"
+        )
     return _issue(detail, fix, "craft.payoff_reaction_deferred")
 
 
 # ── 扩展点：craft_checks ─────────────────────────────────────────────────────
+
 
 def craft_checks(ctx: Any) -> list[dict]:
     """爽点无反应 / 只有群像 / 上一章欠余波 —— 全部 warn、只读、确定性。"""
@@ -1225,8 +1453,11 @@ def craft_checks(ctx: Any) -> list[dict]:
         witnesses, aliases = _drop_protagonist(conn, _union_witnesses(beats), protagonist)
         beats = _restrict(beats, witnesses)
         reactions = detect_for_payoff_beats(
-            draft_text, beats, language=language,
-            protagonist_names=protagonist.names, aliases=aliases,
+            draft_text,
+            beats,
+            language=language,
+            protagonist_names=protagonist.names,
+            aliases=aliases,
         )
         if not reactions:
             # 未点名在场者、也不是打脸/当众类的独处爽点（闭关突破、独自获宝）：本章可能
@@ -1234,16 +1465,20 @@ def craft_checks(ctx: Any) -> list[dict]:
             # 窗口内追究，不在本章立刻告警；窗口为 0 时没有后续规则，照常告警。
             solo = not witnesses and not any(b.audience for b in beats)
             if not (solo and settings.window > 0):
-                issues.append(_no_reaction_issue(beats, witnesses, draft_text, en=en,
-                                                 window=settings.window))
+                issues.append(
+                    _no_reaction_issue(beats, witnesses, draft_text, en=en, window=settings.window)
+                )
         elif witnesses and not {r.reactor for r in reactions} & set(witnesses):
             crowd = [r for r in reactions if is_crowd_reactor(r.reactor)]
             issues.append(_crowd_only_issue(witnesses, crowd, en=en))
 
     for item in pending:
         found = detect_reactions(
-            draft_text, item.witnesses, language=language,
-            protagonist_names=protagonist.names, aliases=item.alias_map(),
+            draft_text,
+            item.witnesses,
+            language=language,
+            protagonist_names=protagonist.names,
+            aliases=item.alias_map(),
         )
         if not _reacted((r.reactor for r in found), item.witnesses):
             issues.append(_deferred_issue(item, chapter, en=en))
@@ -1252,7 +1487,8 @@ def craft_checks(ctx: Any) -> list[dict]:
 
 # ── 扩展点：enrich_actuals ───────────────────────────────────────────────────
 
-def _context_language(context: Mapping[str, Any]) -> Optional[str]:
+
+def _context_language(context: Mapping[str, Any]) -> str | None:
     contract = context.get("current_contract")
     for source in (context, contract if isinstance(contract, Mapping) else {}):
         for key in ("content_language", "language"):
@@ -1279,7 +1515,8 @@ def enrich_actuals(actuals: Any, draft_text: str, plan_context: Any) -> None:
     existing = list(getattr(actuals, "reactions", None) or [])
     seen = {
         (r.reactor, r.evidence_spans[0].start_char, r.evidence_spans[0].end_char)
-        for r in existing if r.evidence_spans
+        for r in existing
+        if r.evidence_spans
     }
     for reaction in detect_for_payoff_beats(draft_text, beats, language=language):
         span = reaction.evidence_spans[0]
@@ -1306,7 +1543,7 @@ def _info_gap_targets(conn: Any, workspace: Mapping[str, Any], protagonist_id: s
             entity_id = _resolve_entity_id(conn, str(name))
             if entity_id and entity_id not in ids:
                 ids.append(entity_id)
-    if not ids:   # 无契约名单，或名单里的写法一个都对不上实体/别名 → 用召回的活跃角色
+    if not ids:  # 无契约名单，或名单里的写法一个都对不上实体/别名 → 用召回的活跃角色
         recall = workspace.get("recall_pack")
         for row in (getattr(recall, "entities", None) or [])[:20]:
             if not isinstance(row, Mapping):
@@ -1339,7 +1576,12 @@ def _forbidden_texts(workspace: Mapping[str, Any]) -> list[str]:
 
 
 def info_gap_opportunities(
-    conn: Any, chapter: int, workspace: Mapping[str, Any], *, protagonist: Protagonist, limit: int,
+    conn: Any,
+    chapter: int,
+    workspace: Mapping[str, Any],
+    *,
+    protagonist: Protagonist,
+    limit: int,
 ) -> list[dict[str, Any]]:
     """Secrets the protagonist knows while someone in this chapter does not (as of N-1).
 
@@ -1356,7 +1598,7 @@ def info_gap_opportunities(
     as_of = chapter - 1
     knowers = [protagonist.entity_id, *targets]
     marks = ",".join("?" for _ in knowers)
-    latest: dict[tuple[str, str], tuple[str, int, Optional[str]]] = {}
+    latest: dict[tuple[str, str], tuple[str, int, str | None]] = {}
     for row in _query(
         conn,
         "SELECT knower_entity_id, secret_key, knowledge_state, learned_chapter, secrecy_level"
@@ -1366,7 +1608,8 @@ def info_gap_opportunities(
     ):
         latest[(str(row[0]), str(row[1]))] = (str(row[2]), int(row[3]), row[4])
     public = {
-        str(row[0]) for row in _query(
+        str(row[0])
+        for row in _query(
             conn,
             "SELECT DISTINCT secret_key FROM knowledge_edges WHERE"
             " (public_from_chapter IS NOT NULL AND public_from_chapter<=?)"
@@ -1385,11 +1628,21 @@ def info_gap_opportunities(
             target_state = latest.get((target, secret))
             if not target_state or target_state[0] not in ("unaware", "misinformed"):
                 continue
-            group = groups.setdefault((secret, target_state[0]), {
-                "secret": secret, "state": target_state[0], "target_ids": [],
-                "rank": (-_SECRECY_RANK.get(secrecy or "", 1),
-                         0 if target_state[0] == "misinformed" else 1, learned, order, secret),
-            })
+            group = groups.setdefault(
+                (secret, target_state[0]),
+                {
+                    "secret": secret,
+                    "state": target_state[0],
+                    "target_ids": [],
+                    "rank": (
+                        -_SECRECY_RANK.get(secrecy or "", 1),
+                        0 if target_state[0] == "misinformed" else 1,
+                        learned,
+                        order,
+                        secret,
+                    ),
+                },
+            )
             group["target_ids"].append(target)
     out: list[dict[str, Any]] = []
     for group in sorted(groups.values(), key=lambda g: g["rank"])[:limit]:
@@ -1408,11 +1661,15 @@ def _info_gap_line(gap: Mapping[str, Any], en: bool) -> str:
     if en:
         if gap["state"] == "misinformed":
             verb = "are" if len(targets) > 1 else "is"
-            return (f"- Information-gap opportunity: {who} {verb} still mistaken about “{secret}” "
-                    "(the protagonist knows the truth) — consider a public reveal or comeuppance")
+            return (
+                f"- Information-gap opportunity: {who} {verb} still mistaken about “{secret}” "
+                "(the protagonist knows the truth) — consider a public reveal or comeuppance"
+            )
         verb = "do" if len(targets) > 1 else "does"
-        return (f"- Information-gap opportunity: {who} still {verb} not know “{secret}” "
-                "(the protagonist does) — consider a public reveal or comeuppance")
+        return (
+            f"- Information-gap opportunity: {who} still {verb} not know “{secret}” "
+            "(the protagonist does) — consider a public reveal or comeuppance"
+        )
     if gap["state"] == "misinformed":
         return f"- 信息差机会：{who} 对「{secret}」仍有误判（主角已知真相）——可安排当众揭晓/打脸"
     return f"- 信息差机会：{who} 还不知道「{secret}」（主角已知）——可安排当众揭晓/打脸"
@@ -1424,9 +1681,12 @@ def _payoff_brief_lines(beats: Sequence[PayoffBeat], en: bool) -> list[str]:
         summary = beat.summary[:60]
         if en:
             ref = f"Beat {beat.seq} “{summary}”" if summary else f"Beat {beat.seq}"
-            who = (f"the witnesses {_names(beat.witnesses, en)}" if beat.witnesses
-                   else "the people present (no witnesses are named — put a rival or onlookers "
-                        "in the scene)")
+            who = (
+                f"the witnesses {_names(beat.witnesses, en)}"
+                if beat.witnesses
+                else "the people present (no witnesses are named — put a rival or onlookers "
+                "in the scene)"
+            )
             lines.append(
                 f"- {ref} is a payoff: show the protagonist's action, then visible reactions "
                 f"from {who} (a changed expression, stunned silence, a retraction, a shift in "
@@ -1434,8 +1694,11 @@ def _payoff_brief_lines(beats: Sequence[PayoffBeat], en: bool) -> list[str]:
             )
         else:
             ref = f"第{beat.seq}拍「{summary}」" if summary else f"第{beat.seq}拍"
-            who = (f"在场者 {_names(beat.witnesses, en)}" if beat.witnesses
-                   else "在场众人（本拍未点名在场者，可安排对手或旁观者在场）")
+            who = (
+                f"在场者 {_names(beat.witnesses, en)}"
+                if beat.witnesses
+                else "在场众人（本拍未点名在场者，可安排对手或旁观者在场）"
+            )
             lines.append(
                 f"- {ref}是爽点：先写主角的动作，再写{who}的可见反应"
                 "（神色剧变、失语、改口、态度转变），最后点明这次收获有多重要。"
@@ -1481,10 +1744,15 @@ def draft_brief(conn: Any, chapter: int, workspace: Any, *, language: str, cfg: 
     if beats:
         kept, _ = _drop_protagonist(conn, _union_witnesses(beats), protagonist)
         beats = _restrict(beats, kept)
-    pending = _pending_payoffs(conn, chapter, settings.window, lambda: protagonist,
-                               lambda: language)
+    pending = _pending_payoffs(
+        conn, chapter, settings.window, lambda: protagonist, lambda: language
+    )
     gaps = info_gap_opportunities(
-        conn, chapter, workspace, protagonist=protagonist, limit=settings.info_gaps,
+        conn,
+        chapter,
+        workspace,
+        protagonist=protagonist,
+        limit=settings.info_gaps,
     )
 
     blocks: list[str] = []
@@ -1498,17 +1766,24 @@ def draft_brief(conn: Any, chapter: int, workspace: Any, *, language: str, cfg: 
             general = "- “看对方怎么输”才是快感来源：别只写主角赢。"
         blocks.append("\n".join([header, general, *payoff_lines]))
     if gaps:
-        header = ("## Information gaps (for a public reveal or comeuppance)" if en
-                  else "## 信息差（可用于当众揭晓/打脸）")
+        header = (
+            "## Information gaps (for a public reveal or comeuppance)"
+            if en
+            else "## 信息差（可用于当众揭晓/打脸）"
+        )
         blocks.append("\n".join([header, *(_info_gap_line(g, en) for g in gaps)]))
     return "\n\n".join(blocks)
 
 
 # ── 扩展点：settle ───────────────────────────────────────────────────────────
 
+
 def _actuals_reactions(actuals: Any) -> list[dict[str, Any]]:
-    raw = (actuals.get("reactions") if isinstance(actuals, Mapping)
-           else getattr(actuals, "reactions", None))
+    raw = (
+        actuals.get("reactions")
+        if isinstance(actuals, Mapping)
+        else getattr(actuals, "reactions", None)
+    )
     out: list[dict[str, Any]] = []
     for item in raw or []:
         if isinstance(item, Mapping):
@@ -1518,7 +1793,9 @@ def _actuals_reactions(actuals: Any) -> list[dict[str, Any]]:
     return out
 
 
-def settle(conn: Any, chapter: int, workspace: Any, *, gateway: Any = None, cfg: Any = None) -> dict:
+def settle(
+    conn: Any, chapter: int, workspace: Any, *, gateway: Any = None, cfg: Any = None
+) -> dict:
     """只读汇总本章爽点反应覆盖率（写入 pipeline_run.detail_json["extensions"]）。
 
     口径与 actuals 一致（契约 payoff beat）：读取已持久化的 ``chapter_actuals``
@@ -1543,18 +1820,28 @@ def settle(conn: Any, chapter: int, workspace: Any, *, gateway: Any = None, cfg:
         witnesses, aliases = _drop_protagonist(conn, _union_witnesses(beats), protagonist)
         if source == "draft":
             language = _resolve_language(workspace, None, conn, draft_text)
-            reactions = [r.model_dump(mode="json") for r in detect_for_payoff_beats(
-                draft_text, _restrict(beats, witnesses), language=language,
-                protagonist_names=protagonist.names, aliases=aliases,
-            )]
+            reactions = [
+                r.model_dump(mode="json")
+                for r in detect_for_payoff_beats(
+                    draft_text,
+                    _restrict(beats, witnesses),
+                    language=language,
+                    protagonist_names=protagonist.names,
+                    aliases=aliases,
+                )
+            ]
     if reactions and source == "actuals":
         # actuals 由无 DB 的 enrich_actuals 写入：规划把主角列为在场者时会记下主角
         # 自己的反应，这里与 craft_checks 同口径剔除。
         protagonist = get_protagonist()
-        reactions = [r for r in reactions
-                     if not _is_protagonist(conn, _clean_name(r.get("reactor")), protagonist)]
-    reactors = list(dict.fromkeys(str(r.get("reactor") or "") for r in reactions
-                                  if r.get("reactor")))
+        reactions = [
+            r
+            for r in reactions
+            if not _is_protagonist(conn, _clean_name(r.get("reactor")), protagonist)
+        ]
+    reactors = list(
+        dict.fromkeys(str(r.get("reactor") or "") for r in reactions if r.get("reactor"))
+    )
     return {
         "payoff_beats": len(beats),
         "reactions": len(reactions),

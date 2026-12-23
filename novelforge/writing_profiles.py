@@ -8,16 +8,17 @@ Legacy projects intentionally remain readable without a write-on-read
 migration: missing metadata resolves to the historical Chinese web-novel
 profile and is exposed as revision ``0`` (``legacy``).
 """
+
 from __future__ import annotations
 
 import copy
 import json
 import sqlite3
-from typing import Any, Iterable, Mapping
+from collections.abc import Iterable, Mapping
+from typing import Any
 
 from .db.connection import get_meta, set_meta
 from .ids import new_id
-
 
 CATALOG_VERSION = "1.0.0"
 LEGACY_PROFILE_ID = "cn_web_novel_v1"
@@ -115,11 +116,16 @@ _PROFILES: tuple[dict[str, Any], ...] = (
         description="Visible growth, staged goals, frequent progress feedback, and forward-driving chapter endings.",
         preview=_EN_PREVIEW,
         prompt_rules={
-            "pov": "third_person_limited", "tense": "past", "pace": "fast",
-            "prose_density": "accessible", "dialogue_density": "medium",
-            "progress_feedback": "frequent", "chapter_end": "forward-driving hook",
+            "pov": "third_person_limited",
+            "tense": "past",
+            "pace": "fast",
+            "prose_density": "accessible",
+            "dialogue_density": "medium",
+            "progress_feedback": "frequent",
+            "chapter_end": "forward-driving hook",
         },
-        chapter_word_range=(1500, 2500), hard_min_words=1200,
+        chapter_word_range=(1500, 2500),
+        hard_min_words=1200,
         style_signals=("progress", "training", "mastery", "advancement", "goal"),
         requires_progress_event=True,
     ),
@@ -132,11 +138,16 @@ _PROFILES: tuple[dict[str, Any], ...] = (
         description="Readable mechanical feedback, satisfying upgrade loops, and restrained system exposition.",
         preview=_EN_PREVIEW,
         prompt_rules={
-            "pov": "third_person_limited", "tense": "past", "pace": "fast",
-            "prose_density": "accessible", "dialogue_density": "medium",
-            "progress_feedback": "explicit", "chapter_end": "forward-driving hook",
+            "pov": "third_person_limited",
+            "tense": "past",
+            "pace": "fast",
+            "prose_density": "accessible",
+            "dialogue_density": "medium",
+            "progress_feedback": "explicit",
+            "chapter_end": "forward-driving hook",
         },
-        chapter_word_range=(1500, 2500), hard_min_words=1200,
+        chapter_word_range=(1500, 2500),
+        hard_min_words=1200,
         style_signals=("level", "skill", "quest", "stat", "upgrade"),
         requires_progress_event=True,
     ),
@@ -149,11 +160,16 @@ _PROFILES: tuple[dict[str, Any], ...] = (
         description="Large-scale stakes, balanced ensemble and main plot, with richer descriptive texture.",
         preview=_EN_PREVIEW,
         prompt_rules={
-            "pov": "third_person_limited", "tense": "past", "pace": "balanced",
-            "prose_density": "descriptive", "dialogue_density": "medium",
-            "progress_feedback": "measured", "chapter_end": "meaningful turn",
+            "pov": "third_person_limited",
+            "tense": "past",
+            "pace": "balanced",
+            "prose_density": "descriptive",
+            "dialogue_density": "medium",
+            "progress_feedback": "measured",
+            "chapter_end": "meaningful turn",
         },
-        chapter_word_range=(2000, 3500), hard_min_words=1600,
+        chapter_word_range=(2000, 3500),
+        hard_min_words=1600,
         style_signals=("world", "consequence", "faction", "journey", "legacy"),
     ),
     _profile(
@@ -165,11 +181,16 @@ _PROFILES: tuple[dict[str, Any], ...] = (
         description="Lower-pressure conflict, relationship and everyday rewards, with a warm emotional register.",
         preview=_EN_PREVIEW,
         prompt_rules={
-            "pov": "third_person_limited", "tense": "past", "pace": "slow_burn",
-            "prose_density": "descriptive", "dialogue_density": "high",
-            "progress_feedback": "relational", "chapter_end": "gentle invitation",
+            "pov": "third_person_limited",
+            "tense": "past",
+            "pace": "slow_burn",
+            "prose_density": "descriptive",
+            "dialogue_density": "high",
+            "progress_feedback": "relational",
+            "chapter_end": "gentle invitation",
         },
-        chapter_word_range=(1500, 3000), hard_min_words=1200,
+        chapter_word_range=(1500, 3000),
+        hard_min_words=1200,
         style_signals=("comfort", "community", "relationship", "craft", "home"),
     ),
     _profile(
@@ -181,11 +202,16 @@ _PROFILES: tuple[dict[str, Any], ...] = (
         description="Costly choices, moral ambiguity, and controlled darkness without purposeless spectacle.",
         preview=_EN_PREVIEW,
         prompt_rules={
-            "pov": "third_person_limited", "tense": "past", "pace": "balanced",
-            "prose_density": "descriptive", "dialogue_density": "medium",
-            "progress_feedback": "costly", "chapter_end": "consequence or dilemma",
+            "pov": "third_person_limited",
+            "tense": "past",
+            "pace": "balanced",
+            "prose_density": "descriptive",
+            "dialogue_density": "medium",
+            "progress_feedback": "costly",
+            "chapter_end": "consequence or dilemma",
         },
-        chapter_word_range=(1800, 3000), hard_min_words=1450,
+        chapter_word_range=(1800, 3000),
+        hard_min_words=1450,
         style_signals=("cost", "consequence", "compromise", "survival", "choice"),
     ),
     _profile(
@@ -197,11 +223,16 @@ _PROFILES: tuple[dict[str, Any], ...] = (
         description="External and romantic arcs advance together through explicit relationship beats.",
         preview=_EN_PREVIEW,
         prompt_rules={
-            "pov": "third_person_limited", "tense": "past", "pace": "balanced",
-            "prose_density": "descriptive", "dialogue_density": "high",
-            "progress_feedback": "dual_arc", "chapter_end": "relationship or plot turn",
+            "pov": "third_person_limited",
+            "tense": "past",
+            "pace": "balanced",
+            "prose_density": "descriptive",
+            "dialogue_density": "high",
+            "progress_feedback": "dual_arc",
+            "chapter_end": "relationship or plot turn",
         },
-        chapter_word_range=(1800, 3000), hard_min_words=1450,
+        chapter_word_range=(1800, 3000),
+        hard_min_words=1450,
         style_signals=("trust", "attraction", "relationship", "choice", "conflict"),
     ),
     _profile(
@@ -213,11 +244,16 @@ _PROFILES: tuple[dict[str, Any], ...] = (
         description="Fair clues, controlled information, escalating suspense, and earned reversals.",
         preview=_EN_PREVIEW,
         prompt_rules={
-            "pov": "third_person_limited", "tense": "past", "pace": "fast",
-            "prose_density": "accessible", "dialogue_density": "medium",
-            "progress_feedback": "clue_driven", "chapter_end": "question, clue, or threat",
+            "pov": "third_person_limited",
+            "tense": "past",
+            "pace": "fast",
+            "prose_density": "accessible",
+            "dialogue_density": "medium",
+            "progress_feedback": "clue_driven",
+            "chapter_end": "question, clue, or threat",
         },
-        chapter_word_range=(1500, 2500), hard_min_words=1200,
+        chapter_word_range=(1500, 2500),
+        hard_min_words=1200,
         style_signals=("clue", "question", "evidence", "suspicion", "reveal"),
     ),
     _profile(
@@ -229,11 +265,16 @@ _PROFILES: tuple[dict[str, Any], ...] = (
         description="Clear character voice, identity and growth themes, and age-appropriate boundaries.",
         preview=_EN_PREVIEW,
         prompt_rules={
-            "pov": "first_person", "tense": "past", "pace": "balanced",
-            "prose_density": "accessible", "dialogue_density": "high",
-            "progress_feedback": "character_growth", "chapter_end": "choice or discovery",
+            "pov": "first_person",
+            "tense": "past",
+            "pace": "balanced",
+            "prose_density": "accessible",
+            "dialogue_density": "high",
+            "progress_feedback": "character_growth",
+            "chapter_end": "choice or discovery",
         },
-        chapter_word_range=(1500, 2500), hard_min_words=1200,
+        chapter_word_range=(1500, 2500),
+        hard_min_words=1200,
         style_signals=("identity", "friendship", "choice", "growth", "belonging"),
     ),
 )
@@ -251,12 +292,22 @@ _GENRES: tuple[dict[str, str], ...] = (
     {"id": "xuanyi", "language": "zh-CN", "market": "cn_web", "label": "悬疑"},
     {"id": "default", "language": "zh-CN", "market": "cn_web", "label": "通用"},
     {"id": "fantasy", "language": "en-US", "market": "global_english", "label": "Fantasy"},
-    {"id": "science_fiction", "language": "en-US", "market": "global_english", "label": "Science Fiction"},
+    {
+        "id": "science_fiction",
+        "language": "en-US",
+        "market": "global_english",
+        "label": "Science Fiction",
+    },
     {"id": "romance", "language": "en-US", "market": "global_english", "label": "Romance"},
     {"id": "mystery", "language": "en-US", "market": "global_english", "label": "Mystery"},
     {"id": "thriller", "language": "en-US", "market": "global_english", "label": "Thriller"},
     {"id": "young_adult", "language": "en-US", "market": "global_english", "label": "Young Adult"},
-    {"id": "speculative_fiction", "language": "en-US", "market": "global_english", "label": "Speculative Fiction"},
+    {
+        "id": "speculative_fiction",
+        "language": "en-US",
+        "market": "global_english",
+        "label": "Speculative Fiction",
+    },
 )
 
 
@@ -298,7 +349,8 @@ def get_catalog_profile(profile_id: str) -> dict[str, Any]:
 
 def list_genres(*, language: str, market: str | None = None) -> list[dict[str, str]]:
     return [
-        dict(item) for item in _GENRES
+        dict(item)
+        for item in _GENRES
         if item["language"] == language and (not market or item["market"] == market)
     ]
 
@@ -401,7 +453,8 @@ def normalize_writing_selection(selection: Mapping[str, Any] | None) -> dict[str
         primary_genre = "fantasy" if default_english else None
     if primary_genre:
         valid_genres = {
-            item["id"] for item in _GENRES
+            item["id"]
+            for item in _GENRES
             if item["language"] == language and item["market"] == market
         }
         if str(primary_genre) not in valid_genres:
@@ -454,7 +507,9 @@ def _set_current_projection(
     for field, key in _META_KEYS.items():
         value = profile.get(field)
         if field in {"story_tags", "content_warnings", "writing_profile_overrides"}:
-            value = json.dumps(value or ([] if field != "writing_profile_overrides" else {}), ensure_ascii=False)
+            value = json.dumps(
+                value or ([] if field != "writing_profile_overrides" else {}), ensure_ascii=False
+            )
         if value is not None:
             set_meta(conn, key, str(value))
     set_meta(conn, "writing_profile_version", str(revision))
@@ -470,9 +525,11 @@ def _set_current_projection(
 def _tokenizer_version_for_language(language: str) -> str:
     try:
         from .tokenizer import tokenizer_version
+
         return tokenizer_version(language)
     except TypeError:  # compatibility while an older tokenizer is imported
         from .tokenizer import tokenizer_version
+
         return f"{language}:{tokenizer_version()}"
 
 
@@ -496,17 +553,23 @@ def _insert_snapshot(
         " prompt_version, changed_by, change_reason)"
         " VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
         (
-            new_id("wpv"), revision, profile["writing_profile_id"],
-            profile["writing_profile_catalog_version"], profile["content_language"],
-            profile["target_market"], profile["publication_format"],
+            new_id("wpv"),
+            revision,
+            profile["writing_profile_id"],
+            profile["writing_profile_catalog_version"],
+            profile["content_language"],
+            profile["target_market"],
+            profile["publication_format"],
             profile.get("primary_genre"),
             json.dumps(profile.get("story_tags") or [], ensure_ascii=False),
             profile.get("audience_rating") or "general",
             json.dumps(profile.get("content_warnings") or [], ensure_ascii=False),
             json.dumps(profile.get("writing_profile_overrides") or {}, ensure_ascii=False),
-            json.dumps(snapshot, ensure_ascii=False), effective_from_chapter,
+            json.dumps(snapshot, ensure_ascii=False),
+            effective_from_chapter,
             profile.get("prompt_version") or CATALOG_VERSION,
-            changed_by, change_reason,
+            changed_by,
+            change_reason,
         ),
     )
 
@@ -521,7 +584,11 @@ def _begin_profile_write(conn: sqlite3.Connection, savepoint: str) -> bool:
 
 
 def _finish_profile_write(
-    conn: sqlite3.Connection, savepoint: str, *, nested: bool, ok: bool,
+    conn: sqlite3.Connection,
+    savepoint: str,
+    *,
+    nested: bool,
+    ok: bool,
 ) -> None:
     if nested:
         if not ok:
@@ -545,24 +612,40 @@ def initialize_project_writing_profile(
     nested = _begin_profile_write(conn, "writing_profile_initialize")
     try:
         _insert_snapshot(
-            conn, profile, revision=revision, effective_from_chapter=effective,
-            changed_by=changed_by, change_reason="initial profile",
+            conn,
+            profile,
+            revision=revision,
+            effective_from_chapter=effective,
+            changed_by=changed_by,
+            change_reason="initial profile",
         )
         _set_current_projection(
-            conn, profile, revision=revision,
+            conn,
+            profile,
+            revision=revision,
             effective_from_chapter=effective,
         )
     except Exception:
         _finish_profile_write(
-            conn, "writing_profile_initialize", nested=nested, ok=False,
+            conn,
+            "writing_profile_initialize",
+            nested=nested,
+            ok=False,
         )
         raise
     _finish_profile_write(
-        conn, "writing_profile_initialize", nested=nested, ok=True,
+        conn,
+        "writing_profile_initialize",
+        nested=nested,
+        ok=True,
     )
-    return {**profile, "writing_profile_version": revision,
-            "profile_version": revision, "effective_from_chapter": effective,
-            "legacy": False}
+    return {
+        **profile,
+        "writing_profile_version": revision,
+        "profile_version": revision,
+        "effective_from_chapter": effective,
+        "legacy": False,
+    }
 
 
 def _load_json_meta(conn: sqlite3.Connection, key: str, fallback: Any) -> Any:
@@ -582,13 +665,15 @@ def _finalize_resolved_profile(
     effective_from_chapter: int,
     legacy: bool,
 ) -> dict[str, Any]:
-    profile.update({
-        "writing_profile_version": revision,
-        "profile_version": revision,
-        "profile_id": profile["writing_profile_id"],
-        "effective_from_chapter": effective_from_chapter,
-        "legacy": legacy or revision == 0,
-    })
+    profile.update(
+        {
+            "writing_profile_version": revision,
+            "profile_version": revision,
+            "profile_id": profile["writing_profile_id"],
+            "effective_from_chapter": effective_from_chapter,
+            "legacy": legacy or revision == 0,
+        }
+    )
     profile["cache_key"] = (
         f"{profile['content_language']}:{profile['writing_profile_id']}:"
         f"{profile['writing_profile_version']}:{profile['prompt_version']}"
@@ -602,8 +687,11 @@ def _load_profile_snapshot(value: Any) -> dict[str, Any]:
         raise WritingProfileError("stored writing profile snapshot must be an object")
     profile = copy.deepcopy(dict(value))
     required_strings = (
-        "content_language", "target_market", "publication_format",
-        "writing_profile_id", "prompt_version",
+        "content_language",
+        "target_market",
+        "publication_format",
+        "writing_profile_id",
+        "prompt_version",
     )
     for key in required_strings:
         if not isinstance(profile.get(key), str) or not profile[key].strip():
@@ -639,7 +727,8 @@ def _is_missing_profile_versions_table(exc: sqlite3.OperationalError) -> bool:
 
 
 def _profile_for_chapter(
-    conn: sqlite3.Connection, chapter: int,
+    conn: sqlite3.Connection,
+    chapter: int,
 ) -> dict[str, Any] | None:
     """Resolve the newest append-only snapshot effective for ``chapter``."""
     try:
@@ -786,9 +875,11 @@ def compile_system_prompt(
     *,
     english_system: str | None = None,
 ) -> str:
-    base = english_system if (
-        str(profile.get("content_language") or "").startswith("en") and english_system
-    ) else chinese_system
+    base = (
+        english_system
+        if (str(profile.get("content_language") or "").startswith("en") and english_system)
+        else chinese_system
+    )
     return f"{base.rstrip()}\n\n{profile_prompt_block(profile)}"
 
 
@@ -809,8 +900,10 @@ def list_project_profile_history(conn: sqlite3.Connection) -> list[dict[str, Any
     for row in rows:
         item = dict(row)
         for key, fallback in (
-            ("story_tags_json", []), ("content_warnings_json", []),
-            ("overrides_json", {}), ("snapshot_json", {}),
+            ("story_tags_json", []),
+            ("content_warnings_json", []),
+            ("overrides_json", {}),
+            ("snapshot_json", {}),
         ):
             try:
                 item[key.removesuffix("_json")] = json.loads(item.pop(key) or "null") or fallback
@@ -837,16 +930,10 @@ def update_project_writing_profile(
     nested = _begin_profile_write(conn, "writing_profile_update")
     try:
         current = get_project_writing_profile(conn)
-        latest = conn.execute(
-            "SELECT COALESCE(MAX(chapter), 0) FROM draft_index"
-        ).fetchone()[0]
+        latest = conn.execute("SELECT COALESCE(MAX(chapter), 0) FROM draft_index").fetchone()[0]
 
         requested_language = patch.get("content_language")
-        if (
-            requested_language
-            and requested_language != current["content_language"]
-            and latest > 0
-        ):
+        if requested_language and requested_language != current["content_language"] and latest > 0:
             raise WritingProfileConflict(
                 "content_language_migration_required",
                 "已有正文后不能直接修改作品语言；MVP 不支持自动语言迁移。",
@@ -862,9 +949,7 @@ def update_project_writing_profile(
             "audience_rating": current.get("audience_rating"),
             "content_warnings": current.get("content_warnings") or [],
             "writing_profile_id": current["writing_profile_id"],
-            "writing_profile_overrides": (
-                current.get("writing_profile_overrides") or {}
-            ),
+            "writing_profile_overrides": (current.get("writing_profile_overrides") or {}),
         }
         allowed = set(selection)
         for key, value in patch.items():
@@ -876,8 +961,7 @@ def update_project_writing_profile(
             selection["content_language"] = requested_language
             if "target_market" not in patch:
                 selection["target_market"] = (
-                    "global_english"
-                    if str(requested_language).startswith("en") else "cn_web"
+                    "global_english" if str(requested_language).startswith("en") else "cn_web"
                 )
             if "writing_profile_id" not in patch:
                 selection["writing_profile_id"] = (
@@ -890,8 +974,7 @@ def update_project_writing_profile(
         old_rules = current.get("prompt_rules") or {}
         new_rules = updated.get("prompt_rules") or {}
         high_risk_changed = any(
-            old_rules.get(key) != new_rules.get(key)
-            for key in ("pov", "tense")
+            old_rules.get(key) != new_rules.get(key) for key in ("pov", "tense")
         )
         if latest > 0 and high_risk_changed and not confirm_high_risk:
             raise WritingProfileConflict(
@@ -915,10 +998,13 @@ def update_project_writing_profile(
         max_revision = conn.execute(
             "SELECT COALESCE(MAX(revision), 0) FROM writing_profile_versions"
         ).fetchone()[0]
-        revision = max(
-            int(max_revision or 0),
-            int(current.get("writing_profile_version") or 0),
-        ) + 1
+        revision = (
+            max(
+                int(max_revision or 0),
+                int(current.get("writing_profile_version") or 0),
+            )
+            + 1
+        )
         _insert_snapshot(
             conn,
             updated,
@@ -935,11 +1021,17 @@ def update_project_writing_profile(
         )
     except Exception:
         _finish_profile_write(
-            conn, "writing_profile_update", nested=nested, ok=False,
+            conn,
+            "writing_profile_update",
+            nested=nested,
+            ok=False,
         )
         raise
     _finish_profile_write(
-        conn, "writing_profile_update", nested=nested, ok=True,
+        conn,
+        "writing_profile_update",
+        nested=nested,
+        ok=True,
     )
     result = get_project_writing_profile(conn)
     result["history"] = list_project_profile_history(conn)

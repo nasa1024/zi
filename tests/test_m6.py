@@ -1,18 +1,18 @@
 """M6 测试：候选 3 选 1 人工换稿。全部 FakeProvider，无网络。"""
-from __future__ import annotations
 
-import json
+from __future__ import annotations
 
 import pytest
 from fastapi.testclient import TestClient
 
-
 # ── fixtures ──────────────────────────────────────────────────────────────────
+
 
 @pytest.fixture
 def tmp_data(tmp_path, monkeypatch):
     monkeypatch.setenv("NOVELFORGE_DATA", str(tmp_path))
     import novelforge.app.deps as deps_mod
+
     deps_mod._registry = None
     yield tmp_path
     deps_mod._registry = None
@@ -21,6 +21,7 @@ def tmp_data(tmp_path, monkeypatch):
 @pytest.fixture
 def client(tmp_data):
     from novelforge.app.main import app
+
     with TestClient(app) as c:
         yield c
 
@@ -34,6 +35,7 @@ def project(client):
 
 def _open_conn(project_id):
     from novelforge.app.deps import get_registry
+
     return get_registry().open_conn(project_id)
 
 
@@ -81,8 +83,7 @@ def multi_candidate_run(client, project):
         return "[]"
 
     fake = FakeProvider(factory=factory)
-    gw = LLMGateway(fake, BudgetLedger(max_tokens=10_000_000, max_usd=100.0,
-                                       max_revise_rounds=100))
+    gw = LLMGateway(fake, BudgetLedger(max_tokens=10_000_000, max_usd=100.0, max_revise_rounds=100))
     reg = SkillRegistry()
     register_default_skills(reg)
     cfg = NovelForgeConfig(project_id=project)
@@ -118,7 +119,8 @@ class TestRunDetailCandidates:
         conn = _open_conn(project)
         conn.execute(
             "INSERT INTO pipeline_run(run_id, chapter, project_id, status)"
-            " VALUES('run_single', 9, ?, 'completed')", (project,),
+            " VALUES('run_single', 9, ?, 'completed')",
+            (project,),
         )
         conn.commit()
         conn.close()
@@ -131,9 +133,9 @@ class TestSelectCandidate:
     def test_swap_to_loser_persists_new_revision(self, client, project, multi_candidate_run):
         conn = _open_conn(project)
         before_revs = conn.execute(
-            "SELECT COUNT(*) AS n FROM draft_index WHERE chapter=1").fetchone()["n"]
-        before_cands = conn.execute(
-            "SELECT COUNT(*) AS n FROM fact_candidates").fetchone()["n"]
+            "SELECT COUNT(*) AS n FROM draft_index WHERE chapter=1"
+        ).fetchone()["n"]
+        before_cands = conn.execute("SELECT COUNT(*) AS n FROM fact_candidates").fetchone()["n"]
         conn.close()
 
         r = client.post(
@@ -144,42 +146,41 @@ class TestSelectCandidate:
         body = r.json()
         assert body["winner_index"] == 2
         assert body["selected_by"] == "human"
-        assert "候选二号正文" in body["draft_text"]   # run 现在指向新落盘的稿
+        assert "候选二号正文" in body["draft_text"]  # run 现在指向新落盘的稿
 
         conn = _open_conn(project)
         after_revs = conn.execute(
-            "SELECT COUNT(*) AS n FROM draft_index WHERE chapter=1").fetchone()["n"]
-        after_cands = conn.execute(
-            "SELECT COUNT(*) AS n FROM fact_candidates").fetchone()["n"]
+            "SELECT COUNT(*) AS n FROM draft_index WHERE chapter=1"
+        ).fetchone()["n"]
+        after_cands = conn.execute("SELECT COUNT(*) AS n FROM fact_candidates").fetchone()["n"]
         # 选中稿提案入 staging
         new_cand = conn.execute(
-            "SELECT proposal_json, source_draft_id FROM fact_candidates"
-            " ORDER BY rowid DESC LIMIT 1"
+            "SELECT proposal_json, source_draft_id FROM fact_candidates ORDER BY rowid DESC LIMIT 1"
         ).fetchone()
         latest_draft = conn.execute(
-            "SELECT id FROM draft_index WHERE chapter=1"
-            " ORDER BY revision_round DESC LIMIT 1"
+            "SELECT id FROM draft_index WHERE chapter=1 ORDER BY revision_round DESC LIMIT 1"
         ).fetchone()["id"]
         l2 = conn.execute(
             "SELECT scene_text FROM l2_scenes WHERE chapter=1 ORDER BY scene_seq LIMIT 1"
         ).fetchone()
-        vectors = conn.execute(
-            "SELECT COUNT(*) AS n FROM scene_vec WHERE chapter=1"
-        ).fetchone()["n"]
+        vectors = conn.execute("SELECT COUNT(*) AS n FROM scene_vec WHERE chapter=1").fetchone()[
+            "n"
+        ]
         conn.close()
-        assert after_revs == before_revs + 1          # 新修订落盘
-        assert after_cands == before_cands + 1        # 提案入 staging
+        assert after_revs == before_revs + 1  # 新修订落盘
+        assert after_cands == before_cands + 1  # 提案入 staging
         assert "炼气三层" in new_cand["proposal_json"]
         assert new_cand["source_draft_id"] == latest_draft
         assert l2 is not None and "候选二号正文" in l2["scene_text"]
         assert vectors >= 1
 
     def test_idempotent_reselect(self, client, project, multi_candidate_run):
-        client.post(f"/v1/{project}/pipeline/runs/{multi_candidate_run}/select-candidate",
-                    json={"candidate_index": 2})
+        client.post(
+            f"/v1/{project}/pipeline/runs/{multi_candidate_run}/select-candidate",
+            json={"candidate_index": 2},
+        )
         conn = _open_conn(project)
-        revs = conn.execute(
-            "SELECT COUNT(*) AS n FROM draft_index WHERE chapter=1").fetchone()["n"]
+        revs = conn.execute("SELECT COUNT(*) AS n FROM draft_index WHERE chapter=1").fetchone()["n"]
         conn.close()
 
         r2 = client.post(
@@ -188,53 +189,60 @@ class TestSelectCandidate:
         )
         assert r2.status_code == 200
         conn = _open_conn(project)
-        revs2 = conn.execute(
-            "SELECT COUNT(*) AS n FROM draft_index WHERE chapter=1").fetchone()["n"]
+        revs2 = conn.execute("SELECT COUNT(*) AS n FROM draft_index WHERE chapter=1").fetchone()[
+            "n"
+        ]
         conn.close()
-        assert revs2 == revs                          # 幂等：不再落新修订
+        assert revs2 == revs  # 幂等：不再落新修订
 
-    def test_select_auto_winner_marks_human_no_new_revision(self, client, project, multi_candidate_run):
+    def test_select_auto_winner_marks_human_no_new_revision(
+        self, client, project, multi_candidate_run
+    ):
         conn = _open_conn(project)
-        revs = conn.execute(
-            "SELECT COUNT(*) AS n FROM draft_index WHERE chapter=1").fetchone()["n"]
+        revs = conn.execute("SELECT COUNT(*) AS n FROM draft_index WHERE chapter=1").fetchone()["n"]
         conn.close()
         r = client.post(
             f"/v1/{project}/pipeline/runs/{multi_candidate_run}/select-candidate",
-            json={"candidate_index": 1},               # 本来就是自动胜者
+            json={"candidate_index": 1},  # 本来就是自动胜者
         )
         assert r.status_code == 200
         body = r.json()
         assert body["selected_by"] == "human"
         conn = _open_conn(project)
-        revs2 = conn.execute(
-            "SELECT COUNT(*) AS n FROM draft_index WHERE chapter=1").fetchone()["n"]
+        revs2 = conn.execute("SELECT COUNT(*) AS n FROM draft_index WHERE chapter=1").fetchone()[
+            "n"
+        ]
         conn.close()
-        assert revs2 == revs                          # 同稿确认：不落新修订
+        assert revs2 == revs  # 同稿确认：不落新修订
 
     def test_oob_and_missing(self, client, project, multi_candidate_run):
         r = client.post(
             f"/v1/{project}/pipeline/runs/{multi_candidate_run}/select-candidate",
             json={"candidate_index": 2 + 7},
         )
-        assert r.status_code == 422                   # pydantic le=2 校验
+        assert r.status_code == 422  # pydantic le=2 校验
 
         conn = _open_conn(project)
         conn.execute(
             "INSERT INTO pipeline_run(run_id, chapter, project_id, status)"
-            " VALUES('run_nocand', 8, ?, 'completed')", (project,),
+            " VALUES('run_nocand', 8, ?, 'completed')",
+            (project,),
         )
         conn.commit()
         conn.close()
-        r2 = client.post(f"/v1/{project}/pipeline/runs/run_nocand/select-candidate",
-                         json={"candidate_index": 0})
-        assert r2.status_code == 422                  # 无候选
+        r2 = client.post(
+            f"/v1/{project}/pipeline/runs/run_nocand/select-candidate", json={"candidate_index": 0}
+        )
+        assert r2.status_code == 422  # 无候选
 
-        r3 = client.post(f"/v1/{project}/pipeline/runs/run_nope/select-candidate",
-                         json={"candidate_index": 0})
+        r3 = client.post(
+            f"/v1/{project}/pipeline/runs/run_nope/select-candidate", json={"candidate_index": 0}
+        )
         assert r3.status_code == 404
 
 
 # ── 质量趋势统计 ──────────────────────────────────────────────────────────────
+
 
 class TestPipelineStats:
     def _seed_run(self, conn, project, run_id, chapter, score, words, started):
@@ -259,7 +267,8 @@ class TestPipelineStats:
         # running 的不计
         conn.execute(
             "INSERT INTO pipeline_run(run_id, chapter, project_id, status)"
-            " VALUES('r4', 3, ?, 'running')", (project,),
+            " VALUES('r4', 3, ?, 'running')",
+            (project,),
         )
         conn.commit()
         conn.close()
@@ -269,7 +278,7 @@ class TestPipelineStats:
         body = r.json()
         assert body["chapters_completed"] == 2
         assert [s["chapter"] for s in body["series"]] == [1, 2]
-        assert body["series"][1]["quality_score"] == 7.0   # 取最新一次
+        assert body["series"][1]["quality_score"] == 7.0  # 取最新一次
         assert body["total_words"] == 3000 + 3200
         assert body["avg_quality_score"] == 7.5
         assert body["low_quality_count"] == 0

@@ -3,6 +3,7 @@
 测试 replay_power / replay_knowledge / get_world_state 在 branch_id 指定时的
 分支感知过滤：主线事实按 fork_chapter 截断，分支事实全量可见。
 """
+
 from __future__ import annotations
 
 import sqlite3
@@ -10,17 +11,16 @@ import uuid
 
 import pytest
 
-from novelforge.db.connection import connect, init_db_from_conn
+from novelforge.db.connection import init_db_from_conn
 from novelforge.world.branch import build_branch_filter
 from novelforge.world.replay import (
     get_world_state,
     replay_knowledge,
-    replay_numeric,
     replay_power,
 )
 
-
 # ── fixtures ──────────────────────────────────────────────────────────────────
+
 
 @pytest.fixture
 def db():
@@ -115,11 +115,18 @@ def populated(db):
         (str(uuid.uuid4()), e1, "炼气", rk_b, 2, 6, "breakthrough", f_br_6),
     )
     db.commit()
-    return {"conn": db, "e1": e1, "br1": br1,
-            "f_main_3": f_main_3, "f_main_8": f_main_8, "f_br_6": f_br_6}
+    return {
+        "conn": db,
+        "e1": e1,
+        "br1": br1,
+        "f_main_3": f_main_3,
+        "f_main_8": f_main_8,
+        "f_br_6": f_br_6,
+    }
 
 
 # ── build_branch_filter unit tests ────────────────────────────────────────────
+
 
 class TestBuildBranchFilter:
     def test_none_returns_empty(self, db):
@@ -161,13 +168,14 @@ class TestBuildBranchFilter:
         db.commit()
         sql, params = build_branch_filter(db, br_b)
         # Should contain: mainline <=5, br_a <=15, br_b unrestricted
-        assert params.count(5) >= 1   # root (A) fork
+        assert params.count(5) >= 1  # root (A) fork
         assert params.count(15) >= 1  # B's fork (cutoff for A)
         assert br_a in params
         assert br_b in params
 
 
 # ── replay_power 分支隔离 ──────────────────────────────────────────────────────
+
 
 class TestReplayPowerBranchIsolation:
     def test_mainline_sees_all_mainline_entries(self, populated):
@@ -231,6 +239,7 @@ class TestReplayPowerBranchIsolation:
 
 # ── get_world_state 分支感知 ──────────────────────────────────────────────────
 
+
 class TestGetWorldStateBranch:
     def test_branch_id_propagated_to_world_state(self, populated):
         conn, br1 = populated["conn"], populated["br1"]
@@ -242,7 +251,7 @@ class TestGetWorldStateBranch:
         ws = get_world_state(4, conn, branch_id=br1)
         hist = ws.power_history(e1)
         chapters = [r["change_chapter"] for r in hist]
-        assert 3 in chapters      # ch3 mainline 可见
+        assert 3 in chapters  # ch3 mainline 可见
         assert 8 not in chapters  # ch8 mainline 超出 fork=5
         assert 6 not in chapters  # ch6 branch 超出 as_of=4
 
@@ -257,6 +266,7 @@ class TestGetWorldStateBranch:
 
 
 # ── replay_knowledge 分支隔离 ─────────────────────────────────────────────────
+
 
 class TestReplayKnowledgeBranch:
     def test_branch_knowledge_visible(self, db):

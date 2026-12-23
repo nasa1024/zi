@@ -2,6 +2,7 @@
 
 全部 FakeProvider（LongFake 声明 long_output），无网络。
 """
+
 from __future__ import annotations
 
 import json
@@ -22,8 +23,8 @@ from novelforge.control_plane.orchestrator import Orchestrator
 from novelforge.control_plane.skill_registry import SkillRegistry
 from novelforge.skills import register_default_skills
 
-
 # ── 公共构件 ───────────────────────────────────────────────────────────────────
+
 
 class LongFake(FakeProvider):
     """声明 long_output 的 FakeProvider（Gemini 4 long decode 的离线替身）。"""
@@ -39,8 +40,9 @@ class LongFake(FakeProvider):
         return super().generate(messages, model=model, max_tokens=max_tokens, **kw)
 
     def capabilities(self, model):
-        return CapabilitySet(max_tokens_out=self.max_out, context_window=1_048_576,
-                             long_output=True)
+        return CapabilitySet(
+            max_tokens_out=self.max_out, context_window=1_048_576, long_output=True
+        )
 
 
 BEATS = [
@@ -55,7 +57,7 @@ _DRAFT_CH = re.compile(r"第 (\d+) 章\n目标字数")
 
 
 def chapter_body(chapter: int, n: int = 120) -> str:
-    return f"第{chapter}章正文平稳推进。" * n          # 1200+ 字，过中文硬下限 1000
+    return f"第{chapter}章正文平稳推进。" * n  # 1200+ 字，过中文硬下限 1000
 
 
 def batch_output(chapters, *, short=()) -> str:
@@ -73,16 +75,26 @@ def users(fake) -> list[str]:
 class Script:
     """按路由标记应答的 FakeProvider factory；可按调用序号定制连写/规划/修订输出。"""
 
-    def __init__(self, *, batch=None, planner=None, revise=None, draft=None, on_batch=None,
-                 score=None, polish=None, on_settle=None):
-        self.batch = batch            # (call_no, chapters) -> str
-        self.planner = planner        # (chapter, call_no_for_chapter) -> str
-        self.revise = revise          # (call_no) -> str（可 raise）
-        self.draft = draft            # (chapter) -> str
-        self.on_batch = on_batch      # (call_no, chapters) -> None
-        self.score = score            # (call_no) -> str（质量评分 JSON）
-        self.polish = polish          # (call_no) -> str（全文润色稿）
-        self.on_settle = on_settle    # (call_no) -> None（可阻塞：与测试线程同步）
+    def __init__(
+        self,
+        *,
+        batch=None,
+        planner=None,
+        revise=None,
+        draft=None,
+        on_batch=None,
+        score=None,
+        polish=None,
+        on_settle=None,
+    ):
+        self.batch = batch  # (call_no, chapters) -> str
+        self.planner = planner  # (chapter, call_no_for_chapter) -> str
+        self.revise = revise  # (call_no) -> str（可 raise）
+        self.draft = draft  # (chapter) -> str
+        self.on_batch = on_batch  # (call_no, chapters) -> None
+        self.score = score  # (call_no) -> str（质量评分 JSON）
+        self.polish = polish  # (call_no) -> str（全文润色稿）
+        self.on_settle = on_settle  # (call_no) -> None（可阻塞：与测试线程同步）
         self.batch_calls: list[list[int]] = []
         self.planner_calls: dict[int, int] = {}
         self.revise_calls = 0
@@ -102,12 +114,12 @@ class Script:
         if user.startswith("本章目标："):  # 质量评分（score_chapter_detailed）
             self.score_calls += 1
             return self.score(self.score_calls) if self.score else "[]"
-        if "一致性问题" in user:          # 全文重写（须先于 "草稿：" 判断）
+        if "一致性问题" in user:  # 全文重写（须先于 "草稿：" 判断）
             self.revise_calls += 1
             if self.revise:
                 return self.revise(self.revise_calls)
             return "[]"
-        if "工艺问题" in user:            # 全文润色（锚点补丁 "润色补丁任务" 走默认 "[]"）
+        if "工艺问题" in user:  # 全文润色（锚点补丁 "润色补丁任务" 走默认 "[]"）
             self.polish_calls += 1
             return self.polish(self.polish_calls) if self.polish else "[]"
         if "修订补丁任务" in user:
@@ -130,16 +142,18 @@ class Script:
         return "[]"
 
 
-def make_factory(db_path, provider, *, project="p", tweak=None, scales=None,
-                 batch_ledger_tokens=10_000_000):
+def make_factory(
+    db_path, provider, *, project="p", tweak=None, scales=None, batch_ledger_tokens=10_000_000
+):
     """run_batch 的 make_orchestrator(budget_scale)：每次全新 gateway/ledger。"""
 
     def make(budget_scale: int = 1) -> Orchestrator:
         if scales is not None:
             scales.append(budget_scale)
         max_tokens = batch_ledger_tokens if budget_scale > 1 else 10_000_000
-        gw = LLMGateway(provider, BudgetLedger(max_tokens=max_tokens, max_usd=100.0,
-                                               max_revise_rounds=100))
+        gw = LLMGateway(
+            provider, BudgetLedger(max_tokens=max_tokens, max_usd=100.0, max_revise_rounds=100)
+        )
         reg = SkillRegistry()
         register_default_skills(reg)
         cfg = NovelForgeConfig(project_id=project, db_path=str(db_path))
@@ -156,6 +170,7 @@ def make_factory(db_path, provider, *, project="p", tweak=None, scales=None,
 @pytest.fixture
 def db(tmp_path):
     from novelforge.db.connection import init_db
+
     path = tmp_path / "novel.db"
     conn = init_db(path)
     yield conn, path
@@ -189,6 +204,7 @@ def _draft_index(conn):
 
 
 # ── 1. 容量门控 ───────────────────────────────────────────────────────────────
+
 
 class TestCapacity:
     def _gw(self, provider):
@@ -241,19 +257,24 @@ class TestCapacity:
         assert per_chapter_output_tokens(en, 3000) == int(2500 * 1.8) + 1024
         # 中文按 profile 允许的上限留足预算（目标字数只是"约 N 字"提示）：
         # 否则 N 章共用的输出上限会截断窗口尾章
-        zh_range = {"content_language": "zh-CN",
-                    "quality_rules": {"chapter_word_range": [1000, 5000]}}
+        zh_range = {
+            "content_language": "zh-CN",
+            "quality_rules": {"chapter_word_range": [1000, 5000]},
+        }
         assert per_chapter_output_tokens(zh_range, 3000) == int(1.6 * 5000) + 1024
         assert per_chapter_output_tokens(zh_range, 6000) == int(1.6 * 6000) + 1024
 
 
 # ── 2. 连写输出切分（确定性解析）─────────────────────────────────────────────
 
+
 class TestParser:
     def _parse(self, text, chapters, language="zh-CN", hard_min=20, truncated=False):
         from novelforge.skills.chapter_batch_draft_skill import parse_batch_output
-        return parse_batch_output(text, chapters, language=language, hard_min=hard_min,
-                                  truncated=truncated)
+
+        return parse_batch_output(
+            text, chapters, language=language, hard_min=hard_min, truncated=truncated
+        )
 
     def test_markers_split_chapters(self):
         text = (
@@ -271,7 +292,7 @@ class TestParser:
         )
         r = self._parse(text, [3, 4])
         assert r.drafts[3] == "甲" * 30
-        assert r.drafts[4] == "乙" * 30       # 无结束标记：截到文末，去掉围栏
+        assert r.drafts[4] == "乙" * 30  # 无结束标记：截到文末，去掉围栏
 
     def test_out_of_order_and_stray_chapters(self):
         text = (
@@ -295,12 +316,13 @@ class TestParser:
         assert r.rejects == {3: "too_short", 4: "missing"}
 
     def test_truncated_tail_rejected_only_when_output_hit_max_tokens(self):
-        text = ("【第3章·开始】" + "甲" * 30 + "【第3章·结束】"
-                "【第4章·开始】" + "乙" * 30)               # 第 4 章写到一半被截断
+        text = (
+            "【第3章·开始】" + "甲" * 30 + "【第3章·结束】【第4章·开始】" + "乙" * 30
+        )  # 第 4 章写到一半被截断
         assert set(self._parse(text, [3, 4]).drafts) == {3, 4}
         r = self._parse(text, [3, 4], truncated=True)
         assert set(r.drafts) == {3} and r.rejects == {4: "truncated"}
-        closed = text + "【第4章·结束】"                   # 有结束标记：完整章
+        closed = text + "【第4章·结束】"  # 有结束标记：完整章
         assert set(self._parse(closed, [3, 4], truncated=True).drafts) == {3, 4}
 
     def test_empty_chapter_rejected(self):
@@ -334,7 +356,9 @@ class TestParser:
         good = "The lantern swung over the gate while Mara counted the guards. " * 4
         text = (
             "=== CHAPTER 5 START ===\n" + good + "\n=== CHAPTER 5 END ===\n"
-            "=== chapter 6 start ===\n" + "这是一段错误语言的正文。" * 10 + "\n=== CHAPTER 6 END ==="
+            "=== chapter 6 start ===\n"
+            + "这是一段错误语言的正文。" * 10
+            + "\n=== CHAPTER 6 END ==="
         )
         r = self._parse(text, [5, 6], language="en-US", hard_min=20)
         assert r.drafts == {5: good.strip()}
@@ -344,9 +368,23 @@ class TestParser:
 # ── 3. 连写 prompt ───────────────────────────────────────────────────────────
 
 _FORBIDDEN_MARKERS = (
-    "本章任务", "## Chapter Task", "规划任务", "## Planning Task", "未解伏笔", "### 候选",
-    "本章目标：", "Chapter goal: ", "草稿：", "一致性问题", "修订补丁任务", "润色补丁任务",
-    "工艺问题", "章正文：", "各章摘要", "章正文如下：", "场景原文",
+    "本章任务",
+    "## Chapter Task",
+    "规划任务",
+    "## Planning Task",
+    "未解伏笔",
+    "### 候选",
+    "本章目标：",
+    "Chapter goal: ",
+    "草稿：",
+    "一致性问题",
+    "修订补丁任务",
+    "润色补丁任务",
+    "工艺问题",
+    "章正文：",
+    "各章摘要",
+    "章正文如下：",
+    "场景原文",
 )
 
 
@@ -357,8 +395,12 @@ class TestBatchPrompt:
             "dynamic_context": "当前境界：炼气一层",
             "craft_brief": "## 承诺提醒\n- 血仇需本批内提醒",
             "batch_chapters": [
-                {"chapter": 7, "goal": "入门", "beats": BEATS,
-                 "contract": "## 本章硬契约\n- 核心目标：入门\n\n### 必须推进\n- 拜师"},
+                {
+                    "chapter": 7,
+                    "goal": "入门",
+                    "beats": BEATS,
+                    "contract": "## 本章硬契约\n- 核心目标：入门\n\n### 必须推进\n- 拜师",
+                },
                 {"chapter": 8, "goal": "试炼", "beats": [], "contract": ""},
             ],
         }
@@ -370,11 +412,19 @@ class TestBatchPrompt:
         profile = {"content_language": "zh-CN", "quality_rules": {}}
         msg, stable = build_batch_prompt(ws, profile, target_chars=3000)
         assert msg.startswith(stable) and stable.startswith("## 项目写作配置（锁定）")
-        order = [msg.index(x) for x in (
-            "## 世界状态（当前）", "## 承诺提醒", "## 连写第 1/2 章 · 第 7 章",
-            "### 本章硬契约", "#### 必须推进", "### 第 7 章 Beat Sheet",
-            "## 连写第 2/2 章 · 第 8 章", "## 连写任务",
-        )]
+        order = [
+            msg.index(x)
+            for x in (
+                "## 世界状态（当前）",
+                "## 承诺提醒",
+                "## 连写第 1/2 章 · 第 7 章",
+                "### 本章硬契约",
+                "#### 必须推进",
+                "### 第 7 章 Beat Sheet",
+                "## 连写第 2/2 章 · 第 8 章",
+                "## 连写任务",
+            )
+        ]
         assert order == sorted(order)
         assert "【第7章·开始】" in msg and "章节目标：试炼" in msg and "(无 beats)" in msg
         for marker in _FORBIDDEN_MARKERS:
@@ -385,18 +435,27 @@ class TestBatchPrompt:
         from novelforge.skills.chapter_batch_draft_skill import build_batch_prompt
 
         ws = self._ws()
-        ws["batch_chapters"][1]["brief"] = "## 承诺提醒（本章需自然呼应）\n- 玉佩（第1章埋下，已 5 章未提及）"
+        ws["batch_chapters"][1]["brief"] = (
+            "## 承诺提醒（本章需自然呼应）\n- 玉佩（第1章埋下，已 5 章未提及）"
+        )
         ws["batch_chapters"][1]["contract"] = "## 本章硬契约\n- 核心目标：试炼"
         profile = {"content_language": "zh-CN", "quality_rules": {}}
         msg, stable = build_batch_prompt(ws, profile, target_chars=3000)
-        sec2 = msg[msg.index("## 连写第 2/2 章 · 第 8 章"):]
-        order = [sec2.index(x) for x in (
-            "### 本章硬契约", "### 第 8 章动态提示", "#### 承诺提醒（本章需自然呼应）",
-            "- 玉佩（第1章埋下，已 5 章未提及）", "### 第 8 章写作要求", "### 第 8 章 Beat Sheet",
-            "## 连写任务",
-        )]
+        sec2 = msg[msg.index("## 连写第 2/2 章 · 第 8 章") :]
+        order = [
+            sec2.index(x)
+            for x in (
+                "### 本章硬契约",
+                "### 第 8 章动态提示",
+                "#### 承诺提醒（本章需自然呼应）",
+                "- 玉佩（第1章埋下，已 5 章未提及）",
+                "### 第 8 章写作要求",
+                "### 第 8 章 Beat Sheet",
+                "## 连写任务",
+            )
+        ]
         assert order == sorted(order)
-        assert "玉佩" not in msg[:msg.index("## 连写第 1/2 章")]      # 不进前缀/起始章 brief
+        assert "玉佩" not in msg[: msg.index("## 连写第 1/2 章")]  # 不进前缀/起始章 brief
         assert msg.startswith(stable)
         for marker in _FORBIDDEN_MARKERS:
             assert marker not in msg, marker
@@ -406,11 +465,16 @@ class TestBatchPrompt:
         from novelforge.control_plane.batch import _brief_lines, _fresh_brief
 
         seen = _brief_lines("## 承诺提醒\n- 血仇（第2章埋下，已 6 章未提及）")
-        ch2 = _fresh_brief("## 承诺提醒\n- 血仇（第2章埋下，已 7 章未提及）\n"
-                           "- 玉佩（第5章埋下，已 4 章未提及）", seen)
+        ch2 = _fresh_brief(
+            "## 承诺提醒\n- 血仇（第2章埋下，已 7 章未提及）\n- 玉佩（第5章埋下，已 4 章未提及）",
+            seen,
+        )
         assert ch2 == "## 承诺提醒\n- 玉佩（第5章埋下，已 4 章未提及）"
-        ch3 = _fresh_brief("## 承诺提醒\n- 血仇（第2章埋下，已 8 章未提及）\n"
-                           "- 玉佩（第5章埋下，已 5 章未提及）\n\n## 爽点三段式\n- 王长老当众认错", seen)
+        ch3 = _fresh_brief(
+            "## 承诺提醒\n- 血仇（第2章埋下，已 8 章未提及）\n"
+            "- 玉佩（第5章埋下，已 5 章未提及）\n\n## 爽点三段式\n- 王长老当众认错",
+            seen,
+        )
         assert ch3 == "## 爽点三段式\n- 王长老当众认错"
 
     def test_window_brief_dedup_keeps_chapter_specific_numbers(self):
@@ -423,9 +487,11 @@ class TestBatchPrompt:
         assert _fresh_brief(ch4, seen) == ch4
         assert _fresh_brief("", seen) == ""
         assert _fresh_brief(ch6, seen) == ch6
-        en = ("## Promise reminders\n- Oath (planted in chapter 2, untouched for {} chapters)\n"
-              "- Map (short line, planted in chapter 4, still open after about {} words, "
-              "over the 3,000-word budget)")
+        en = (
+            "## Promise reminders\n- Oath (planted in chapter 2, untouched for {} chapters)\n"
+            "- Map (short line, planted in chapter 4, still open after about {} words, "
+            "over the 3,000-word budget)"
+        )
         assert _fresh_brief(en.format(6, "3,200"), seen) == en.format(6, "3,200")
         assert _fresh_brief(en.format(7, "3,450"), seen) == ""
 
@@ -436,14 +502,31 @@ class TestBatchPrompt:
             "stable_context": "## Locked Writing Profile\nCache identity: en",
             "dynamic_context": "Mara is a novice.",
             "batch_chapters": [
-                {"chapter": 5, "goal": "", "beats": [], "contract": "## Chapter contract\n- Goal: x"},
-                {"chapter": 6, "goal": "Escape", "beats": [
-                    {"beat_type": "hook", "summary": "The gate falls", "value_axis": "safe→trapped",
-                     "witnesses": ["Mara"]}], "contract": ""},
+                {
+                    "chapter": 5,
+                    "goal": "",
+                    "beats": [],
+                    "contract": "## Chapter contract\n- Goal: x",
+                },
+                {
+                    "chapter": 6,
+                    "goal": "Escape",
+                    "beats": [
+                        {
+                            "beat_type": "hook",
+                            "summary": "The gate falls",
+                            "value_axis": "safe→trapped",
+                            "witnesses": ["Mara"],
+                        }
+                    ],
+                    "contract": "",
+                },
             ],
         }
-        profile = {"content_language": "en-US",
-                   "quality_rules": {"chapter_word_range": [1500, 2500]}}
+        profile = {
+            "content_language": "en-US",
+            "quality_rules": {"chapter_word_range": [1500, 2500]},
+        }
         msg, _ = build_batch_prompt(ws, profile)
         assert re.search(r"[㐀-鿿]", msg) is None
         assert "## Batch Writing Task" in msg and "=== CHAPTER 5 START ===" in msg
@@ -464,27 +547,47 @@ class TestBatchPrompt:
         )
 
         conn, _ = db
-        initialize_project_writing_profile(conn, {
-            "content_language": "en-US", "target_market": "global_english",
-            "publication_format": "web_serial", "primary_genre": "fantasy",
-            "writing_profile_id": "en_progression_serial_v1",
-        })
+        initialize_project_writing_profile(
+            conn,
+            {
+                "content_language": "en-US",
+                "target_market": "global_english",
+                "publication_format": "web_serial",
+                "primary_genre": "fantasy",
+                "writing_profile_id": "en_progression_serial_v1",
+            },
+        )
         profile = get_project_writing_profile(conn, chapter=5)
         words = ("Mara crossed the yard and studied the old gate with care. " * 140).strip()
 
         def factory(messages, model=""):
-            return (f"=== CHAPTER 5 START ===\n{words}\n=== CHAPTER 5 END ===\n"
-                    "=== CHAPTER 6 START ===\n" + "错误语言。" * 400 + "\n=== CHAPTER 6 END ===")
+            return (
+                f"=== CHAPTER 5 START ===\n{words}\n=== CHAPTER 5 END ===\n"
+                "=== CHAPTER 6 START ===\n" + "错误语言。" * 400 + "\n=== CHAPTER 6 END ==="
+            )
 
         fake = LongFake(factory=factory)
         gw = LLMGateway(fake, BudgetLedger(max_tokens=10_000_000, max_usd=100.0))
         stable = "## Locked Writing Profile\nCache identity: en"
-        ws = {"writing_profile": profile, "stable_context": stable,
-              "batch_chapters": [{"chapter": 5, "goal": "g", "beats": BEATS, "contract": ""},
-                                 {"chapter": 6, "goal": "g", "beats": BEATS, "contract": ""}]}
-        ctx = SkillContext(project_id="p", target_chapter=5, mode="human_gate", as_of_chapter=4,
-                           budget=gw.ledger, llm=gw, conn=conn, workspace=ws,
-                           extra={"draft_target_chars": 3000})
+        ws = {
+            "writing_profile": profile,
+            "stable_context": stable,
+            "batch_chapters": [
+                {"chapter": 5, "goal": "g", "beats": BEATS, "contract": ""},
+                {"chapter": 6, "goal": "g", "beats": BEATS, "contract": ""},
+            ],
+        }
+        ctx = SkillContext(
+            project_id="p",
+            target_chapter=5,
+            mode="human_gate",
+            as_of_chapter=4,
+            budget=gw.ledger,
+            llm=gw,
+            conn=conn,
+            workspace=ws,
+            extra={"draft_target_chars": 3000},
+        )
         result = ChapterBatchDraftSkill().run(ctx)
         assert result.ok
         assert ws["batch_drafts"] == {5: words}
@@ -500,9 +603,17 @@ class TestGeminiIntegration:
 
     @pytest.fixture(autouse=True)
     def _clean_env(self, monkeypatch):
-        for name in ("NOVELFORGE_PROVIDER", "GEMINI_API_KEY", "GOOGLE_API_KEY", "GEMINI_BASE_URL",
-                     "NOVELFORGE_GEMINI_BASE_URL", "NOVELFORGE_GEMINI_SAFETY_THRESHOLD",
-                     "NOVELFORGE_FAST_MODEL", "NOVELFORGE_MID_MODEL", "NOVELFORGE_STRONG_MODEL"):
+        for name in (
+            "NOVELFORGE_PROVIDER",
+            "GEMINI_API_KEY",
+            "GOOGLE_API_KEY",
+            "GEMINI_BASE_URL",
+            "NOVELFORGE_GEMINI_BASE_URL",
+            "NOVELFORGE_GEMINI_SAFETY_THRESHOLD",
+            "NOVELFORGE_FAST_MODEL",
+            "NOVELFORGE_MID_MODEL",
+            "NOVELFORGE_STRONG_MODEL",
+        ):
             monkeypatch.delenv(name, raising=False)
 
     def test_gemini_argon_gateway_gets_full_batch_capacity(self, db):
@@ -537,14 +648,18 @@ class TestGeminiIntegration:
                 cand["finishReason"] = finish
             if token:
                 cand["continuationToken"] = token
-            return {"candidates": [cand], "usageMetadata": {
-                "promptTokenCount": 1000, "candidatesTokenCount": 4000}}
+            return {
+                "candidates": [cand],
+                "usageMetadata": {"promptTokenCount": 1000, "candidatesTokenCount": 4000},
+            }
 
         out = batch_output([1, 2]) + "\n\n【第3章·开始】\n" + chapter_body(3, 30)
         cut = len(out) // 2
         # long decode：第一跳 CONTINUATION 续接，第二跳在第 3 章中途撞上 MAX_TOKENS
-        hops = [[chunk(out[:cut], finish="CONTINUATION", token="tok-1")],
-                [chunk(out[cut:], finish="MAX_TOKENS")]]
+        hops = [
+            [chunk(out[:cut], finish="CONTINUATION", token="tok-1")],
+            [chunk(out[cut:], finish="MAX_TOKENS")],
+        ]
         requests: list[dict] = []
 
         def transport(url, headers, body, timeout):
@@ -553,15 +668,29 @@ class TestGeminiIntegration:
 
         conn, _ = db
         profile = get_project_writing_profile(conn, chapter=1)
-        gw = LLMGateway(GeminiProvider(api_key="test-key", transport=transport),
-                        BudgetLedger(max_tokens=10_000_000, max_usd=100.0),
-                        model_map=GEMINI_MODELS)
-        ws = {"writing_profile": profile, "stable_context": "## 项目写作配置（锁定）\n缓存标识：zh",
-              "batch_chapters": [{"chapter": c, "goal": "g", "beats": BEATS, "contract": ""}
-                                 for c in (1, 2, 3)]}
-        ctx = SkillContext(project_id="p", target_chapter=1, mode="human_gate", as_of_chapter=0,
-                           budget=gw.ledger, llm=gw, conn=conn, workspace=ws,
-                           extra={"draft_target_chars": 3000})
+        gw = LLMGateway(
+            GeminiProvider(api_key="test-key", transport=transport),
+            BudgetLedger(max_tokens=10_000_000, max_usd=100.0),
+            model_map=GEMINI_MODELS,
+        )
+        ws = {
+            "writing_profile": profile,
+            "stable_context": "## 项目写作配置（锁定）\n缓存标识：zh",
+            "batch_chapters": [
+                {"chapter": c, "goal": "g", "beats": BEATS, "contract": ""} for c in (1, 2, 3)
+            ],
+        }
+        ctx = SkillContext(
+            project_id="p",
+            target_chapter=1,
+            mode="human_gate",
+            as_of_chapter=0,
+            budget=gw.ledger,
+            llm=gw,
+            conn=conn,
+            workspace=ws,
+            extra={"draft_target_chars": 3000},
+        )
         result = ChapterBatchDraftSkill().run(ctx)
         assert result.ok
         per_chapter = per_chapter_output_tokens(profile, 3000)
@@ -573,6 +702,7 @@ class TestGeminiIntegration:
 
 # ── 4. 编排器接缝 ─────────────────────────────────────────────────────────────
 
+
 class TestOrchestratorSeam:
     def test_predrafted_text_skips_plan_and_draft(self, db):
         conn, path = db
@@ -580,8 +710,12 @@ class TestOrchestratorSeam:
         fake = FakeProvider(factory=script)
         events = []
         outcome = make_factory(path, fake)().generate_chapter(
-            1, conn, chapter_goal="入门",
-            predrafted_text=chapter_body(1), predrafted_beats=BEATS, batch_id="batch_x",
+            1,
+            conn,
+            chapter_goal="入门",
+            predrafted_text=chapter_body(1),
+            predrafted_beats=BEATS,
+            batch_id="batch_x",
             progress_cb=lambda stage, status, detail: events.append((stage, detail)),
         )
         assert outcome.ok and outcome.run_id
@@ -601,7 +735,10 @@ class TestOrchestratorSeam:
         conn, path = db
         fake = FakeProvider(factory=Script())
         outcome = make_factory(path, fake)().generate_chapter(
-            1, conn, chapter_goal="入门", predrafted_text=chapter_body(1),
+            1,
+            conn,
+            chapter_goal="入门",
+            predrafted_text=chapter_body(1),
         )
         assert outcome.ok
         assert any("规划任务" in u for u in users(fake))
@@ -625,7 +762,10 @@ class TestOrchestratorSeam:
                 raise RuntimeError("callback exploded")
 
         outcome = make_factory(path, FakeProvider(factory=Script()))().generate_chapter(
-            1, conn, chapter_goal="入门", progress_cb=boom,
+            1,
+            conn,
+            chapter_goal="入门",
+            progress_cb=boom,
         )
         assert not outcome.ok and outcome.run_id
         assert "callback exploded" in outcome.error
@@ -642,6 +782,7 @@ class TestOrchestratorSeam:
 
 # ── 5. run_batch 端到端 ───────────────────────────────────────────────────────
 
+
 class TestRunBatch:
     def test_three_chapter_batch_end_to_end(self, db):
         from novelforge.app.chapter_suggest import next_chapter_no
@@ -654,14 +795,16 @@ class TestRunBatch:
         pipeline_only: dict[int, int] = {}
         events: list[dict] = []
         out = run_batch(
-            conn, start_chapter=1, count=3,
+            conn,
+            start_chapter=1,
+            count=3,
             make_orchestrator=make_factory(path, fake, scales=scales),
             progress_cb=events.append,
             chapter_cb=lambda ch, oc: pipeline_only.__setitem__(ch, oc.usage_tokens),
         )
         assert (out.mode, out.status, out.error) == ("batch", "completed", None)
-        assert script.batch_calls == [[1, 2, 3]]            # ONE 连写调用
-        assert 3 in scales                                  # 连写调用走 ×3 预算的 gateway
+        assert script.batch_calls == [[1, 2, 3]]  # ONE 连写调用
+        assert 3 in scales  # 连写调用走 ×3 预算的 gateway
         assert not any("本章任务" in u for u in users(fake))  # 没有单章起草
         assert not any("创作助手" in (c["system"] or "") for c in fake.calls)
 
@@ -681,10 +824,14 @@ class TestRunBatch:
             (out.batch_id,),
         ).fetchall()
         assert [(r["chapter"], r["status"]) for r in bch] == [
-            (1, "accepted"), (2, "accepted"), (3, "accepted")]
+            (1, "accepted"),
+            (2, "accepted"),
+            (3, "accepted"),
+        ]
         assert [r["run_id"] for r in bch] == [r["run_id"] for r in rows]
         batch_row = conn.execute(
-            "SELECT status, origin, tokens_spent FROM draft_batches WHERE id=?", (out.batch_id,),
+            "SELECT status, origin, tokens_spent FROM draft_batches WHERE id=?",
+            (out.batch_id,),
         ).fetchone()
         assert (batch_row["status"], batch_row["origin"]) == ("completed", "api")
         assert batch_row["tokens_spent"] == out.batch_tokens > 0
@@ -696,8 +843,14 @@ class TestRunBatch:
             assert r["tokens_spent"] > pipeline_only[r["chapter"]]
 
         kinds = [e["event"] for e in events if e["event"] != "stage"]
-        assert kinds == ["batch_start", "batch_draft", "chapter_done", "chapter_done",
-                         "chapter_done", "batch_done"]
+        assert kinds == [
+            "batch_start",
+            "batch_draft",
+            "chapter_done",
+            "chapter_done",
+            "chapter_done",
+            "batch_done",
+        ]
         stages = [e for e in events if e["event"] == "stage"]
         assert stages and all(e["chapter"] in (1, 2, 3) for e in stages)
         assert [e["chapter"] for e in events if e["event"] == "chapter_done"] == [1, 2, 3]
@@ -707,27 +860,38 @@ class TestRunBatch:
         from novelforge.control_plane.batch import run_batch
 
         conn, path = db
-        conn.execute("INSERT INTO chapter_cards(id, chapter, title, goal, status)"
-                     " VALUES('card2', 2, '夜探', '潜入藏经阁', 'planned')")
+        conn.execute(
+            "INSERT INTO chapter_cards(id, chapter, title, goal, status)"
+            " VALUES('card2', 2, '夜探', '潜入藏经阁', 'planned')"
+        )
         for seq, beat in enumerate(BEATS, 1):
             conn.execute(
                 "INSERT INTO beats(id, chapter, seq, beat_type, summary, value_axis, status)"
                 " VALUES(?, 2, ?, ?, ?, ?, 'planned')",
-                (f"b2_{seq}", seq, beat["beat_type"], beat["summary"] + "·契约",
-                 beat["value_axis"]),
+                (
+                    f"b2_{seq}",
+                    seq,
+                    beat["beat_type"],
+                    beat["summary"] + "·契约",
+                    beat["value_axis"],
+                ),
             )
         conn.commit()
         script = Script()
         fake = LongFake(factory=script)
-        out = run_batch(conn, start_chapter=1, count=2,
-                        make_orchestrator=make_factory(path, fake),
-                        chapter_goals={"1": "拜入山门"})
+        out = run_batch(
+            conn,
+            start_chapter=1,
+            count=2,
+            make_orchestrator=make_factory(path, fake),
+            chapter_goals={"1": "拜入山门"},
+        )
         assert out.status == "completed"
-        assert script.planner_calls == {1: 1}               # 第 2 章用已计划节拍，不跑 planner
+        assert script.planner_calls == {1: 1}  # 第 2 章用已计划节拍，不跑 planner
         prompt = next(u for u in users(fake) if "## 连写任务" in u)
-        sec2 = prompt[prompt.index("## 连写第 2/2 章 · 第 2 章"):]
+        sec2 = prompt[prompt.index("## 连写第 2/2 章 · 第 2 章") :]
         assert "核心目标：潜入藏经阁" in sec2 and "开场·契约" in sec2
-        sec1 = prompt[prompt.index("## 连写第 1/2 章 · 第 1 章"):prompt.index("## 连写第 2/2 章")]
+        sec1 = prompt[prompt.index("## 连写第 1/2 章 · 第 1 章") : prompt.index("## 连写第 2/2 章")]
         assert "章节目标：拜入山门" in sec1
 
     def test_batch_prefix_matches_single_chapter_prefix(self, tmp_path):
@@ -752,10 +916,17 @@ class TestRunBatch:
 
         conn = init_db(batch_db)
         batched = LongFake(factory=Script())
-        run_batch(conn, start_chapter=1, count=2, make_orchestrator=make_factory(batch_db, batched),
-                  chapter_goals={"1": "入门"})
+        run_batch(
+            conn,
+            start_chapter=1,
+            count=2,
+            make_orchestrator=make_factory(batch_db, batched),
+            chapter_goals={"1": "入门"},
+        )
         conn.close()
-        batch_call = next(c for c in batched.calls if "## 连写任务" in str(c["messages"][-1].content))
+        batch_call = next(
+            c for c in batched.calls if "## 连写任务" in str(c["messages"][-1].content)
+        )
 
         n_single = draft_call["cache_hint"].user_prefix_chars
         n_batch = batch_call["cache_hint"].user_prefix_chars
@@ -774,7 +945,8 @@ class TestRunBatch:
             if n == 2:
                 side = sqlite3.connect(str(path))
                 committed_at_retry.append(
-                    side.execute("SELECT COALESCE(MAX(chapter), 0) FROM draft_index").fetchone()[0])
+                    side.execute("SELECT COALESCE(MAX(chapter), 0) FROM draft_index").fetchone()[0]
+                )
                 side.close()
 
         script = Script(
@@ -782,16 +954,23 @@ class TestRunBatch:
             on_batch=on_batch,
         )
         events: list[dict] = []
-        out = run_batch(conn, start_chapter=1, count=3,
-                        make_orchestrator=make_factory(path, LongFake(factory=script)),
-                        progress_cb=events.append)
+        out = run_batch(
+            conn,
+            start_chapter=1,
+            count=3,
+            make_orchestrator=make_factory(path, LongFake(factory=script)),
+            progress_cb=events.append,
+        )
         assert script.batch_calls == [[1, 2, 3], [2, 3]]
-        assert committed_at_retry == [1]                    # 重写前只有第 1 章落库
+        assert committed_at_retry == [1]  # 重写前只有第 1 章落库
         assert (out.status, out.regenerations, len(out.batch_ids)) == ("completed", 1, 2)
         assert _draft_index(conn) == [(1, 0), (2, 0), (3, 0)]
         first, second = out.batch_ids
         assert _batch_rows(conn, first) == [
-            (1, "accepted", None), (2, "rejected", "too_short"), (3, "discarded", "after_rejected:2")]
+            (1, "accepted", None),
+            (2, "rejected", "too_short"),
+            (3, "discarded", "after_rejected:2"),
+        ]
         assert [r[:2] for r in _batch_rows(conn, second)] == [(2, "accepted"), (3, "accepted")]
         assert out.discarded == [
             {"chapter": 2, "batch_id": first, "reason": "too_short"},
@@ -799,8 +978,11 @@ class TestRunBatch:
         ]
         statuses = dict(conn.execute("SELECT id, status FROM draft_batches").fetchall())
         assert statuses == {first: "partial", second: "completed"}
-        detail = json.loads(conn.execute(
-            "SELECT detail_json FROM draft_batches WHERE id=?", (second,)).fetchone()[0])
+        detail = json.loads(
+            conn.execute("SELECT detail_json FROM draft_batches WHERE id=?", (second,)).fetchone()[
+                0
+            ]
+        )
         assert detail["kind"] == "regenerate" and detail["root_batch_id"] == first
         discarded = next(e for e in events if e["event"] == "batch_discarded")
         regen = next(e for e in events if e["event"] == "batch_regenerate")
@@ -822,22 +1004,31 @@ class TestRunBatch:
         script = Script(revise=revise)
         # 首个窗口里第 2 章规划失败（含升档重试）→ 无节拍 → beat_contract block → 触发修订
         script.planner = lambda ch, n: "[]" if (ch == 2 and not script.batch_calls) else BEATS_JSON
-        out = run_batch(conn, start_chapter=1, count=3,
-                        make_orchestrator=make_factory(path, LongFake(factory=script)))
+        out = run_batch(
+            conn,
+            start_chapter=1,
+            count=3,
+            make_orchestrator=make_factory(path, LongFake(factory=script)),
+        )
         assert script.batch_calls == [[1, 2, 3], [2, 3]]
         assert (out.status, out.regenerations) == ("completed", 1)
         first, second = out.batch_ids
         failed = [o for o in out.rejected]
         assert len(failed) == 1 and failed[0].chapter == 2 and "revise exploded" in failed[0].error
         crashed = conn.execute(
-            "SELECT batch_id, detail_json FROM pipeline_run WHERE status='crashed'").fetchall()
+            "SELECT batch_id, detail_json FROM pipeline_run WHERE status='crashed'"
+        ).fetchall()
         assert len(crashed) == 1 and crashed[0]["batch_id"] == first
         assert json.loads(crashed[0]["detail_json"])["failure_reason"] == "exception"
         rows = _batch_rows(conn, first)
         assert rows[0][:2] == (1, "accepted")
         assert rows[1][:2] == (2, "rejected") and "revise exploded" in rows[1][2]
         assert rows[2] == (3, "discarded", "after_failed:2")
-        assert _draft_index(conn) == [(1, 0), (2, 0), (3, 0)]   # 失败稿从未落库（每章只有首个修订轮）
+        assert _draft_index(conn) == [
+            (1, 0),
+            (2, 0),
+            (3, 0),
+        ]  # 失败稿从未落库（每章只有首个修订轮）
         assert [o.chapter for o in out.outcomes] == [1, 2, 2, 3]
         assert [s["ok"] for s in out.to_summary()["chapters"]] == [True, False, True, True]
 
@@ -847,17 +1038,23 @@ class TestRunBatch:
         conn, path = db
 
         def tweak(cfg):
-            cfg.max_revise_loops = 0          # 不修订 → block 残留
+            cfg.max_revise_loops = 0  # 不修订 → block 残留
 
         script = Script()
         script.planner = lambda ch, n: "[]" if (ch == 1 and not script.batch_calls) else BEATS_JSON
-        out = run_batch(conn, start_chapter=1, count=3,
-                        make_orchestrator=make_factory(path, LongFake(factory=script), tweak=tweak))
+        out = run_batch(
+            conn,
+            start_chapter=1,
+            count=3,
+            make_orchestrator=make_factory(path, LongFake(factory=script), tweak=tweak),
+        )
         assert script.batch_calls == [[1, 2, 3], [2, 3]]
         first = out.batch_ids[0]
         assert _batch_rows(conn, first) == [
-            (1, "accepted", None), (2, "discarded", "after_blocked:1"),
-            (3, "discarded", "after_blocked:1")]
+            (1, "accepted", None),
+            (2, "discarded", "after_blocked:1"),
+            (3, "discarded", "after_blocked:1"),
+        ]
         assert out.accepted[0].chapter == 1
         assert any(i.get("severity") == "block" for i in out.accepted[0].issues)
         assert (out.status, out.regenerations) == ("completed", 1)
@@ -872,15 +1069,23 @@ class TestRunBatch:
             cfg.batch.max_regenerations = 1
 
         script = Script(batch=lambda n, chs: batch_output(chs, short={2}))
-        out = run_batch(conn, start_chapter=1, count=3,
-                        make_orchestrator=make_factory(path, LongFake(factory=script), tweak=tweak))
+        out = run_batch(
+            conn,
+            start_chapter=1,
+            count=3,
+            make_orchestrator=make_factory(path, LongFake(factory=script), tweak=tweak),
+        )
         assert script.batch_calls == [[1, 2, 3], [2, 3]]
         assert (out.status, out.regenerations, out.next_chapter) == ("partial", 1, 2)
         assert "max regenerations" in out.error
         assert [o.chapter for o in out.accepted] == [1]
         assert _draft_index(conn) == [(1, 0)]
-        statuses = [r[0] for r in conn.execute(
-            "SELECT status FROM draft_batches ORDER BY created_at, rowid").fetchall()]
+        statuses = [
+            r[0]
+            for r in conn.execute(
+                "SELECT status FROM draft_batches ORDER BY created_at, rowid"
+            ).fetchall()
+        ]
         assert statuses == ["partial", "failed"]
 
     def test_isolated_failures_in_separate_windows_do_not_stop_run(self, db):
@@ -891,7 +1096,7 @@ class TestRunBatch:
         from novelforge.writing_profiles import get_project_writing_profile
 
         conn, path = db
-        short_by_call = {1: {2}, 3: {5}, 5: {8}}       # 第 1/3/5 次连写各有一章过短
+        short_by_call = {1: {2}, 3: {5}, 5: {8}}  # 第 1/3/5 次连写各有一章过短
         script = Script(batch=lambda n, chs: batch_output(chs, short=short_by_call.get(n, ())))
         fake = LongFake(factory=script)
         fake.max_out = per_chapter_output_tokens(get_project_writing_profile(conn, chapter=1)) * 2
@@ -911,8 +1116,12 @@ class TestRunBatch:
 
         # 首窗接受第 1 章（有进展、清零）后第 2 章反复过短：第 2 章只获 1 次重写
         script = Script(batch=lambda n, chs: batch_output(chs, short={2}))
-        out = run_batch(conn, start_chapter=1, count=4,
-                        make_orchestrator=make_factory(path, LongFake(factory=script), tweak=tweak))
+        out = run_batch(
+            conn,
+            start_chapter=1,
+            count=4,
+            make_orchestrator=make_factory(path, LongFake(factory=script), tweak=tweak),
+        )
         assert script.batch_calls == [[1, 2, 3, 4], [2, 3, 4]]
         assert (out.status, out.error_kind, out.next_chapter) == ("partial", "regenerations", 2)
 
@@ -929,24 +1138,30 @@ class TestRunBatch:
         conn.commit()
         script = Script()
         fake = LongFake(factory=script)
-        out = run_batch(conn, start_chapter=1, count=3,
-                        make_orchestrator=make_factory(
-                            path, fake, tweak=lambda c: setattr(c.settle, "enabled", True)))
+        out = run_batch(
+            conn,
+            start_chapter=1,
+            count=3,
+            make_orchestrator=make_factory(
+                path, fake, tweak=lambda c: setattr(c.settle, "enabled", True)
+            ),
+        )
         assert (out.status, script.batch_calls) == ("completed", [[1, 2, 3]])
         prompt = next(u for u in users(fake) if "## 连写任务" in u)
-        reminder = "- 血仇（第1章埋下，已 2 章未提及）"     # remind_every=2：第 3 章到期
-        head = prompt[:prompt.index("## 连写第 1/3 章")]
-        sec12 = prompt[prompt.index("## 连写第 1/3 章"):prompt.index("## 连写第 3/3 章")]
-        sec3 = prompt[prompt.index("## 连写第 3/3 章"):prompt.index("## 连写任务")]
+        reminder = "- 血仇（第1章埋下，已 2 章未提及）"  # remind_every=2：第 3 章到期
+        head = prompt[: prompt.index("## 连写第 1/3 章")]
+        sec12 = prompt[prompt.index("## 连写第 1/3 章") : prompt.index("## 连写第 3/3 章")]
+        sec3 = prompt[prompt.index("## 连写第 3/3 章") : prompt.index("## 连写任务")]
         assert "承诺提醒" not in head and "血仇" not in sec12
-        order = [sec3.index(x) for x in (
-            "### 第 3 章动态提示", "#### 承诺提醒", reminder, "### 第 3 章写作要求")]
+        order = [
+            sec3.index(x)
+            for x in ("### 第 3 章动态提示", "#### 承诺提醒", reminder, "### 第 3 章写作要求")
+        ]
         assert order == sorted(order)
         for marker in _FORBIDDEN_MARKERS:
             assert marker not in prompt, marker
         # 补规划同样看到本章自己的 brief
-        planner3 = next(u for u in users(fake)
-                        if "规划任务" in u and "当前章节：第 3 章" in u)
+        planner3 = next(u for u in users(fake) if "规划任务" in u and "当前章节：第 3 章" in u)
         assert reminder in planner3
         # 连写章逐章跑完扩展结算（无降级），且每章恰好一次伏笔结算调用
         assert script.settle_calls == 3
@@ -972,8 +1187,12 @@ class TestRunBatch:
 
         monkeypatch.setattr(orch_mod, "_complete_pipeline_run", flaky_complete)
         script = Script()
-        out = run_batch(conn, start_chapter=1, count=3,
-                        make_orchestrator=make_factory(path, LongFake(factory=script)))
+        out = run_batch(
+            conn,
+            start_chapter=1,
+            count=3,
+            make_orchestrator=make_factory(path, LongFake(factory=script)),
+        )
         assert script.batch_calls == [[1, 2, 3]]
         assert (out.status, out.regenerations) == ("completed", 0)
         assert _draft_index(conn) == [(1, 0), (2, 0), (3, 0)]
@@ -1006,8 +1225,12 @@ class TestRunBatch:
         out = run_batch(conn, start_chapter=1, count=4, make_orchestrator=make_factory(path, fake))
         assert script.batch_calls == [[1, 2], [3, 4]]
         assert (out.status, out.regenerations) == ("completed", 0)
-        kinds = [json.loads(r[0])["kind"] for r in conn.execute(
-            "SELECT detail_json FROM draft_batches ORDER BY created_at, rowid").fetchall()]
+        kinds = [
+            json.loads(r[0])["kind"]
+            for r in conn.execute(
+                "SELECT detail_json FROM draft_batches ORDER BY created_at, rowid"
+            ).fetchall()
+        ]
         assert kinds == ["initial", "continue"]
         prompts = [u for u in users(fake) if "## 连写任务" in u]
         assert old_key in prompts[0] and new_key not in prompts[0]
@@ -1022,16 +1245,23 @@ class TestRunBatch:
             raise RuntimeError("provider exploded")
 
         events: list[dict] = []
-        out = run_batch(conn, start_chapter=1, count=3,
-                        make_orchestrator=make_factory(path, LongFake(factory=Script(batch=explode))),
-                        progress_cb=events.append)
+        out = run_batch(
+            conn,
+            start_chapter=1,
+            count=3,
+            make_orchestrator=make_factory(path, LongFake(factory=Script(batch=explode))),
+            progress_cb=events.append,
+        )
         assert (out.status, out.error_kind, out.regenerations) == ("failed", "exception", 0)
         assert "provider exploded" in out.error
         row = conn.execute("SELECT status, tokens_spent, detail_json FROM draft_batches").fetchone()
-        assert row["status"] == "failed" and "provider exploded" in json.loads(row["detail_json"])["error"]
+        assert (
+            row["status"] == "failed"
+            and "provider exploded" in json.loads(row["detail_json"])["error"]
+        )
         draft_ev = next(e for e in events if e["event"] == "batch_draft")
         assert draft_ev["parsed"] == [] and "provider exploded" in draft_ev["error"]
-        assert draft_ev["tokens"] == row["tokens_spent"] == out.usage_tokens > 0   # 规划调用已花钱
+        assert draft_ev["tokens"] == row["tokens_spent"] == out.usage_tokens > 0  # 规划调用已花钱
         assert _draft_index(conn) == []
         assert conn.execute("SELECT COUNT(*) FROM pipeline_run").fetchone()[0] == 0
 
@@ -1040,9 +1270,12 @@ class TestRunBatch:
 
         conn, path = db
         script = Script()
-        out = run_batch(conn, start_chapter=1, count=3,
-                        make_orchestrator=make_factory(path, LongFake(factory=script),
-                                                       batch_ledger_tokens=500))
+        out = run_batch(
+            conn,
+            start_chapter=1,
+            count=3,
+            make_orchestrator=make_factory(path, LongFake(factory=script), batch_ledger_tokens=500),
+        )
         assert (out.status, out.error_kind) == ("failed", "circuit_broken")
         assert script.batch_calls == []
         assert conn.execute("SELECT status FROM draft_batches").fetchone()[0] == "failed"
@@ -1059,8 +1292,12 @@ class TestRunBatch:
         out = run_batch(conn, start_chapter=1, count=3, make_orchestrator=make_factory(path, fake))
         assert script.batch_calls == [[1, 2], [3]]
         assert (out.status, out.regenerations, out.capacity) == ("completed", 0, 2)
-        kinds = [json.loads(r[0])["kind"] for r in conn.execute(
-            "SELECT detail_json FROM draft_batches ORDER BY created_at, rowid").fetchall()]
+        kinds = [
+            json.loads(r[0])["kind"]
+            for r in conn.execute(
+                "SELECT detail_json FROM draft_batches ORDER BY created_at, rowid"
+            ).fetchall()
+        ]
         assert kinds == ["initial", "continue"]
 
     def test_cancel_between_chapters(self, db):
@@ -1069,7 +1306,9 @@ class TestRunBatch:
         conn, path = db
         flag = {"cancel": False}
         out = run_batch(
-            conn, start_chapter=1, count=3,
+            conn,
+            start_chapter=1,
+            count=3,
             make_orchestrator=make_factory(path, LongFake(factory=Script())),
             cancel_cb=lambda: flag["cancel"],
             chapter_cb=lambda ch, oc: flag.__setitem__("cancel", True),
@@ -1077,7 +1316,10 @@ class TestRunBatch:
         assert out.status == "canceled"
         assert [o.chapter for o in out.accepted] == [1]
         assert _batch_rows(conn, out.batch_id) == [
-            (1, "accepted", None), (2, "discarded", "canceled"), (3, "discarded", "canceled")]
+            (1, "accepted", None),
+            (2, "discarded", "canceled"),
+            (3, "discarded", "canceled"),
+        ]
         assert conn.execute("SELECT status FROM draft_batches").fetchone()[0] == "canceled"
         assert _draft_index(conn) == [(1, 0)]
 
@@ -1087,16 +1329,28 @@ class TestRunBatch:
         conn, path = db
         fake = FakeProvider(factory=Script())
         events: list[dict] = []
-        out = run_batch(conn, start_chapter=1, count=2,
-                        make_orchestrator=make_factory(path, fake), progress_cb=events.append)
+        out = run_batch(
+            conn,
+            start_chapter=1,
+            count=2,
+            make_orchestrator=make_factory(path, fake),
+            progress_cb=events.append,
+        )
         assert (out.mode, out.status, out.batch_id) == ("sequential", "completed", None)
         assert sum("本章任务" in u for u in users(fake)) == 2
         assert not any("## 连写任务" in u for u in users(fake))
         assert [r[0] for r in conn.execute("SELECT batch_id FROM pipeline_run").fetchall()] == [
-            None, None]
+            None,
+            None,
+        ]
         assert conn.execute("SELECT COUNT(*) FROM draft_batches").fetchone()[0] == 0
-        assert events[0] == {"event": "batch_start", "batch_id": None, "mode": "sequential",
-                             "chapters": [1, 2], "capacity": 1}
+        assert events[0] == {
+            "event": "batch_start",
+            "batch_id": None,
+            "mode": "sequential",
+            "chapters": [1, 2],
+            "capacity": 1,
+        }
         assert _draft_index(conn) == [(1, 0), (2, 0)]
 
     def test_sequential_stops_on_failed_chapter(self, db):
@@ -1112,28 +1366,42 @@ class TestRunBatch:
 
 # ── 6. 启动期 sweep ───────────────────────────────────────────────────────────
 
+
 def _insert_stale_batch(conn, batch_id="batch_stale"):
-    conn.execute("INSERT INTO draft_batches(id, start_chapter, end_chapter, status, origin)"
-                 " VALUES(?, 1, 2, 'running', 'api')", (batch_id,))
+    conn.execute(
+        "INSERT INTO draft_batches(id, start_chapter, end_chapter, status, origin)"
+        " VALUES(?, 1, 2, 'running', 'api')",
+        (batch_id,),
+    )
     conn.executemany(
         "INSERT INTO draft_batch_chapters(id, batch_id, chapter, seq, draft_text, status)"
         " VALUES(?, ?, ?, ?, ?, ?)",
-        [(f"{batch_id}_1", batch_id, 1, 1, "x", "accepted"),
-         (f"{batch_id}_2", batch_id, 2, 2, "y", "pending")],
+        [
+            (f"{batch_id}_1", batch_id, 1, 1, "x", "accepted"),
+            (f"{batch_id}_2", batch_id, 2, 2, "y", "pending"),
+        ],
     )
-    conn.execute("INSERT INTO draft_batches(id, start_chapter, end_chapter, status, origin)"
-                 " VALUES(?, 3, 3, 'completed', 'api')", (f"{batch_id}_done",))
+    conn.execute(
+        "INSERT INTO draft_batches(id, start_chapter, end_chapter, status, origin)"
+        " VALUES(?, 3, 3, 'completed', 'api')",
+        (f"{batch_id}_done",),
+    )
     conn.commit()
 
 
 def _assert_swept(conn, batch_id="batch_stale"):
-    row = conn.execute("SELECT status, detail_json FROM draft_batches WHERE id=?",
-                       (batch_id,)).fetchone()
+    row = conn.execute(
+        "SELECT status, detail_json FROM draft_batches WHERE id=?", (batch_id,)
+    ).fetchone()
     assert row["status"] == "failed"
     assert json.loads(row["detail_json"])["failure_reason"] == "interrupted"
     assert _batch_rows(conn, batch_id) == [(1, "accepted", None), (2, "discarded", "interrupted")]
-    assert conn.execute("SELECT status FROM draft_batches WHERE id=?",
-                        (f"{batch_id}_done",)).fetchone()[0] == "completed"
+    assert (
+        conn.execute(
+            "SELECT status FROM draft_batches WHERE id=?", (f"{batch_id}_done",)
+        ).fetchone()[0]
+        == "completed"
+    )
 
 
 class TestStartupSweep:
@@ -1145,10 +1413,10 @@ class TestStartupSweep:
         conn = init_db(path)
         _insert_stale_batch(conn)
         conn.close()
-        conn = init_db(path)          # 已有库 → 迁移 + 启动期 sweep
+        conn = init_db(path)  # 已有库 → 迁移 + 启动期 sweep
         try:
             _assert_swept(conn)
-            assert sweep_stale_batches(conn) == []      # 幂等
+            assert sweep_stale_batches(conn) == []  # 幂等
         finally:
             conn.close()
 
@@ -1162,11 +1430,13 @@ class TestStartupSweep:
 
 # ── 7. HTTP API / SSE / autopilot ─────────────────────────────────────────────
 
+
 @pytest.fixture
 def tmp_data(tmp_path, monkeypatch):
     monkeypatch.setenv("NOVELFORGE_DATA", str(tmp_path))
     import novelforge.app.autopilot_manager as ap_mod
     import novelforge.app.deps as deps_mod
+
     monkeypatch.setattr(deps_mod, "_DATA_ROOT", tmp_path)
     monkeypatch.setattr(deps_mod, "_REGISTRY_FILE", tmp_path / "projects.json")
     deps_mod._registry = None
@@ -1179,6 +1449,7 @@ def tmp_data(tmp_path, monkeypatch):
 @pytest.fixture
 def client(tmp_data):
     from novelforge.app.main import app
+
     with TestClient(app) as c:
         yield c
 
@@ -1192,6 +1463,7 @@ def project(client):
 
 def _open_conn(project_id):
     from novelforge.app.deps import get_registry
+
     return get_registry().open_conn(project_id)
 
 
@@ -1202,8 +1474,9 @@ def _patch_api(monkeypatch, provider):
         cfg.recall.enable_summaries = False
         reg = SkillRegistry()
         register_default_skills(reg)
-        gw = LLMGateway(provider, BudgetLedger(max_tokens=10_000_000, max_usd=100.0,
-                                               max_revise_rounds=100))
+        gw = LLMGateway(
+            provider, BudgetLedger(max_tokens=10_000_000, max_usd=100.0, max_revise_rounds=100)
+        )
         return Orchestrator(gw, reg, cfg)
 
     monkeypatch.setattr(api_orch, "_build_orch", build)
@@ -1218,17 +1491,19 @@ class TestBatchApi:
         body = r.json()
         assert (body["mode"], body["status"], body["error"]) == ("batch", "completed", None)
         assert [c["chapter"] for c in body["chapters"]] == [1, 2]
-        assert all(c["ok"] and c["run_id"] and c["batch_id"] == body["batch_id"]
-                   for c in body["chapters"])
+        assert all(
+            c["ok"] and c["run_id"] and c["batch_id"] == body["batch_id"] for c in body["chapters"]
+        )
         assert body["next_chapter"] == 3 and body["batch_tokens"] > 0
         assert script.batch_calls == [[1, 2]]
         assert client.get(f"/v1/{project}/pipeline/next").json()["next_chapter"] == 3
         # 运行历史/详情可按批次归组
         runs = client.get(f"/v1/{project}/pipeline/runs").json()
         assert {r["chapter"]: r["batch_id"] for r in runs} == {
-            1: body["batch_id"], 2: body["batch_id"]}
-        run1 = client.get(
-            f"/v1/{project}/pipeline/runs/{body['chapters'][0]['run_id']}").json()
+            1: body["batch_id"],
+            2: body["batch_id"],
+        }
+        run1 = client.get(f"/v1/{project}/pipeline/runs/{body['chapters'][0]['run_id']}").json()
         assert run1["batch_id"] == body["batch_id"]
 
         listing = client.get(f"/v1/{project}/pipeline/batches").json()
@@ -1236,22 +1511,27 @@ class TestBatchApi:
         assert listing[0]["counts"] == {"accepted": 2} and listing[0]["status"] == "completed"
         detail = client.get(f"/v1/{project}/pipeline/batches/{body['batch_id']}").json()
         assert [(c["chapter"], c["status"]) for c in detail["chapters"]] == [
-            (1, "accepted"), (2, "accepted")]
+            (1, "accepted"),
+            (2, "accepted"),
+        ]
         assert all(c["draft_text"] is None and c["length"] > 0 for c in detail["chapters"])
         with_text = client.get(
-            f"/v1/{project}/pipeline/batches/{body['batch_id']}?include_text=true").json()
+            f"/v1/{project}/pipeline/batches/{body['batch_id']}?include_text=true"
+        ).json()
         assert with_text["chapters"][0]["draft_text"].startswith("第1章正文")
         assert client.get(f"/v1/{project}/pipeline/batches/nope").status_code == 404
 
     def test_request_validation_and_unknown_project(self, client, project):
-        assert client.post(f"/v1/{project}/pipeline/batch",
-                           json={"chapters": 31}).status_code == 422
+        assert (
+            client.post(f"/v1/{project}/pipeline/batch", json={"chapters": 31}).status_code == 422
+        )
         assert client.post("/v1/nope/pipeline/batch", json={}).status_code == 404
 
     def test_sync_batch_propagates_http_errors(self, client, project, monkeypatch):
         """run_batch 内部抛 HTTPException → 原样返回 HTTP 状态，而不是 200 + failed。"""
-        import novelforge.control_plane.batch as batch_mod
         from fastapi import HTTPException
+
+        import novelforge.control_plane.batch as batch_mod
 
         def boom(*_a, **_k):
             raise HTTPException(404, "项目不存在: gone")
@@ -1270,13 +1550,16 @@ class TestBatchApi:
 
     def test_stream_event_order(self, client, project, monkeypatch):
         _patch_api(monkeypatch, LongFake(factory=Script()))
-        with client.stream("POST", f"/v1/{project}/pipeline/batch/stream",
-                           json={"start_chapter": 1, "chapters": 2,
-                                 "chapter_goals": {"2": "夜探藏经阁"}}) as resp:
+        with client.stream(
+            "POST",
+            f"/v1/{project}/pipeline/batch/stream",
+            json={"start_chapter": 1, "chapters": 2, "chapter_goals": {"2": "夜探藏经阁"}},
+        ) as resp:
             assert resp.status_code == 200
             assert resp.headers["content-type"].startswith("text/event-stream")
-            events = [json.loads(line[6:]) for line in resp.iter_lines()
-                      if line.startswith("data: ")]
+            events = [
+                json.loads(line[6:]) for line in resp.iter_lines() if line.startswith("data: ")
+            ]
         kinds = [e["event"] for e in events]
         assert kinds[0] == "batch_start" and kinds[1] == "batch_draft"
         assert kinds[-1] == "batch_done" and "done" not in kinds and "error" not in kinds
@@ -1284,20 +1567,20 @@ class TestBatchApi:
         stage_chapters = [e["chapter"] for e in events if e["event"] == "stage"]
         assert stage_chapters == sorted(stage_chapters) and set(stage_chapters) == {1, 2}
         # 第 1 章所有 stage 都在其 chapter_done 之前
-        done1 = next(i for i, e in enumerate(events)
-                     if e["event"] == "chapter_done" and e["chapter"] == 1)
+        done1 = next(
+            i for i, e in enumerate(events) if e["event"] == "chapter_done" and e["chapter"] == 1
+        )
         assert all(e["chapter"] == 2 for e in events[done1:] if e["event"] == "stage")
         assert events[-1]["status"] == "completed" and events[-1]["mode"] == "batch"
 
     def test_stream_disconnect_stops_after_current_chapter(self, client, project, monkeypatch):
         """SSE 客户端断开 → 当前章完成后停止，剩余章作废（TestClient 不传播断开，直接驱动生成器）。"""
         import asyncio
+        import threading
 
         import novelforge.app.api.orchestrator as api_orch
         from novelforge.app.deps import get_registry
         from novelforge.app.models import BatchRunRequest
-
-        import threading
 
         # 第 2 章的伏笔结算调用阻塞到客户端断开之后：断开必然发生在第 2 章完成之前，
         # 取消检查在第 3 章之前生效（不依赖线程调度时序）
@@ -1307,12 +1590,13 @@ class TestBatchApi:
 
         async def scenario() -> str:
             resp = await api_orch.pipeline_batch_stream(
-                project, BatchRunRequest(chapters=3), get_registry())
+                project, BatchRunRequest(chapters=3), get_registry()
+            )
             stream = resp.body_iterator
             async for chunk in stream:
                 if '"event": "chapter_done"' in chunk:
                     break
-            await stream.aclose()                       # 模拟客户端断开
+            await stream.aclose()  # 模拟客户端断开
             resume.set()
             status = "running"
             for _ in range(400):
@@ -1325,23 +1609,29 @@ class TestBatchApi:
             return status
 
         assert asyncio.run(scenario()) == "canceled"
-        assert script.settle_calls == 2                 # 同步点确实生效；第 3 章从未处理
+        assert script.settle_calls == 2  # 同步点确实生效；第 3 章从未处理
         conn = _open_conn(project)
         try:
-            rows = conn.execute("SELECT chapter, status, reason FROM draft_batch_chapters"
-                                " ORDER BY chapter").fetchall()
+            rows = conn.execute(
+                "SELECT chapter, status, reason FROM draft_batch_chapters ORDER BY chapter"
+            ).fetchall()
         finally:
             conn.close()
         assert [(r["chapter"], r["status"]) for r in rows[:2]] == [(1, "accepted"), (2, "accepted")]
         assert (rows[-1]["chapter"], rows[-1]["status"], rows[-1]["reason"]) == (
-            3, "discarded", "canceled")
+            3,
+            "discarded",
+            "canceled",
+        )
 
     def test_stream_sequential_mode_without_long_output(self, client, project, monkeypatch):
         _patch_api(monkeypatch, FakeProvider(factory=Script()))
-        with client.stream("POST", f"/v1/{project}/pipeline/batch/stream",
-                           json={"chapters": 2}) as resp:
-            events = [json.loads(line[6:]) for line in resp.iter_lines()
-                      if line.startswith("data: ")]
+        with client.stream(
+            "POST", f"/v1/{project}/pipeline/batch/stream", json={"chapters": 2}
+        ) as resp:
+            events = [
+                json.loads(line[6:]) for line in resp.iter_lines() if line.startswith("data: ")
+            ]
         assert events[0]["event"] == "batch_start" and events[0]["mode"] == "sequential"
         assert events[-1]["event"] == "batch_done" and events[-1]["status"] == "completed"
         assert client.get(f"/v1/{project}/pipeline/batches").json() == []
@@ -1352,7 +1642,7 @@ class TestBatchApi:
         conn = _open_conn(project)
         _insert_stale_batch(conn)
         conn.close()
-        deps_mod._registry = None      # 模拟进程重启：新注册表首次打开项目
+        deps_mod._registry = None  # 模拟进程重启：新注册表首次打开项目
         conn = _open_conn(project)
         try:
             _assert_swept(conn)
@@ -1373,16 +1663,24 @@ def _wait_finish(client, project, sid, timeout=30.0):
 
 def _patch_autopilot_gateway(monkeypatch, provider):
     import novelforge.control_plane.llm.factory as factory_mod
-    monkeypatch.setattr(factory_mod, "build_gateway", lambda cfg, ledger=None: LLMGateway(
-        provider, BudgetLedger(max_tokens=10**8, max_usd=1e4, max_revise_rounds=1000)))
+
+    monkeypatch.setattr(
+        factory_mod,
+        "build_gateway",
+        lambda cfg, ledger=None: LLMGateway(
+            provider, BudgetLedger(max_tokens=10**8, max_usd=1e4, max_revise_rounds=1000)
+        ),
+    )
 
 
 class TestAutopilotBatch:
     def test_autopilot_batch_path(self, client, project, monkeypatch):
         script = Script()
         _patch_autopilot_gateway(monkeypatch, LongFake(factory=script))
-        r = client.post(f"/v1/{project}/autopilot/start", json={
-            "from_chapter": 1, "to_chapter": 3, "mode": "auto_promote"})
+        r = client.post(
+            f"/v1/{project}/autopilot/start",
+            json={"from_chapter": 1, "to_chapter": 3, "mode": "auto_promote"},
+        )
         assert r.status_code == 202
         sid = r.json()["session_id"]
         s = _wait_finish(client, project, sid)
@@ -1394,10 +1692,14 @@ class TestAutopilotBatch:
         try:
             runs = conn.execute(
                 "SELECT chapter, batch_id, tokens_spent, usd_spent FROM pipeline_run"
-                " WHERE status='completed' ORDER BY chapter").fetchall()
+                " WHERE status='completed' ORDER BY chapter"
+            ).fetchall()
             batch = conn.execute("SELECT id, origin, status FROM draft_batches").fetchone()
-            row = conn.execute("SELECT budget_tokens_total, budget_usd_total, req_json"
-                               " FROM autopilot_sessions WHERE session_id=?", (sid,)).fetchone()
+            row = conn.execute(
+                "SELECT budget_tokens_total, budget_usd_total, req_json"
+                " FROM autopilot_sessions WHERE session_id=?",
+                (sid,),
+            ).fetchone()
         finally:
             conn.close()
         assert [r["chapter"] for r in runs] == [1, 2, 3]
@@ -1410,21 +1712,32 @@ class TestAutopilotBatch:
         assert json.loads(row["req_json"])["batch_size"] is None
 
     def test_autopilot_batch_stops_with_error_after_max_regenerations(
-            self, client, project, monkeypatch):
+        self, client, project, monkeypatch
+    ):
         script = Script(batch=lambda n, chs: batch_output(chs, short={2}))
         _patch_autopilot_gateway(monkeypatch, LongFake(factory=script))
-        sid = client.post(f"/v1/{project}/autopilot/start", json={
-            "from_chapter": 1, "to_chapter": 3, "mode": "auto_promote"}).json()["session_id"]
+        sid = client.post(
+            f"/v1/{project}/autopilot/start",
+            json={"from_chapter": 1, "to_chapter": 3, "mode": "auto_promote"},
+        ).json()["session_id"]
         s = _wait_finish(client, project, sid)
         assert s["status"] == "error" and "max regenerations" in s["last_error"]
-        assert (s["chapters_done"], s["current_chapter"]) == (1, 2)   # 断点 = 首个未接受章
-        assert script.batch_calls == [[1, 2, 3], [2, 3], [2, 3]]       # 默认最多重写 2 次
+        assert (s["chapters_done"], s["current_chapter"]) == (1, 2)  # 断点 = 首个未接受章
+        assert script.batch_calls == [[1, 2, 3], [2, 3], [2, 3]]  # 默认最多重写 2 次
         conn = _open_conn(project)
         try:
-            windows = [r[0] for r in conn.execute(
-                "SELECT tokens_spent FROM draft_batches ORDER BY created_at, rowid")]
-            runs = sum(r[0] for r in conn.execute(
-                "SELECT tokens_spent FROM pipeline_run WHERE status='completed'"))
+            windows = [
+                r[0]
+                for r in conn.execute(
+                    "SELECT tokens_spent FROM draft_batches ORDER BY created_at, rowid"
+                )
+            ]
+            runs = sum(
+                r[0]
+                for r in conn.execute(
+                    "SELECT tokens_spent FROM pipeline_run WHERE status='completed'"
+                )
+            )
         finally:
             conn.close()
         # 会话预算含全部连写调用：首窗成本已摊入第 1 章的 run，后两窗无接受章、单独计入
@@ -1432,10 +1745,12 @@ class TestAutopilotBatch:
 
     def test_autopilot_batch_pauses_on_consecutive_blocks(self, client, project, monkeypatch):
         script = Script(revise=lambda n: chapter_body(9))
-        script.planner = lambda ch, n: "[]"            # 无节拍 → 每章残留 beat_contract block
+        script.planner = lambda ch, n: "[]"  # 无节拍 → 每章残留 beat_contract block
         _patch_autopilot_gateway(monkeypatch, LongFake(factory=script))
-        sid = client.post(f"/v1/{project}/autopilot/start", json={
-            "from_chapter": 1, "to_chapter": 4, "mode": "auto_promote"}).json()["session_id"]
+        sid = client.post(
+            f"/v1/{project}/autopilot/start",
+            json={"from_chapter": 1, "to_chapter": 4, "mode": "auto_promote"},
+        ).json()["session_id"]
         s = _wait_finish(client, project, sid)
         assert s["status"] == "paused" and s["policy_mode"] == "human_gate"
         assert (s["chapters_done"], s["current_chapter"]) == (2, 3)
@@ -1445,16 +1760,21 @@ class TestAutopilotBatch:
         while True:
             conn = _open_conn(project)
             try:
-                statuses = [r[0] for r in conn.execute(
-                    "SELECT status FROM draft_batches ORDER BY created_at, rowid")]
-                chapters = [r[0] for r in conn.execute(
-                    "SELECT chapter FROM draft_index ORDER BY rowid")]
+                statuses = [
+                    r[0]
+                    for r in conn.execute(
+                        "SELECT status FROM draft_batches ORDER BY created_at, rowid"
+                    )
+                ]
+                chapters = [
+                    r[0] for r in conn.execute("SELECT chapter FROM draft_index ORDER BY rowid")
+                ]
             finally:
                 conn.close()
             if "running" not in statuses or time.time() > deadline:
                 break
             time.sleep(0.05)
-        assert statuses == ["partial", "partial"]     # 第 2 窗：第 2 章接受，3-4 章作废后停
+        assert statuses == ["partial", "partial"]  # 第 2 窗：第 2 章接受，3-4 章作废后停
         assert chapters == [1, 2]
 
     def _wait_batches_settled(self, project, timeout=10.0):
@@ -1463,13 +1783,25 @@ class TestAutopilotBatch:
         while True:
             conn = _open_conn(project)
             try:
-                statuses = [r[0] for r in conn.execute(
-                    "SELECT status FROM draft_batches ORDER BY created_at, rowid")]
-                rows = [tuple(r) for r in conn.execute(
-                    "SELECT chapter, status, reason FROM draft_batch_chapters ORDER BY chapter")]
-                details = [json.loads(r[0]) for r in conn.execute(
-                    "SELECT detail_json FROM pipeline_run WHERE status='completed'"
-                    " ORDER BY chapter")]
+                statuses = [
+                    r[0]
+                    for r in conn.execute(
+                        "SELECT status FROM draft_batches ORDER BY created_at, rowid"
+                    )
+                ]
+                rows = [
+                    tuple(r)
+                    for r in conn.execute(
+                        "SELECT chapter, status, reason FROM draft_batch_chapters ORDER BY chapter"
+                    )
+                ]
+                details = [
+                    json.loads(r[0])
+                    for r in conn.execute(
+                        "SELECT detail_json FROM pipeline_run WHERE status='completed'"
+                        " ORDER BY chapter"
+                    )
+                ]
             finally:
                 conn.close()
             if "running" not in statuses or time.time() > deadline:
@@ -1479,13 +1811,22 @@ class TestAutopilotBatch:
     def test_autopilot_batch_quality_gate_counts_low_dimension(self, client, project, monkeypatch):
         """F4×F6 合流点：连写路径逐章记账同样走分维度质量门控（acct_cfg.quality.enabled →
         _account_chapter(batch=True) → evaluate_quality(quality_score, quality_dimensions)）。"""
-        low_hook = ('{"score": 8.5, "dimensions": {"hook": 3, "pacing": 9, "character": 9,'
-                    ' "prose": 9}, "reason": "钩子弱"}')
+        low_hook = (
+            '{"score": 8.5, "dimensions": {"hook": 3, "pacing": 9, "character": 9,'
+            ' "prose": 9}, "reason": "钩子弱"}'
+        )
         script = Script(score=lambda n: low_hook, polish=lambda n: "润色后正文平稳推进。" * 120)
         _patch_autopilot_gateway(monkeypatch, LongFake(factory=script))
-        r = client.post(f"/v1/{project}/autopilot/start", json={
-            "from_chapter": 1, "to_chapter": 4, "mode": "auto_promote",
-            "quality_check": True, "auto_degrade_after_consecutive_issues": 2})
+        r = client.post(
+            f"/v1/{project}/autopilot/start",
+            json={
+                "from_chapter": 1,
+                "to_chapter": 4,
+                "mode": "auto_promote",
+                "quality_check": True,
+                "auto_degrade_after_consecutive_issues": 2,
+            },
+        )
         assert r.status_code == 202, r.text
         s = _wait_finish(client, project, r.json()["session_id"])
         assert s["status"] == "paused" and s["policy_mode"] == "human_gate", s
@@ -1494,20 +1835,33 @@ class TestAutopilotBatch:
         assert script.score_calls >= 2
         statuses, rows, details = self._wait_batches_settled(project)
         assert statuses == ["canceled"]
-        assert rows == [(1, "accepted", None), (2, "accepted", None),
-                        (3, "discarded", "canceled"), (4, "discarded", "canceled")]
+        assert rows == [
+            (1, "accepted", None),
+            (2, "accepted", None),
+            (3, "discarded", "canceled"),
+            (4, "discarded", "canceled"),
+        ]
         # 连写章（predrafted 路径）照样带出维度分与门控结论
         assert [d["quality_dimensions"]["hook"] for d in details] == [3.0, 3.0]
         assert all(d["selected_by"] == "batch" and d["quality_gate"] for d in details)
 
     def test_autopilot_batch_quality_gate_passing_dimensions(self, client, project, monkeypatch):
-        all_mid = ('{"score": 5.5, "dimensions": {"hook": 5.5, "pacing": 5.5, "character": 5.5,'
-                   ' "prose": 5.5}, "reason": "及格"}')
+        all_mid = (
+            '{"score": 5.5, "dimensions": {"hook": 5.5, "pacing": 5.5, "character": 5.5,'
+            ' "prose": 5.5}, "reason": "及格"}'
+        )
         script = Script(score=lambda n: all_mid)
         _patch_autopilot_gateway(monkeypatch, LongFake(factory=script))
-        r = client.post(f"/v1/{project}/autopilot/start", json={
-            "from_chapter": 1, "to_chapter": 3, "mode": "auto_promote",
-            "quality_check": True, "auto_degrade_after_consecutive_issues": 2})
+        r = client.post(
+            f"/v1/{project}/autopilot/start",
+            json={
+                "from_chapter": 1,
+                "to_chapter": 3,
+                "mode": "auto_promote",
+                "quality_check": True,
+                "auto_degrade_after_consecutive_issues": 2,
+            },
+        )
         s = _wait_finish(client, project, r.json()["session_id"])
         assert s["status"] == "completed" and s["policy_mode"] == "auto_promote", s
         assert (s["chapters_done"], s["current_chapter"]) == (3, 4)
@@ -1521,8 +1875,10 @@ class TestAutopilotBatch:
         script = Script()
         fake = LongFake(factory=script)
         _patch_autopilot_gateway(monkeypatch, fake)
-        r = client.post(f"/v1/{project}/autopilot/start", json={
-            "from_chapter": 1, "to_chapter": 2, "mode": "auto_promote", "batch_size": 1})
+        r = client.post(
+            f"/v1/{project}/autopilot/start",
+            json={"from_chapter": 1, "to_chapter": 2, "mode": "auto_promote", "batch_size": 1},
+        )
         sid = r.json()["session_id"]
         s = _wait_finish(client, project, sid)
         assert s["status"] == "completed" and s["chapters_done"] == 2
@@ -1531,8 +1887,11 @@ class TestAutopilotBatch:
         conn = _open_conn(project)
         try:
             assert [r[0] for r in conn.execute("SELECT batch_id FROM pipeline_run")] == [None, None]
-            req = json.loads(conn.execute("SELECT req_json FROM autopilot_sessions"
-                                          " WHERE session_id=?", (sid,)).fetchone()[0])
+            req = json.loads(
+                conn.execute(
+                    "SELECT req_json FROM autopilot_sessions WHERE session_id=?", (sid,)
+                ).fetchone()[0]
+            )
         finally:
             conn.close()
         assert req["batch_size"] == 1
@@ -1551,7 +1910,7 @@ class TestAutopilotBatch:
             "INSERT INTO autopilot_sessions(session_id, project_id, from_chapter, to_chapter,"
             " current_chapter, status, policy_mode, chapters_done, req_json, started_at)"
             " VALUES('aps_b', ?, 1, 4, 3, 'interrupted', 'auto_promote', 2,"
-            " '{\"mode\":\"auto_promote\",\"batch_size\":4}', '2026-01-01T00:00:00')",
+            ' \'{"mode":"auto_promote","batch_size":4}\', \'2026-01-01T00:00:00\')',
             (project,),
         )
         conn.commit()
@@ -1562,8 +1921,11 @@ class TestAutopilotBatch:
         assert _wait_finish(client, project, new_sid)["status"] == "completed"
         conn = _open_conn(project)
         try:
-            req = json.loads(conn.execute("SELECT req_json FROM autopilot_sessions"
-                                          " WHERE session_id=?", (new_sid,)).fetchone()[0])
+            req = json.loads(
+                conn.execute(
+                    "SELECT req_json FROM autopilot_sessions WHERE session_id=?", (new_sid,)
+                ).fetchone()[0]
+            )
         finally:
             conn.close()
         assert req["batch_size"] == 4

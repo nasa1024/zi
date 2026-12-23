@@ -3,9 +3,12 @@
 chapter_cards 历史上同样只在 schema.sql 基线里（无迁移创建过），
 v4 老库可能整表缺失——缺表按 v13 形态整建，存在则补列。
 """
+
 from __future__ import annotations
+
 import sqlite3
-from . import register, column_exists, table_exists
+
+from . import column_exists, register, table_exists
 
 _CHAPTER_CARDS_V13 = """
 CREATE TABLE IF NOT EXISTS chapter_cards (

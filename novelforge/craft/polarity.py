@@ -35,14 +35,16 @@ Story Grid 每场必须转、避免同向极性链；猫腻"小高潮、平复�
 2 有 turn、3 有 tension_point、4 有 payoff_beat（大爽点）、5 payoff_beat 叠加其他高张力 beat
 （大高潮）。``pace`` 依次为 slow/steady/fast/climax/climax。
 """
+
 from __future__ import annotations
 
 import json
 import logging
 import re
 import sqlite3
+from collections.abc import Iterable, Mapping
 from dataclasses import asdict, dataclass
-from typing import Any, Iterable, Mapping, Optional
+from typing import Any
 
 from ..ids import new_id
 from ..planning.actuals import find_evidence_span
@@ -51,10 +53,10 @@ from .pacing import PacingController, leading_run, trailing_polarities
 
 logger = logging.getLogger(__name__)
 
-SETTINGS_KEY = "polarity_settings"   # draft_brief → craft_checks 的配置通道
+SETTINGS_KEY = "polarity_settings"  # draft_brief → craft_checks 的配置通道
 _HISTORY_LIMIT = 64
-_BIG_CLIMAX_LEVEL = 5                 # tension_level 5：payoff_beat 叠加其他高张力 beat
-_LONG_COOLDOWN_WEIGHT = 3             # 上一章 ≥3 个高张力 beat：余韵约占前三分之一
+_BIG_CLIMAX_LEVEL = 5  # tension_level 5：payoff_beat 叠加其他高张力 beat
+_LONG_COOLDOWN_WEIGHT = 3  # 上一章 ≥3 个高张力 beat：余韵约占前三分之一
 _HIGH_TENSION_TYPES = ("tension_point", "payoff_beat")
 _LOW_TENSION_OPENINGS = ("setup", "aftermath")
 # 未迁移库的典型报错（SELECT 缺列为 no such column；INSERT 缺列为 has no column named）
@@ -62,6 +64,7 @@ _NO_TABLE_MARKERS = ("no such table", "no such column", "has no column named")
 
 
 # ── 配置 ──────────────────────────────────────────────────────────────────────
+
 
 @dataclass(frozen=True)
 class PolaritySettings:
@@ -102,96 +105,495 @@ def _settings(source: Any) -> PolaritySettings:
 # ── 价值轴情感词典（小而确定；只在 beats 给出方向时使用）────────────────────────
 
 _ZH_POSITIVE = (
-    "失而复得", "转危为安", "化险为夷", "绝处逢生", "反败为胜", "扬眉吐气", "真相大白",
-    "胜利", "获胜", "大胜", "完胜", "击败", "打败", "击退", "反杀", "碾压", "突破", "认可",
-    "承认", "敬畏", "尊重", "尊敬", "崇拜", "希望", "成功", "获得", "收获", "得到", "晋升",
-    "晋级", "升级", "进阶", "安全", "安稳", "平安", "自由", "团聚", "重逢", "和解", "信任",
-    "荣耀", "荣誉", "翻盘", "逆转", "反击", "转机", "获救", "得救", "脱险", "解脱", "掌控",
-    "主动", "优势", "上风", "强大", "崛起", "打脸", "顿悟", "觉醒", "守护", "团结", "喜悦",
-    "欢喜", "安心", "圆满", "生机", "光明", "平静", "安宁", "稳定", "认同", "接纳", "结盟",
-    "机缘", "奇遇", "复仇", "报仇", "雪耻", "洗冤", "得手", "立威", "震慑", "扬名", "成名",
-    "疗伤", "痊愈", "康复", "无敌", "不败", "无伤", "胜", "赢", "爽",
-    "修复", "恢复", "重燃", "夺回", "找回", "释放",
+    "失而复得",
+    "转危为安",
+    "化险为夷",
+    "绝处逢生",
+    "反败为胜",
+    "扬眉吐气",
+    "真相大白",
+    "胜利",
+    "获胜",
+    "大胜",
+    "完胜",
+    "击败",
+    "打败",
+    "击退",
+    "反杀",
+    "碾压",
+    "突破",
+    "认可",
+    "承认",
+    "敬畏",
+    "尊重",
+    "尊敬",
+    "崇拜",
+    "希望",
+    "成功",
+    "获得",
+    "收获",
+    "得到",
+    "晋升",
+    "晋级",
+    "升级",
+    "进阶",
+    "安全",
+    "安稳",
+    "平安",
+    "自由",
+    "团聚",
+    "重逢",
+    "和解",
+    "信任",
+    "荣耀",
+    "荣誉",
+    "翻盘",
+    "逆转",
+    "反击",
+    "转机",
+    "获救",
+    "得救",
+    "脱险",
+    "解脱",
+    "掌控",
+    "主动",
+    "优势",
+    "上风",
+    "强大",
+    "崛起",
+    "打脸",
+    "顿悟",
+    "觉醒",
+    "守护",
+    "团结",
+    "喜悦",
+    "欢喜",
+    "安心",
+    "圆满",
+    "生机",
+    "光明",
+    "平静",
+    "安宁",
+    "稳定",
+    "认同",
+    "接纳",
+    "结盟",
+    "机缘",
+    "奇遇",
+    "复仇",
+    "报仇",
+    "雪耻",
+    "洗冤",
+    "得手",
+    "立威",
+    "震慑",
+    "扬名",
+    "成名",
+    "疗伤",
+    "痊愈",
+    "康复",
+    "无敌",
+    "不败",
+    "无伤",
+    "胜",
+    "赢",
+    "爽",
+    "修复",
+    "恢复",
+    "重燃",
+    "夺回",
+    "找回",
+    "释放",
 )
 # 拥有越多越好的"价值物"（也算正面词）：权力↓ = 受挫。它们常作轴名（"实力：弱→强"），
 # 见 _split_shift / _subject_sign。
 _ZH_GOODS = (
-    "权力", "实力", "地位", "修为", "境界", "声望", "名望", "名誉", "财富", "力量", "尊严",
+    "权力",
+    "实力",
+    "地位",
+    "修为",
+    "境界",
+    "声望",
+    "名望",
+    "名誉",
+    "财富",
+    "力量",
+    "尊严",
     "底气",
 )
 _ZH_NEGATIVE = (
-    "破裂", "压抑", "受损",
-    "乐极生悲", "功亏一篑", "前功尽弃", "危机", "危险", "危局", "危急", "告急", "受辱",
-    "屈辱", "羞辱", "侮辱", "失去", "失败", "败北", "惨败", "落败", "受挫", "挫折", "挫败",
-    "绝境", "绝路", "绝望", "死亡", "身亡", "濒死", "受伤", "重伤", "背叛", "出卖", "困境",
-    "被困", "陷阱", "恐惧", "害怕", "孤立", "孤独", "怀疑", "猜忌", "崩溃", "失控", "劣势",
-    "下风", "被动", "囚禁", "被擒", "被俘", "追杀", "损失", "破灭", "落空", "失望", "痛苦",
-    "悲痛", "悲伤", "误会", "误解", "分离", "决裂", "威胁", "压迫", "打压", "暴露", "黑暗",
-    "波澜", "动荡", "混乱", "失势", "蒙冤", "冤屈", "嘲讽", "轻视", "鄙夷", "不安", "无望",
-    "无力", "窘迫", "狼狈", "压力", "败", "输", "死", "伤",
+    "破裂",
+    "压抑",
+    "受损",
+    "乐极生悲",
+    "功亏一篑",
+    "前功尽弃",
+    "危机",
+    "危险",
+    "危局",
+    "危急",
+    "告急",
+    "受辱",
+    "屈辱",
+    "羞辱",
+    "侮辱",
+    "失去",
+    "失败",
+    "败北",
+    "惨败",
+    "落败",
+    "受挫",
+    "挫折",
+    "挫败",
+    "绝境",
+    "绝路",
+    "绝望",
+    "死亡",
+    "身亡",
+    "濒死",
+    "受伤",
+    "重伤",
+    "背叛",
+    "出卖",
+    "困境",
+    "被困",
+    "陷阱",
+    "恐惧",
+    "害怕",
+    "孤立",
+    "孤独",
+    "怀疑",
+    "猜忌",
+    "崩溃",
+    "失控",
+    "劣势",
+    "下风",
+    "被动",
+    "囚禁",
+    "被擒",
+    "被俘",
+    "追杀",
+    "损失",
+    "破灭",
+    "落空",
+    "失望",
+    "痛苦",
+    "悲痛",
+    "悲伤",
+    "误会",
+    "误解",
+    "分离",
+    "决裂",
+    "威胁",
+    "压迫",
+    "打压",
+    "暴露",
+    "黑暗",
+    "波澜",
+    "动荡",
+    "混乱",
+    "失势",
+    "蒙冤",
+    "冤屈",
+    "嘲讽",
+    "轻视",
+    "鄙夷",
+    "不安",
+    "无望",
+    "无力",
+    "窘迫",
+    "狼狈",
+    "压力",
+    "败",
+    "输",
+    "死",
+    "伤",
 )
 _ZH_MIXED = ("得失参半", "喜忧参半", "悲喜交加", "有得有失", "惨胜", "代价", "苦涩", "两难")
 # 紧邻正面词之前的否定（"失去了希望"）与紧邻负面词之前的化解（"化解危机"）会翻转该词；
 # 只看紧邻（允许"了/的"等虚词），避免"无敌的希望"这类远处字符误判。
 _ZH_NEGATORS = (
-    "不", "没", "没有", "未", "无", "毫无", "缺乏", "失去", "丧失", "丢失", "错失", "痛失",
+    "不",
+    "没",
+    "没有",
+    "未",
+    "无",
+    "毫无",
+    "缺乏",
+    "失去",
+    "丧失",
+    "丢失",
+    "错失",
+    "痛失",
     "难以",
 )
 _ZH_RESOLVERS = (
-    "化解", "解除", "摆脱", "脱离", "走出", "逃出", "逃离", "度过", "渡过", "战胜", "克服",
-    "平息", "打破", "冲破", "粉碎", "识破", "揭穿", "免于", "远离", "消除", "解开", "洗清",
-    "不再", "不", "未", "无", "没",
+    "化解",
+    "解除",
+    "摆脱",
+    "脱离",
+    "走出",
+    "逃出",
+    "逃离",
+    "度过",
+    "渡过",
+    "战胜",
+    "克服",
+    "平息",
+    "打破",
+    "冲破",
+    "粉碎",
+    "识破",
+    "揭穿",
+    "免于",
+    "远离",
+    "消除",
+    "解开",
+    "洗清",
+    "不再",
+    "不",
+    "未",
+    "无",
+    "没",
 )
 _ZH_FILLERS = "了的得地之也都又 "
-_ZH_LEXICON: tuple[tuple[str, int], ...] = tuple(sorted(
-    [(w, 1) for w in _ZH_POSITIVE + _ZH_GOODS] + [(w, -1) for w in _ZH_NEGATIVE]
-    + [(w, 0) for w in _ZH_MIXED],
-    key=lambda item: -len(item[0]),
-))
+_ZH_LEXICON: tuple[tuple[str, int], ...] = tuple(
+    sorted(
+        [(w, 1) for w in _ZH_POSITIVE + _ZH_GOODS]
+        + [(w, -1) for w in _ZH_NEGATIVE]
+        + [(w, 0) for w in _ZH_MIXED],
+        key=lambda item: -len(item[0]),
+    )
+)
 
-_EN_POSITIVE = frozenset((
-    "win", "wins", "won", "winning", "victory", "victorious", "triumph", "triumphant",
-    "success", "successful", "breakthrough", "recognition", "recognized", "respect",
-    "respected", "awe", "hope", "hopeful", "safe", "safety", "secure", "free", "freedom",
-    "freed", "trust", "trusted", "rescue", "rescued", "saved", "reunion", "reunited",
-    "reconciled", "reconciliation", "ally", "allies", "alliance", "advantage", "control",
-    "confident", "confidence", "acceptance", "accepted", "promoted", "promotion", "upgrade",
-    "gain", "gained", "love", "loved", "joy", "relief", "relieved", "peace", "calm",
-    "escape", "escaped", "revenge", "vindicated", "vindication", "strength", "stronger",
-    "strong", "strongest", "powerful", "empowered", "glory", "honor", "honour", "praise", "praised", "approval", "belonging",
-    "healed", "recovery", "recovered", "solved", "comeback", "upper", "regain", "regained",
-    "restored", "repaired", "mended", "rebuilt", "renewed",
-))
+_EN_POSITIVE = frozenset(
+    (
+        "win",
+        "wins",
+        "won",
+        "winning",
+        "victory",
+        "victorious",
+        "triumph",
+        "triumphant",
+        "success",
+        "successful",
+        "breakthrough",
+        "recognition",
+        "recognized",
+        "respect",
+        "respected",
+        "awe",
+        "hope",
+        "hopeful",
+        "safe",
+        "safety",
+        "secure",
+        "free",
+        "freedom",
+        "freed",
+        "trust",
+        "trusted",
+        "rescue",
+        "rescued",
+        "saved",
+        "reunion",
+        "reunited",
+        "reconciled",
+        "reconciliation",
+        "ally",
+        "allies",
+        "alliance",
+        "advantage",
+        "control",
+        "confident",
+        "confidence",
+        "acceptance",
+        "accepted",
+        "promoted",
+        "promotion",
+        "upgrade",
+        "gain",
+        "gained",
+        "love",
+        "loved",
+        "joy",
+        "relief",
+        "relieved",
+        "peace",
+        "calm",
+        "escape",
+        "escaped",
+        "revenge",
+        "vindicated",
+        "vindication",
+        "strength",
+        "stronger",
+        "strong",
+        "strongest",
+        "powerful",
+        "empowered",
+        "glory",
+        "honor",
+        "honour",
+        "praise",
+        "praised",
+        "approval",
+        "belonging",
+        "healed",
+        "recovery",
+        "recovered",
+        "solved",
+        "comeback",
+        "upper",
+        "regain",
+        "regained",
+        "restored",
+        "repaired",
+        "mended",
+        "rebuilt",
+        "renewed",
+    )
+)
 # goods: more is better ("status down" = a setback); often the axis name ("status: low -> high")
-_EN_GOODS = frozenset((
-    "power", "status", "wealth", "reputation", "standing", "dignity", "rank", "influence",
-    "morale",
-))
+_EN_GOODS = frozenset(
+    (
+        "power",
+        "status",
+        "wealth",
+        "reputation",
+        "standing",
+        "dignity",
+        "rank",
+        "influence",
+        "morale",
+    )
+)
 _EN_POSITIVE = _EN_POSITIVE | _EN_GOODS
-_EN_NEGATIVE = frozenset((
-    "shattered", "damaged",
-    "crisis", "danger", "dangerous", "threat", "threatened", "humiliation", "humiliated",
-    "shame", "shamed", "loss", "lost", "lose", "loses", "defeat", "defeated", "failure",
-    "failed", "fail", "despair", "desperate", "hopeless", "trapped", "trap", "cornered",
-    "captured", "betrayal", "betrayed", "death", "dead", "dying", "wounded", "injured",
-    "hurt", "fear", "afraid", "terror", "isolation", "isolated", "alone", "doubt",
-    "suspicion", "suspected", "exposed", "chaos", "collapse", "collapsed", "grief", "pain",
-    "ruin", "ruined", "disgrace", "disgraced", "setback", "weak", "weaker", "powerless",
-    "helpless", "broken", "turmoil", "unrest", "mistrust", "distrust", "disaster",
-    "catastrophe", "doom", "doomed", "rejected", "rejection", "abandoned", "guilt",
-    "pressure",
-))
+_EN_NEGATIVE = frozenset(
+    (
+        "shattered",
+        "damaged",
+        "crisis",
+        "danger",
+        "dangerous",
+        "threat",
+        "threatened",
+        "humiliation",
+        "humiliated",
+        "shame",
+        "shamed",
+        "loss",
+        "lost",
+        "lose",
+        "loses",
+        "defeat",
+        "defeated",
+        "failure",
+        "failed",
+        "fail",
+        "despair",
+        "desperate",
+        "hopeless",
+        "trapped",
+        "trap",
+        "cornered",
+        "captured",
+        "betrayal",
+        "betrayed",
+        "death",
+        "dead",
+        "dying",
+        "wounded",
+        "injured",
+        "hurt",
+        "fear",
+        "afraid",
+        "terror",
+        "isolation",
+        "isolated",
+        "alone",
+        "doubt",
+        "suspicion",
+        "suspected",
+        "exposed",
+        "chaos",
+        "collapse",
+        "collapsed",
+        "grief",
+        "pain",
+        "ruin",
+        "ruined",
+        "disgrace",
+        "disgraced",
+        "setback",
+        "weak",
+        "weaker",
+        "powerless",
+        "helpless",
+        "broken",
+        "turmoil",
+        "unrest",
+        "mistrust",
+        "distrust",
+        "disaster",
+        "catastrophe",
+        "doom",
+        "doomed",
+        "rejected",
+        "rejection",
+        "abandoned",
+        "guilt",
+        "pressure",
+    )
+)
 _EN_MIXED = frozenset(("bittersweet", "pyrrhic", "costly", "cost", "ambivalent", "mixed"))
-_EN_NEGATORS = frozenset((
-    "no", "not", "never", "without", "lost", "lose", "loses", "losing", "lack", "lacking",
-    "less", "gone",
-))
-_EN_RESOLVERS = frozenset((
-    "escape", "escapes", "escaped", "escaping", "overcome", "overcomes", "overcame",
-    "survive", "survives", "survived", "resolve", "resolved", "avert", "averted", "beat",
-    "beats", "end", "ended", "ends", "from", "defuse", "defused", "no", "not", "never",
-    "without",
-))
+_EN_NEGATORS = frozenset(
+    (
+        "no",
+        "not",
+        "never",
+        "without",
+        "lost",
+        "lose",
+        "loses",
+        "losing",
+        "lack",
+        "lacking",
+        "less",
+        "gone",
+    )
+)
+_EN_RESOLVERS = frozenset(
+    (
+        "escape",
+        "escapes",
+        "escaped",
+        "escaping",
+        "overcome",
+        "overcomes",
+        "overcame",
+        "survive",
+        "survives",
+        "survived",
+        "resolve",
+        "resolved",
+        "avert",
+        "averted",
+        "beat",
+        "beats",
+        "end",
+        "ended",
+        "ends",
+        "from",
+        "defuse",
+        "defused",
+        "no",
+        "not",
+        "never",
+        "without",
+    )
+)
 _EN_TOKEN_RE = re.compile(r"[a-z]+")
 
 _ARROW_RE = re.compile(r"\s*(?:→|⟶|⇒|➔|➜|➝|->|=>|—>|－>)\s*")
@@ -202,59 +604,226 @@ _EN_FROM_TO_RE = re.compile(r"^\s*from\s+(.+?)\s+to\s+(.+)$", re.IGNORECASE)
 _UP_MARKERS = ("↑", "⬆", "↗", "上升", "提升", "增强", "升高", "高涨")
 _DOWN_MARKERS = ("↓", "⬇", "↘", "下降", "降低", "减弱", "跌落", "下滑")
 _EN_UP_WORDS = frozenset(("up", "rises", "rising", "increases", "grows", "growing"))
-_EN_DOWN_WORDS = frozenset((
-    "down", "falls", "falling", "drops", "decreases", "declines", "shrinks", "fades",
-))
+_EN_DOWN_WORDS = frozenset(
+    (
+        "down",
+        "falls",
+        "falling",
+        "drops",
+        "decreases",
+        "declines",
+        "shrinks",
+        "fades",
+    )
+)
 
 # 量级词：只描述"多/少、高/低"，本身无好坏——好坏由轴名决定（"危险：低→高" 是 -，
 # "实力：弱→强" 是 +）。只在两态情感词持平时作后备比较。
 _ZH_MORE = ("高", "强", "多", "大", "满", "增", "涨", "升", "盛", "旺", "重", "有")
 _ZH_LESS = ("低", "弱", "少", "小", "空", "减", "降", "跌", "衰", "微", "轻", "无", "零")
 _ZH_DEGREE = ("越来越", "非常", "十分", "极其", "极", "更", "较", "很", "最", "太", "稍")
-_EN_MORE = frozenset((
-    "high", "higher", "highest", "strong", "stronger", "strongest", "more", "most", "many",
-    "much", "big", "bigger", "great", "greater", "huge", "full", "up", "rising", "peak",
-    "max", "maximum",
-))
-_EN_LESS = frozenset((
-    "low", "lower", "lowest", "weak", "weaker", "weakest", "less", "least", "few", "fewer",
-    "little", "small", "smaller", "tiny", "empty", "none", "zero", "down", "gone",
-    "minimal", "minimum",
-))
-_EN_DEGREE = frozenset((
-    "very", "too", "quite", "rather", "extremely", "so", "even", "slightly", "a", "the",
-    "is", "are", "at", "its", "it",
-))
+_EN_MORE = frozenset(
+    (
+        "high",
+        "higher",
+        "highest",
+        "strong",
+        "stronger",
+        "strongest",
+        "more",
+        "most",
+        "many",
+        "much",
+        "big",
+        "bigger",
+        "great",
+        "greater",
+        "huge",
+        "full",
+        "up",
+        "rising",
+        "peak",
+        "max",
+        "maximum",
+    )
+)
+_EN_LESS = frozenset(
+    (
+        "low",
+        "lower",
+        "lowest",
+        "weak",
+        "weaker",
+        "weakest",
+        "less",
+        "least",
+        "few",
+        "fewer",
+        "little",
+        "small",
+        "smaller",
+        "tiny",
+        "empty",
+        "none",
+        "zero",
+        "down",
+        "gone",
+        "minimal",
+        "minimum",
+    )
+)
+_EN_DEGREE = frozenset(
+    (
+        "very",
+        "too",
+        "quite",
+        "rather",
+        "extremely",
+        "so",
+        "even",
+        "slightly",
+        "a",
+        "the",
+        "is",
+        "are",
+        "at",
+        "its",
+        "it",
+    )
+)
 # 轴名指向对手时，对手的"价值物"越多对主角越不利（"敌人实力：弱→强" 是 -）
 _ZH_OPPONENTS = (
-    "敌人", "敌方", "敌军", "对手", "反派", "仇敌", "仇家", "仇人", "宿敌", "强敌", "对方",
+    "敌人",
+    "敌方",
+    "敌军",
+    "对手",
+    "反派",
+    "仇敌",
+    "仇家",
+    "仇人",
+    "宿敌",
+    "强敌",
+    "对方",
 )
-_EN_OPPONENTS = frozenset((
-    "enemy", "enemies", "rival", "rivals", "opponent", "opponents", "villain", "villains",
-    "foe", "foes", "antagonist", "antagonists",
-))
+_EN_OPPONENTS = frozenset(
+    (
+        "enemy",
+        "enemies",
+        "rival",
+        "rivals",
+        "opponent",
+        "opponents",
+        "villain",
+        "villains",
+        "foe",
+        "foes",
+        "antagonist",
+        "antagonists",
+    )
+)
 
 _REVELATION_ZH = (
-    "发现", "得知", "真相", "揭露", "揭开", "揭示", "识破", "看穿", "秘密", "身份",
-    "原来", "竟是", "醒悟", "顿悟", "意识到", "线索", "曝光", "坦白", "告白",
+    "发现",
+    "得知",
+    "真相",
+    "揭露",
+    "揭开",
+    "揭示",
+    "识破",
+    "看穿",
+    "秘密",
+    "身份",
+    "原来",
+    "竟是",
+    "醒悟",
+    "顿悟",
+    "意识到",
+    "线索",
+    "曝光",
+    "坦白",
+    "告白",
 )
 _ACTION_ZH = (
-    "击败", "打败", "出手", "决定", "选择", "抉择", "出击", "反击", "动手", "拔剑", "挑战",
-    "拒绝", "交易", "突破", "营救", "救", "逃", "夺", "闯", "战", "杀", "攻",
+    "击败",
+    "打败",
+    "出手",
+    "决定",
+    "选择",
+    "抉择",
+    "出击",
+    "反击",
+    "动手",
+    "拔剑",
+    "挑战",
+    "拒绝",
+    "交易",
+    "突破",
+    "营救",
+    "救",
+    "逃",
+    "夺",
+    "闯",
+    "战",
+    "杀",
+    "攻",
 )
-_REVELATION_EN = frozenset((
-    "discovers", "discover", "discovered", "learns", "learn", "learned", "reveals", "reveal",
-    "revealed", "revelation", "truth", "secret", "realizes", "realize", "realized",
-    "identity", "clue", "exposed", "confession", "confesses", "admits", "uncovers",
-))
-_ACTION_EN = frozenset((
-    "defeats", "defeat", "fights", "fight", "chooses", "choose", "decides", "decide",
-    "attacks", "attack", "escapes", "escape", "saves", "save", "kills", "kill", "steals",
-    "refuses", "challenges", "strikes", "rescues", "confronts", "duel", "duels",
-))
+_REVELATION_EN = frozenset(
+    (
+        "discovers",
+        "discover",
+        "discovered",
+        "learns",
+        "learn",
+        "learned",
+        "reveals",
+        "reveal",
+        "revealed",
+        "revelation",
+        "truth",
+        "secret",
+        "realizes",
+        "realize",
+        "realized",
+        "identity",
+        "clue",
+        "exposed",
+        "confession",
+        "confesses",
+        "admits",
+        "uncovers",
+    )
+)
+_ACTION_EN = frozenset(
+    (
+        "defeats",
+        "defeat",
+        "fights",
+        "fight",
+        "chooses",
+        "choose",
+        "decides",
+        "decide",
+        "attacks",
+        "attack",
+        "escapes",
+        "escape",
+        "saves",
+        "save",
+        "kills",
+        "kill",
+        "steals",
+        "refuses",
+        "challenges",
+        "strikes",
+        "rescues",
+        "confronts",
+        "duel",
+        "duels",
+    )
+)
 
 
-def state_value(text: str) -> Optional[str]:
+def state_value(text: str) -> str | None:
     """Sentiment of one value state: ``+`` / ``-`` / ``±`` (both or mixed) / None."""
     text = str(text or "").strip().lower()
     if not text:
@@ -262,7 +831,7 @@ def state_value(text: str) -> Optional[str]:
     pos = neg = 0
     mixed = False
     taken = [False] * len(text)
-    for word, kind in _ZH_LEXICON:          # 最长优先、互不重叠
+    for word, kind in _ZH_LEXICON:  # 最长优先、互不重叠
         start = 0
         while (i := text.find(word, start)) >= 0:
             start = i + 1
@@ -274,7 +843,7 @@ def state_value(text: str) -> Optional[str]:
             if kind == 0:
                 mixed = True
                 continue
-            prefix = text[max(0, i - 6):i].rstrip(_ZH_FILLERS)
+            prefix = text[max(0, i - 6) : i].rstrip(_ZH_FILLERS)
             flips = _ZH_NEGATORS if kind > 0 else _ZH_RESOLVERS
             value = -kind if any(prefix.endswith(f) for f in flips) else kind
             pos, neg = (pos + 1, neg) if value > 0 else (pos, neg + 1)
@@ -286,7 +855,7 @@ def state_value(text: str) -> Optional[str]:
         kind = 1 if token in _EN_POSITIVE else (-1 if token in _EN_NEGATIVE else 0)
         if not kind:
             continue
-        window = tokens[max(0, idx - 2):idx]
+        window = tokens[max(0, idx - 2) : idx]
         flips = _EN_NEGATORS if kind > 0 else _EN_RESOLVERS
         value = -kind if any(w in flips for w in window) else kind
         pos, neg = (pos + 1, neg) if value > 0 else (pos, neg + 1)
@@ -299,7 +868,7 @@ def state_value(text: str) -> Optional[str]:
     return None
 
 
-def _split_states(axis: str) -> Optional[tuple[str, str]]:
+def _split_states(axis: str) -> tuple[str, str] | None:
     parts = [p for p in _ARROW_RE.split(axis) if p.strip()]
     if len(parts) >= 2:
         return parts[0], parts[-1]
@@ -310,7 +879,7 @@ def _split_states(axis: str) -> Optional[tuple[str, str]]:
     return None
 
 
-def _split_shift(axis: str) -> Optional[tuple[Optional[str], str, str]]:
+def _split_shift(axis: str) -> tuple[str | None, str, str] | None:
     """(轴名 or None, 起态, 终态)。
 
     "实力：弱→强" / "status: low -> high" 的轴名必须单独拿出来：价值物名词（实力/地位/
@@ -343,8 +912,10 @@ def _magnitude_only(text: str) -> bool:
     text = str(text or "").lower()
     if not _magnitude(text)[1]:
         return False
-    if any(t not in _EN_MORE and t not in _EN_LESS and t not in _EN_DEGREE
-           for t in _EN_TOKEN_RE.findall(text)):
+    if any(
+        t not in _EN_MORE and t not in _EN_LESS and t not in _EN_DEGREE
+        for t in _EN_TOKEN_RE.findall(text)
+    ):
         return False
     rest = _EN_TOKEN_RE.sub("", text)
     for word in _ZH_DEGREE + _ZH_MORE + _ZH_LESS:
@@ -361,9 +932,7 @@ def _names_opponent(text: str) -> bool:
 
 def _has_goods(text: str) -> bool:
     text = str(text or "").lower()
-    return any(w in text for w in _ZH_GOODS) or bool(
-        set(_EN_TOKEN_RE.findall(text)) & _EN_GOODS
-    )
+    return any(w in text for w in _ZH_GOODS) or bool(set(_EN_TOKEN_RE.findall(text)) & _EN_GOODS)
 
 
 def _subject_sign(subject: str) -> int:
@@ -380,7 +949,7 @@ def _subject_sign(subject: str) -> int:
     return sign
 
 
-def _trend(axis: str) -> Optional[tuple[str, int]]:
+def _trend(axis: str) -> tuple[str, int] | None:
     """``X↑`` / ``X↓`` / "trust down" → (subject, ±1)."""
     up = [m for m in _UP_MARKERS if m in axis]
     down = [m for m in _DOWN_MARKERS if m in axis]
@@ -400,7 +969,7 @@ def _trend(axis: str) -> Optional[tuple[str, int]]:
 _NUMERIC = {"+": 1, "-": -1}
 
 
-def axis_polarity(axis: Any) -> Optional[str]:
+def axis_polarity(axis: Any) -> str | None:
     """Direction of one beat's value shift (``"A→B"``, ``"从A到B"``, ``"X↑"``).
 
     A bare axis name ("power", "生死") carries no direction and returns None.
@@ -419,7 +988,7 @@ def axis_polarity(axis: Any) -> Optional[str]:
     return None
 
 
-def _shift_polarity(label: Optional[str], start: str, end: str) -> Optional[str]:
+def _shift_polarity(label: str | None, start: str, end: str) -> str | None:
     """One "A→B" shift; ``label`` is the axis name split off "<label>：A→B"."""
     s, e = state_value(start), state_value(end)
     if e == "±":
@@ -437,11 +1006,23 @@ def _shift_polarity(label: Optional[str], start: str, end: str) -> Optional[str]
     # 量级词时，价值词是轴名而不是状态——不能拿它和量级词比情感。（"强→失败"里的
     # "失败"不带量级词，仍是状态。）本身只是量级词的一侧（"weak -> strong" 的 weak）
     # 不是轴名：把它当轴名会以它的情感（weak 为 -）定方向，符号反了。
-    if (label is None and e is None and s in _NUMERIC and _magnitude(start)[1]
-            and not start_bare and end_bare):
+    if (
+        label is None
+        and e is None
+        and s in _NUMERIC
+        and _magnitude(start)[1]
+        and not start_bare
+        and end_bare
+    ):
         label, s_num = start, 0
-    elif (label is None and s is None and e in _NUMERIC and _magnitude(end)[1]
-            and not end_bare and start_bare):
+    elif (
+        label is None
+        and s is None
+        and e in _NUMERIC
+        and _magnitude(end)[1]
+        and not end_bare
+        and start_bare
+    ):
         label, e_num = end, 0
     delta = e_num - s_num
     if delta:
@@ -459,7 +1040,7 @@ def _shift_polarity(label: Optional[str], start: str, end: str) -> Optional[str]
     return "+" if sign * step > 0 else "-"
 
 
-def aggregate_turns(signs: Iterable[Optional[str]]) -> Optional[str]:
+def aggregate_turns(signs: Iterable[str | None]) -> str | None:
     """Chapter turn from per-beat shifts; the last (climax) shift weighs double."""
     values = [s for s in signs if s in ("+", "-", "±")]
     if not values:
@@ -480,7 +1061,7 @@ def _turn_beats(beats: Iterable[Any]) -> list[Mapping[str, Any]]:
     return [b for b in beats if isinstance(b, Mapping) and _beat_type(b) != "hook"]
 
 
-def infer_turning_point(beats: Iterable[Any]) -> Optional[str]:
+def infer_turning_point(beats: Iterable[Any]) -> str | None:
     """``revelation`` / ``action`` from the latest turn-carrying beat that says which."""
     for beat in reversed(_turn_beats(beats)):
         if _beat_type(beat) not in ("turn", "payoff_beat", "tension_point"):
@@ -494,12 +1075,13 @@ def infer_turning_point(beats: Iterable[Any]) -> Optional[str]:
     return None
 
 
-def infer_polarity(beats: Iterable[Any]) -> Optional[str]:
+def infer_polarity(beats: Iterable[Any]) -> str | None:
     """Chapter polarity inferred from the beats' value axes (see module docstring)."""
     return aggregate_turns(axis_polarity(b.get("value_axis")) for b in _turn_beats(beats))
 
 
 # ── enrich_actuals ────────────────────────────────────────────────────────────
+
 
 def _contract_of(plan_context: Any) -> Mapping[str, Any]:
     if plan_context is None:
@@ -522,31 +1104,27 @@ def enrich_actuals(actuals: Any, draft_text: str, plan_context: Any) -> None:
     """Back-fill ``actuals.polarity`` / ``actuals.turning_point``; never raises."""
     try:
         if getattr(actuals, "polarity", None) is not None:
-            return   # 已由更可靠的来源填写
+            return  # 已由更可靠的来源填写
         contract = _contract_of(plan_context)
         beats = _contract_beats(contract)
         evidence = list(getattr(actuals, "completed_beats", None) or [])
         if not beats or not evidence:
             return
         done_seqs = {int(e.beat_seq) for e in evidence if getattr(e, "completed", False)}
-        done = [
-            b for i, b in enumerate(beats, 1)
-            if _seq(b, i) in done_seqs
-        ]
+        done = [b for i, b in enumerate(beats, 1) if _seq(b, i) in done_seqs]
         executed = len(done_seqs) * 2 >= len(evidence)
         planned = normalize_polarity(contract.get("polarity"))
         if planned and executed:
             actuals.polarity = planned
-            actuals.turning_point = (
-                normalize_turning_point(contract.get("turning_point"))
-                or infer_turning_point(done)
-            )
+            actuals.turning_point = normalize_turning_point(
+                contract.get("turning_point")
+            ) or infer_turning_point(done)
             return
         inferred = infer_polarity(done)
         if inferred:
             actuals.polarity = inferred
             actuals.turning_point = infer_turning_point(done)
-    except Exception:   # 扩展失败不能影响 actuals 主流程
+    except Exception:  # 扩展失败不能影响 actuals 主流程
         logger.exception("polarity.enrich_actuals failed")
 
 
@@ -579,13 +1157,18 @@ def tension_level(beat_types: Iterable[str]) -> int:
 
 # ── settle ────────────────────────────────────────────────────────────────────
 
+
 def _actual_turn(
-    actuals: Any, beats: list[Mapping[str, Any]], draft_text: str,
-) -> tuple[Optional[str], Optional[str], Optional[str]]:
+    actuals: Any,
+    beats: list[Mapping[str, Any]],
+    draft_text: str,
+) -> tuple[str | None, str | None, str | None]:
     """(polarity, turning_point, source) for the committed chapter."""
     if actuals is not None:
-        get = actuals.get if isinstance(actuals, Mapping) else (
-            lambda name, default=None: getattr(actuals, name, default)
+        get = (
+            actuals.get
+            if isinstance(actuals, Mapping)
+            else (lambda name, default=None: getattr(actuals, name, default))
         )
         polarity = normalize_polarity(get("polarity"))
         if polarity:
@@ -595,8 +1178,7 @@ def _actual_turn(
     if not beats or not draft_text:
         return None, None, None
     done = [
-        b for b in beats
-        if find_evidence_span(draft_text, str(b.get("summary") or "")) is not None
+        b for b in beats if find_evidence_span(draft_text, str(b.get("summary") or "")) is not None
     ]
     polarity = infer_polarity(done)
     if polarity is None:
@@ -604,8 +1186,9 @@ def _actual_turn(
     return polarity, infer_turning_point(done), "beats"
 
 
-def settle(conn: sqlite3.Connection, chapter: int, workspace: dict, *,
-           gateway: Any = None, cfg: Any = None) -> dict:
+def settle(
+    conn: sqlite3.Connection, chapter: int, workspace: dict, *, gateway: Any = None, cfg: Any = None
+) -> dict:
     """Upsert this chapter's ``pacing_state`` and recompute the cursor streaks."""
     settings = _settings(cfg)
     pacing = PacingController()
@@ -625,20 +1208,30 @@ def settle(conn: sqlite3.Connection, chapter: int, workspace: dict, *,
     beats = [b for b in (workspace.get("beats") or []) if isinstance(b, Mapping)]
     draft_text = str(workspace.get("draft_text") or "")
     polarity, turning_point, source = _actual_turn(
-        workspace.get("chapter_actuals"), beats, draft_text,
+        workspace.get("chapter_actuals"),
+        beats,
+        draft_text,
     )
     types = [_beat_type(b) for b in beats]
     level = tension_level(types)
     pace = _PACE_BY_LEVEL[level] if beats else None
-    notes = json.dumps({
-        "source": source,
-        "beat_types": types,
-        "aftermath": "aftermath" in types,
-        "climax": level,
-    }, ensure_ascii=False, separators=(",", ":"))
+    notes = json.dumps(
+        {
+            "source": source,
+            "beat_types": types,
+            "aftermath": "aftermath" in types,
+            "climax": level,
+        },
+        ensure_ascii=False,
+        separators=(",", ":"),
+    )
     report: dict[str, Any] = {
-        "chapter": chapter, "polarity": polarity, "turning_point": turning_point,
-        "source": source, "tension_level": level, "pace": pace,
+        "chapter": chapter,
+        "polarity": polarity,
+        "turning_point": turning_point,
+        "source": source,
+        "tension_level": level,
+        "pace": pace,
     }
     conn.execute(f"SAVEPOINT {savepoint}")
     try:
@@ -670,14 +1263,15 @@ def _missing_schema(exc: BaseException) -> bool:
 
 # ── 历史读取（检查与提示共用）─────────────────────────────────────────────────
 
+
 @dataclass(frozen=True)
 class _History:
-    chapter: int                       # 正在规划/检查的章
-    trail: list[Optional[str]]         # 第 chapter-1 章起向前、章号连续的实际转向
-    prev_level: Optional[int]          # 上一章的张力档位（无记录为 None）
-    prev_types: Optional[tuple[str, ...]] = None   # 上一章 beats 的类型序列（未知为 None）
+    chapter: int  # 正在规划/检查的章
+    trail: list[str | None]  # 第 chapter-1 章起向前、章号连续的实际转向
+    prev_level: int | None  # 上一章的张力档位（无记录为 None）
+    prev_types: tuple[str, ...] | None = None  # 上一章 beats 的类型序列（未知为 None）
 
-    def streak(self) -> tuple[Optional[str], int]:
+    def streak(self) -> tuple[str | None, int]:
         """(末尾连续转向, 章数)；末章转向未知时为 (None, 0)。"""
         head = self.trail[0] if self.trail else None
         return head, leading_run(self.trail, head)
@@ -698,7 +1292,7 @@ class _History:
         types = self.prev_types
         if types and "payoff_beat" in types:
             last_payoff = max(i for i, t in enumerate(types) if t == "payoff_beat")
-            if any(t in _LOW_TENSION_OPENINGS for t in types[last_payoff + 1:]):
+            if any(t in _LOW_TENSION_OPENINGS for t in types[last_payoff + 1 :]):
                 return 0
         return level
 
@@ -723,11 +1317,10 @@ def _load_history(conn: sqlite3.Connection, chapter: int) -> _History:
         prev_types = _note_types(rows[0]["notes"])
     else:
         prev_level, prev_types = _planned_level(conn, chapter - 1)
-    return _History(chapter=chapter, trail=trail, prev_level=prev_level,
-                    prev_types=prev_types)
+    return _History(chapter=chapter, trail=trail, prev_level=prev_level, prev_types=prev_types)
 
 
-def _note_types(notes: Any) -> Optional[tuple[str, ...]]:
+def _note_types(notes: Any) -> tuple[str, ...] | None:
     """``pacing_state.notes`` JSON written by :func:`settle` → its ordered beat types."""
     try:
         data = json.loads(notes) if notes else None
@@ -740,8 +1333,9 @@ def _note_types(notes: Any) -> Optional[tuple[str, ...]]:
 
 
 def _planned_level(
-    conn: sqlite3.Connection, chapter: int,
-) -> tuple[Optional[int], Optional[tuple[str, ...]]]:
+    conn: sqlite3.Connection,
+    chapter: int,
+) -> tuple[int | None, tuple[str, ...] | None]:
     """No settled row for the previous chapter: fall back to its planned beats."""
     if chapter < 1:
         return None, None
@@ -778,6 +1372,7 @@ def _planned_contract(workspace: Mapping[str, Any], conn: Any, chapter: int) -> 
 
 # ── craft_checks ─────────────────────────────────────────────────────────────
 
+
 def _is_english(language: Any) -> bool:
     return str(language or "").lower().replace("_", "-").startswith("en")
 
@@ -789,6 +1384,7 @@ def _ctx_language(ctx: Any) -> str:
     if not isinstance(profile, Mapping) and getattr(ctx, "conn", None) is not None:
         try:
             from ..writing_profiles import get_project_writing_profile
+
             profile = get_project_writing_profile(ctx.conn, chapter=ctx.target_chapter)
         except Exception:
             profile = {}
@@ -798,7 +1394,10 @@ def _ctx_language(ctx: Any) -> str:
 
 
 def _streak_issue(
-    history: _History, planned: Optional[str], settings: PolaritySettings, english: bool,
+    history: _History,
+    planned: str | None,
+    settings: PolaritySettings,
+    english: bool,
 ) -> list[dict]:
     head, length = history.streak()
     if head not in ("+", "-") or length == 0:
@@ -828,10 +1427,16 @@ def _streak_issue(
                 "本章需要转机：安排一次让局面向主角目标好转的转折（转向 + 或 ±），"
                 "如获得助力、识破阴谋、小胜一场或关系回暖。"
             )
-        return [{
-            "check": "polarity_turn", "severity": "warn", "detail": detail, "fix": fix,
-            "repair_scope": "structural", "category": "craft.polarity_turn",
-        }]
+        return [
+            {
+                "check": "polarity_turn",
+                "severity": "warn",
+                "detail": detail,
+                "fix": fix,
+                "repair_scope": "structural",
+                "category": "craft.polarity_turn",
+            }
+        ]
     if planned != head or length < settings.max_same_polarity_streak:
         return []
     limit = settings.max_same_polarity_streak
@@ -844,7 +1449,8 @@ def _streak_issue(
         )
         fix = "Turn the other way this chapter: " + (
             "a setback, a cost or a new threat (polarity - or ±) so the wins keep their weight."
-            if head == "+" else "an upturn toward the goal (polarity + or ±)."
+            if head == "+"
+            else "an upturn toward the goal (polarity + or ±)."
         )
     else:
         mood = "顺风" if head == "+" else "压抑"
@@ -854,15 +1460,24 @@ def _streak_issue(
         )
         fix = "本章需反向转折：" + (
             "安排受挫、代价或新危机（转向 - 或 ±），让胜利有分量。"
-            if head == "+" else "安排转机（转向 + 或 ±）。"
+            if head == "+"
+            else "安排转机（转向 + 或 ±）。"
         )
-    return [{
-        "check": "polarity_streak", "severity": "warn", "detail": detail, "fix": fix,
-        "repair_scope": "structural", "category": "craft.polarity_streak",
-    }]
+    return [
+        {
+            "check": "polarity_streak",
+            "severity": "warn",
+            "detail": detail,
+            "fix": fix,
+            "repair_scope": "structural",
+            "category": "craft.polarity_streak",
+        }
+    ]
 
 
-def _aftermath_issue(history: _History, beats: list[Mapping[str, Any]], english: bool) -> list[dict]:
+def _aftermath_issue(
+    history: _History, beats: list[Mapping[str, Any]], english: bool
+) -> list[dict]:
     if not beats or not history.owed_cooldown():
         return []
     types = [_beat_type(b) for b in beats]
@@ -886,10 +1501,16 @@ def _aftermath_issue(history: _History, beats: list[Mapping[str, Any]], english:
             f"beat，开场又直接是高张力的 {types[0] or '未知'} beat；缺少平复期，高潮的分量会被冲淡。"
         )
         fix = "在本章开头安排余韵：在场者的反应、收获的消化与人物喘息（高潮越大平复越长），再进入新冲突。"
-    return [{
-        "check": "aftermath", "severity": "warn", "detail": detail, "fix": fix,
-        "repair_scope": "local", "category": "craft.aftermath",
-    }]
+    return [
+        {
+            "check": "aftermath",
+            "severity": "warn",
+            "detail": detail,
+            "fix": fix,
+            "repair_scope": "local",
+            "category": "craft.aftermath",
+        }
+    ]
 
 
 def craft_checks(ctx: Any) -> list[dict]:
@@ -903,25 +1524,25 @@ def craft_checks(ctx: Any) -> list[dict]:
     try:
         history = _load_history(conn, chapter)
     except sqlite3.Error:
-        return []   # 旧库无 pacing_state / 极性列
+        return []  # 旧库无 pacing_state / 极性列
     if not history.trail and history.prev_level is None:
         return []
     beats = [b for b in (workspace.get("beats") or []) if isinstance(b, Mapping)]
-    planned = (
-        normalize_polarity(_planned_contract(workspace, conn, chapter).get("polarity"))
-        or infer_polarity(beats)
-    )
+    planned = normalize_polarity(
+        _planned_contract(workspace, conn, chapter).get("polarity")
+    ) or infer_polarity(beats)
     english = _is_english(_ctx_language(ctx))
-    return (
-        _streak_issue(history, planned, settings, english)
-        + _aftermath_issue(history, beats, english)
+    return _streak_issue(history, planned, settings, english) + _aftermath_issue(
+        history, beats, english
     )
 
 
 # ── draft_brief ──────────────────────────────────────────────────────────────
 
-def draft_brief(conn: sqlite3.Connection, chapter: int, workspace: dict, *,
-                language: str, cfg: Any) -> str:
+
+def draft_brief(
+    conn: sqlite3.Connection, chapter: int, workspace: dict, *, language: str, cfg: Any
+) -> str:
     """``## 节奏要求`` block for the planner and the drafter (empty when irrelevant)."""
     settings = _settings(cfg)
     if isinstance(workspace, dict):
@@ -952,17 +1573,18 @@ def draft_brief(conn: sqlite3.Connection, chapter: int, workspace: dict, *,
             lines.append(
                 f"- The last {length} chapters ({first}–{last}) all turned against the "
                 "protagonist (polarity -): this chapter must turn toward the goal "
-                "(polarity + or ±)." if english else
-                f"- 已连续 {length} 章低谷（第 {first}–{last} 章转向均为 -）：本章必须安排转机，"
+                "(polarity + or ±)."
+                if english
+                else f"- 已连续 {length} 章低谷（第 {first}–{last} 章转向均为 -）：本章必须安排转机，"
                 "让局面向主角目标好转（转向 + 或 ±）。"
             )
         elif planned == "-":
             lines.append(
                 f"- The last {length} chapters ({first}–{last}) all turned against the "
                 "protagonist, and the contract still plans a negative turn: give at least a "
-                "glimmer of an upturn (an ally, a clue) so the chapter lands as ±." if english
-                else
-                f"- 已连续 {length} 章低谷（第 {first}–{last} 章转向均为 -），而本章契约仍计划"
+                "glimmer of an upturn (an ally, a clue) so the chapter lands as ±."
+                if english
+                else f"- 已连续 {length} 章低谷（第 {first}–{last} 章转向均为 -），而本章契约仍计划"
                 "转向 -：至少给出一线转机（如盟友出现、线索浮现），让本章转向成为 ±。"
             )
     elif head == "+" and length >= settings.max_same_polarity_streak:
@@ -972,16 +1594,17 @@ def draft_brief(conn: sqlite3.Connection, chapter: int, workspace: dict, *,
                 f"- The last {length} chapters ({first}–{last}) all turned in the "
                 "protagonist's favor (polarity +): turn the other way this chapter (a "
                 "setback, a cost or a new threat; polarity - or ±) so the wins don't go numb."
-                if english else
-                f"- 已连续 {length} 章顺境（第 {first}–{last} 章转向均为 +）：本章需反向转折——"
+                if english
+                else f"- 已连续 {length} 章顺境（第 {first}–{last} 章转向均为 +）：本章需反向转折——"
                 "受挫、代价或新危机（转向 - 或 ±），别让爽感麻木。"
             )
         elif planned == "+":
             lines.append(
                 f"- The last {length} chapters ({first}–{last}) all turned in the "
                 "protagonist's favor, and the contract plans another win: attach a real cost "
-                "or a new threat to it so the chapter lands as ±." if english else
-                f"- 已连续 {length} 章顺境（第 {first}–{last} 章转向均为 +），而本章契约仍计划"
+                "or a new threat to it so the chapter lands as ±."
+                if english
+                else f"- 已连续 {length} 章顺境（第 {first}–{last} 章转向均为 +），而本章契约仍计划"
                 "转向 +：请为胜利附上代价或新隐患，让本章转向成为 ±。"
             )
 
@@ -991,7 +1614,8 @@ def draft_brief(conn: sqlite3.Connection, chapter: int, workspace: dict, *,
         prev = chapter - 1
         if english:
             length_hint = (
-                "a fuller aftermath, roughly the first third of the chapter" if big
+                "a fuller aftermath, roughly the first third of the chapter"
+                if big
                 else "a short aftermath, a beat or two"
             )
             lines.append(

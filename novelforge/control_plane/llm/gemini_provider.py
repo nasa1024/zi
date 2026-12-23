@@ -15,14 +15,15 @@
   上下文本就排在最前，``CacheHint`` 无需切块；命中量记入 ``Usage.cache_read``。
 - 不支持以 model 回合结尾的预填充对话。
 """
+
 from __future__ import annotations
 
 import json
 import urllib.error
 import urllib.request
-from typing import Callable, Iterable, Iterator, Optional
+from collections.abc import Callable, Iterable, Iterator
 
-from .provider import CapabilitySet, CacheHint, Message, Response, Tool, ToolCall, Usage
+from .provider import CacheHint, CapabilitySet, Message, Response, Tool, ToolCall, Usage
 
 GEMINI_BASE_URL = "https://generativelanguage.googleapis.com"
 GEMINI_API_VERSION = "v1beta"
@@ -32,9 +33,9 @@ THINKING_LEVELS = ("low", "medium", "high")
 # 思考 token 计入 maxOutputTokens：在调用方可见输出预算之上追加的余量（未用部分不计费）
 _THINKING_HEADROOM = {"low": 4_096, "medium": 16_384, "high": 32_768}
 
-_REQUEST_TIMEOUT_S = 20 * 60    # 服务端单请求上限 20 分钟
-_MAX_HOPS = 64                  # 续接跳数保护：1M / 65,536 ≈ 16 跳，留足余量
-_MAX_BUDGET_EXTENSIONS = 1      # 思考耗尽预算且尚无正文时，自动加倍 maxOutputTokens 的次数
+_REQUEST_TIMEOUT_S = 20 * 60  # 服务端单请求上限 20 分钟
+_MAX_HOPS = 64  # 续接跳数保护：1M / 65,536 ≈ 16 跳，留足余量
+_MAX_BUDGET_EXTENSIONS = 1  # 思考耗尽预算且尚无正文时，自动加倍 maxOutputTokens 的次数
 
 _SAFETY_CATEGORIES = (
     "HARM_CATEGORY_HARASSMENT",
@@ -43,21 +44,35 @@ _SAFETY_CATEGORIES = (
     "HARM_CATEGORY_DANGEROUS_CONTENT",
 )
 SAFETY_THRESHOLDS = (
-    "BLOCK_NONE", "BLOCK_ONLY_HIGH", "BLOCK_MEDIUM_AND_ABOVE", "BLOCK_LOW_AND_ABOVE", "OFF",
+    "BLOCK_NONE",
+    "BLOCK_ONLY_HIGH",
+    "BLOCK_MEDIUM_AND_ABOVE",
+    "BLOCK_LOW_AND_ABOVE",
+    "OFF",
 )
 
 _STOP_REASONS = {"STOP": "end_turn", "MAX_TOKENS": "max_tokens", "CONTINUATION": "max_tokens"}
 _REFUSAL_REASONS = {
-    "SAFETY", "RECITATION", "BLOCKLIST", "PROHIBITED_CONTENT", "SPII", "IMAGE_SAFETY",
+    "SAFETY",
+    "RECITATION",
+    "BLOCKLIST",
+    "PROHIBITED_CONTENT",
+    "SPII",
+    "IMAGE_SAFETY",
 }
 
 _GEMINI4_CAPS = CapabilitySet(
-    supports_tools=True, supports_cache=True,
-    max_tokens_out=1_048_576, context_window=1_048_576, long_output=True,
+    supports_tools=True,
+    supports_cache=True,
+    max_tokens_out=1_048_576,
+    context_window=1_048_576,
+    long_output=True,
 )
 _GEMINI_DEFAULT_CAPS = CapabilitySet(
-    supports_tools=True, supports_cache=True,
-    max_tokens_out=65_536, context_window=1_048_576,
+    supports_tools=True,
+    supports_cache=True,
+    max_tokens_out=65_536,
+    context_window=1_048_576,
 )
 
 # transport(url, headers, body, timeout) -> 逐个产出响应 JSON（流式分片）
@@ -73,7 +88,7 @@ class GeminiAPIError(RuntimeError):
         self.status = status
 
 
-def split_model_id(model: str) -> tuple[str, Optional[str]]:
+def split_model_id(model: str) -> tuple[str, str | None]:
     """``"gemini-4-argon@high"`` → ``("gemini-4-argon", "high")``；无后缀时 level 为 None。"""
     base, sep, level = model.partition("@")
     level = level.strip().lower()
@@ -119,16 +134,26 @@ def _to_parts(content: str | list, tool_names: dict[str, str]) -> list[dict]:
             parts.append({"text": block.get("text", "")})
         elif kind == "tool_use":
             tool_names[block["id"]] = block["name"]
-            parts.append({"functionCall": {
-                "id": block["id"], "name": block["name"], "args": block.get("input") or {},
-            }})
+            parts.append(
+                {
+                    "functionCall": {
+                        "id": block["id"],
+                        "name": block["name"],
+                        "args": block.get("input") or {},
+                    }
+                }
+            )
         elif kind == "tool_result":
             call_id = block.get("tool_use_id", "")
-            parts.append({"functionResponse": {
-                "id": call_id,
-                "name": tool_names.get(call_id, ""),
-                "response": {"result": _plain_text(block.get("content") or "")},
-            }})
+            parts.append(
+                {
+                    "functionResponse": {
+                        "id": call_id,
+                        "name": tool_names.get(call_id, ""),
+                        "response": {"result": _plain_text(block.get("content") or "")},
+                    }
+                }
+            )
     return parts
 
 
@@ -199,7 +224,7 @@ class _HopResult:
         self.text: list[str] = []
         self.tool_calls: list[ToolCall] = []
         self.finish_reason = ""
-        self.continuation_token: Optional[str] = None
+        self.continuation_token: str | None = None
         self.block_reason = ""
         self.usage: dict = {}
 
@@ -217,16 +242,18 @@ class _HopResult:
             cand = candidates[0]
             for part in (cand.get("content") or {}).get("parts") or []:
                 if part.get("thought"):
-                    continue            # 思考摘要不进正文
+                    continue  # 思考摘要不进正文
                 if "text" in part:
                     self.text.append(part["text"])
                 elif "functionCall" in part:
                     fc = part["functionCall"]
-                    self.tool_calls.append(ToolCall(
-                        tool_use_id=fc.get("id") or f"call_{len(self.tool_calls)}",
-                        name=fc.get("name", ""),
-                        input=fc.get("args") or {},
-                    ))
+                    self.tool_calls.append(
+                        ToolCall(
+                            tool_use_id=fc.get("id") or f"call_{len(self.tool_calls)}",
+                            name=fc.get("name", ""),
+                            input=fc.get("args") or {},
+                        )
+                    )
             if cand.get("finishReason"):
                 self.finish_reason = cand["finishReason"]
             if cand.get("continuationToken"):
@@ -241,12 +268,12 @@ class GeminiProvider:
 
     def __init__(
         self,
-        api_key: Optional[str] = None,
-        base_url: Optional[str] = None,
+        api_key: str | None = None,
+        base_url: str | None = None,
         *,
-        safety_threshold: Optional[str] = None,
+        safety_threshold: str | None = None,
         timeout: float = _REQUEST_TIMEOUT_S,
-        transport: Optional[Transport] = None,
+        transport: Transport | None = None,
         **kwargs,
     ) -> None:
         if not api_key:
@@ -262,7 +289,11 @@ class GeminiProvider:
         self._transport = transport or _urllib_transport
 
     def _max_output(
-        self, base_model: str, level: Optional[str], max_tokens: int, est_input: int,
+        self,
+        base_model: str,
+        level: str | None,
+        max_tokens: int,
+        est_input: int,
     ) -> int:
         caps = self.capabilities(base_model)
         requested = max(1, max_tokens) + _THINKING_HEADROOM[level or "medium"]
@@ -277,10 +308,10 @@ class GeminiProvider:
         messages: list[Message],
         *,
         base_model: str,
-        level: Optional[str],
+        level: str | None,
         max_tokens: int,
-        system: Optional[str],
-        tools: Optional[list[Tool]],
+        system: str | None,
+        tools: list[Tool] | None,
         temperature: float,
     ) -> dict:
         contents, inline_system = _to_contents(messages)
@@ -316,15 +347,20 @@ class GeminiProvider:
         *,
         model: str,
         max_tokens: int = 4096,
-        system: Optional[str] = None,
-        tools: Optional[list[Tool]] = None,
+        system: str | None = None,
+        tools: list[Tool] | None = None,
         temperature: float = 1.0,
-        cache_hint: Optional[CacheHint] = None,  # 隐式缓存自动生效，无需切块
+        cache_hint: CacheHint | None = None,  # 隐式缓存自动生效，无需切块
     ) -> Response:
         base_model, level = split_model_id(model)
         body = self._build_body(
-            messages, base_model=base_model, level=level, max_tokens=max_tokens,
-            system=system, tools=tools, temperature=temperature,
+            messages,
+            base_model=base_model,
+            level=level,
+            max_tokens=max_tokens,
+            system=system,
+            tools=tools,
+            temperature=temperature,
         )
         url = (
             f"{self._base_url}/{GEMINI_API_VERSION}/models/{base_model}"
@@ -337,7 +373,7 @@ class GeminiProvider:
         tool_calls: list[ToolCall] = []
         usage = Usage(provider="gemini", model=model)
         hops: list[dict] = []
-        token: Optional[str] = None
+        token: str | None = None
         extensions = 0
         finish = ""
         block_reason = ""
@@ -352,8 +388,12 @@ class GeminiProvider:
             text.extend(hop.text)
             tool_calls.extend(hop.tool_calls)
             u = hop.usage
-            usage.input += (u.get("promptTokenCount") or 0) + (u.get("toolUsePromptTokenCount") or 0)
-            usage.output += (u.get("candidatesTokenCount") or 0) + (u.get("thoughtsTokenCount") or 0)
+            usage.input += (u.get("promptTokenCount") or 0) + (
+                u.get("toolUsePromptTokenCount") or 0
+            )
+            usage.output += (u.get("candidatesTokenCount") or 0) + (
+                u.get("thoughtsTokenCount") or 0
+            )
             usage.cache_read += u.get("cachedContentTokenCount") or 0
             hops.append({"finish_reason": hop.finish_reason, "usage": u})
             finish, token = hop.finish_reason, hop.continuation_token
@@ -361,13 +401,21 @@ class GeminiProvider:
             if finish == "CONTINUATION" and token:
                 continue
             gen_cfg = body["generationConfig"]
-            if (finish == "MAX_TOKENS" and token and not "".join(text).strip()
-                    and extensions < _MAX_BUDGET_EXTENSIONS
-                    and gen_cfg["maxOutputTokens"] < out_cap):
+            if (
+                finish == "MAX_TOKENS"
+                and token
+                and not "".join(text).strip()
+                and extensions < _MAX_BUDGET_EXTENSIONS
+                and gen_cfg["maxOutputTokens"] < out_cap
+            ):
                 # 思考耗尽预算、尚无正文：maxOutputTokens 跨跳累计且须单调递增，加倍后续接
-                body = {**body, "generationConfig": {
-                    **gen_cfg, "maxOutputTokens": min(out_cap, gen_cfg["maxOutputTokens"] * 2),
-                }}
+                body = {
+                    **body,
+                    "generationConfig": {
+                        **gen_cfg,
+                        "maxOutputTokens": min(out_cap, gen_cfg["maxOutputTokens"] * 2),
+                    },
+                }
                 extensions += 1
                 continue
             break

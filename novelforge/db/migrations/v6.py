@@ -1,6 +1,9 @@
 """Migration v5 → v6: pipeline_run 状态机表（F6 崩溃幂等恢复）。"""
+
 from __future__ import annotations
+
 import sqlite3
+
 from . import register
 
 
@@ -19,10 +22,6 @@ def migrate_v6(conn: sqlite3.Connection) -> None:
         )
     """)
     conn.execute(
-        "CREATE INDEX IF NOT EXISTS idx_pipeline_run_chapter"
-        " ON pipeline_run(project_id, chapter)"
+        "CREATE INDEX IF NOT EXISTS idx_pipeline_run_chapter ON pipeline_run(project_id, chapter)"
     )
-    conn.execute(
-        "CREATE INDEX IF NOT EXISTS idx_pipeline_run_status"
-        " ON pipeline_run(status)"
-    )
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_pipeline_run_status ON pipeline_run(status)")

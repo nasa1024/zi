@@ -15,6 +15,7 @@
 ColdStartJobManager：后台线程跑整本导入（LLM 抽取按章并发，DB 写入在
 job 线程串行），前端轮询 job 状态。与 AutopilotManager 同款单例模式。
 """
+
 from __future__ import annotations
 
 import datetime
@@ -24,7 +25,6 @@ import re
 import sqlite3
 import threading
 from dataclasses import dataclass, field
-from typing import Optional
 
 from ..ids import new_id
 
@@ -49,11 +49,22 @@ _CHAPTER_HEAD = re.compile(
     re.MULTILINE | re.IGNORECASE | re.VERBOSE,
 )
 
-_CN_NUM = {"零": 0, "一": 1, "二": 2, "两": 2, "三": 3, "四": 4, "五": 5,
-           "六": 6, "七": 7, "八": 8, "九": 9}
+_CN_NUM = {
+    "零": 0,
+    "一": 1,
+    "二": 2,
+    "两": 2,
+    "三": 3,
+    "四": 4,
+    "五": 5,
+    "六": 6,
+    "七": 7,
+    "八": 8,
+    "九": 9,
+}
 
 
-def _cn_to_int(s: str) -> Optional[int]:
+def _cn_to_int(s: str) -> int | None:
     s = s.strip()
     if s.isdigit():
         return int(s)
@@ -74,28 +85,50 @@ def _cn_to_int(s: str) -> Optional[int]:
 
 
 _EN_ONES = {
-    "zero": 0, "one": 1, "two": 2, "three": 3, "four": 4,
-    "five": 5, "six": 6, "seven": 7, "eight": 8, "nine": 9,
-    "ten": 10, "eleven": 11, "twelve": 12, "thirteen": 13,
-    "fourteen": 14, "fifteen": 15, "sixteen": 16, "seventeen": 17,
-    "eighteen": 18, "nineteen": 19,
-    "first": 1, "second": 2, "third": 3,
+    "zero": 0,
+    "one": 1,
+    "two": 2,
+    "three": 3,
+    "four": 4,
+    "five": 5,
+    "six": 6,
+    "seven": 7,
+    "eight": 8,
+    "nine": 9,
+    "ten": 10,
+    "eleven": 11,
+    "twelve": 12,
+    "thirteen": 13,
+    "fourteen": 14,
+    "fifteen": 15,
+    "sixteen": 16,
+    "seventeen": 17,
+    "eighteen": 18,
+    "nineteen": 19,
+    "first": 1,
+    "second": 2,
+    "third": 3,
 }
 _EN_TENS = {
-    "twenty": 20, "thirty": 30, "forty": 40, "fifty": 50,
-    "sixty": 60, "seventy": 70, "eighty": 80, "ninety": 90,
+    "twenty": 20,
+    "thirty": 30,
+    "forty": 40,
+    "fifty": 50,
+    "sixty": 60,
+    "seventy": 70,
+    "eighty": 80,
+    "ninety": 90,
 }
 
 
-def _roman_to_int(value: str) -> Optional[int]:
+def _roman_to_int(value: str) -> int | None:
     value = value.upper()
     if not value or not re.fullmatch(
         r"M{0,3}(CM|CD|D?C{0,3})(XC|XL|L?X{0,3})(IX|IV|V?I{0,3})",
         value,
     ):
         return None
-    numbers = {"I": 1, "V": 5, "X": 10, "L": 50, "C": 100,
-               "D": 500, "M": 1000}
+    numbers = {"I": 1, "V": 5, "X": 10, "L": 50, "C": 100, "D": 500, "M": 1000}
     total = previous = 0
     for char in reversed(value):
         current = numbers[char]
@@ -104,7 +137,7 @@ def _roman_to_int(value: str) -> Optional[int]:
     return total or None
 
 
-def _en_to_int(value: str) -> Optional[int]:
+def _en_to_int(value: str) -> int | None:
     value = (value or "").strip().casefold()
     if value.isdigit():
         return int(value)
@@ -131,7 +164,10 @@ def _en_to_int(value: str) -> Optional[int]:
 
 
 def split_manuscript(
-    text: str, *, fallback_chunk_chars: int = 3000, max_chapters: int = 500,
+    text: str,
+    *,
+    fallback_chunk_chars: int = 3000,
+    max_chapters: int = 500,
 ) -> list[dict]:
     """整本正文 → [{chapter_no, title, text}]。
 
@@ -153,13 +189,16 @@ def split_manuscript(
                 continue
             no = (
                 _cn_to_int(m.group("cn") or "")
-                if m.group("cn") else _en_to_int(m.group("en") or "")
+                if m.group("cn")
+                else _en_to_int(m.group("en") or "")
             )
-            chapters.append({
-                "chapter_no": no,
-                "title": m.group(0).strip(),
-                "text": body,
-            })
+            chapters.append(
+                {
+                    "chapter_no": no,
+                    "title": m.group(0).strip(),
+                    "text": body,
+                }
+            )
         # 章号缺失/重复 → 按顺序重编号（保持相对顺序稳定）
         seen: set[int] = set()
         next_no = 1
@@ -176,14 +215,18 @@ def split_manuscript(
     # 兜底：固定字数分块
     chunk = max(500, fallback_chunk_chars)
     return [
-        {"chapter_no": i + 1, "title": f"自动分块 {i + 1}",
-         "text": text[i * chunk:(i + 1) * chunk]}
+        {
+            "chapter_no": i + 1,
+            "title": f"自动分块 {i + 1}",
+            "text": text[i * chunk : (i + 1) * chunk],
+        }
         for i in range((len(text) + chunk - 1) // chunk)[:max_chapters]
-        if text[i * chunk:(i + 1) * chunk].strip()
+        if text[i * chunk : (i + 1) * chunk].strip()
     ]
 
 
 # ── 2. 去噪（哈希精确去重 + 近邻聚类）─────────────────────────────────────────
+
 
 def _normalize_dedup_text(value: object, language: str) -> str:
     text = " ".join(str(value or "").split())
@@ -202,7 +245,7 @@ def _prop_key(p: dict, language: str = "zh-CN") -> tuple:
 
 def _bigrams(s: str) -> set[str]:
     s = re.sub(r"\s+", "", s)
-    return {s[i:i + 2] for i in range(len(s) - 1)} if len(s) > 1 else {s} if s else set()
+    return {s[i : i + 2] for i in range(len(s) - 1)} if len(s) > 1 else {s} if s else set()
 
 
 def _near_features(value: str, language: str) -> set[str]:
@@ -220,8 +263,11 @@ def _jaccard(a: set, b: set) -> float:
 
 
 def dedup_proposals(
-    proposals: list[dict], conn: Optional[sqlite3.Connection] = None,
-    *, near_threshold: float = 0.6, language: str = "zh-CN",
+    proposals: list[dict],
+    conn: sqlite3.Connection | None = None,
+    *,
+    near_threshold: float = 0.6,
+    language: str = "zh-CN",
 ) -> tuple[list[dict], int]:
     """三段式去噪：canon 已有 → 丢；规范化键重复 → 丢；同簇近邻 → 丢。
 
@@ -278,13 +324,14 @@ def dedup_proposals(
 
 # ── 3. 分层晋升路由 ───────────────────────────────────────────────────────────
 
+
 def tier_route_proposals(
     conn: sqlite3.Connection,
     proposals: list[dict],
     *,
     auto_promote_low_risk: bool = False,
     actor: str = "cold_start",
-    source_draft_ids: Optional[dict[int, str]] = None,
+    source_draft_ids: dict[int, str] | None = None,
 ) -> dict:
     """按 risk_tier 分层落库：
 
@@ -299,8 +346,14 @@ def tier_route_proposals(
     from ..db.write import with_retry
     from ..governance.commit import commit_canon
 
-    out = {"candidate_ids": [], "auto_promoted": [], "staged_low": [],
-           "queued_review": [], "errors": [], "candidate_links": []}
+    out = {
+        "candidate_ids": [],
+        "auto_promoted": [],
+        "staged_low": [],
+        "queued_review": [],
+        "errors": [],
+        "candidate_links": [],
+    }
     for p in proposals:
         p = normalize_proposal_fact_type(dict(p))
         p.setdefault("op", "add")
@@ -311,14 +364,16 @@ def tier_route_proposals(
         chapter = int(p.get("valid_from_chapter") or 0)
         source_draft_id = (source_draft_ids or {}).get(chapter)
         prop_json = json.dumps(
-            {**p, "source": "cold_start"}, ensure_ascii=False,
-            sort_keys=True, separators=(",", ":"),
+            {**p, "source": "cold_start"},
+            ensure_ascii=False,
+            sort_keys=True,
+            separators=(",", ":"),
         )
         cid = (
-            "cand_" + hashlib.sha256(
-                f"{source_draft_id}:{prop_json}".encode("utf-8")
-            ).hexdigest()[:26]
-            if source_draft_id else new_id("cand")
+            "cand_"
+            + hashlib.sha256(f"{source_draft_id}:{prop_json}".encode("utf-8")).hexdigest()[:26]
+            if source_draft_id
+            else new_id("cand")
         )
         status = "pending_review" if risk != "low" else "proposed"
         inserted = conn.execute(
@@ -326,14 +381,28 @@ def tier_route_proposals(
             "(candidate_id, op, entity_id, fact_type, proposal_json,"
             " status, risk_tier, source_chapter, source_skill, source_draft_id)"
             " VALUES(?,?,?,?,?,?,?,?,?,?)",
-            (cid, p["op"], None, p.get("fact_type", "misc"), prop_json,
-             status, risk, chapter, "cold_extract", source_draft_id),
+            (
+                cid,
+                p["op"],
+                None,
+                p.get("fact_type", "misc"),
+                prop_json,
+                status,
+                risk,
+                chapter,
+                "cold_extract",
+                source_draft_id,
+            ),
         ).rowcount
         out["candidate_ids"].append(cid)
-        out["candidate_links"].append({
-            "candidate_id": cid, "chapter": chapter,
-            "source_draft_id": source_draft_id, "proposal": p,
-        })
+        out["candidate_links"].append(
+            {
+                "candidate_id": cid,
+                "chapter": chapter,
+                "source_draft_id": source_draft_id,
+                "proposal": p,
+            }
+        )
 
         # 同一 L0 + proposal 的稳定候选已存在时，不重复建 review_queue/commit。
         if not inserted:
@@ -343,8 +412,13 @@ def tier_route_proposals(
             conn.execute(
                 "INSERT INTO review_queue(id, candidate_id, priority, risk_tier,"
                 " reason, status) VALUES(?,?,?,?,?,'pending')",
-                (new_id("rq"), cid, 2 if risk == "high" else 5, risk,
-                 f"冷启动批量抽取（第 {chapter} 章，{risk} 风险）"),
+                (
+                    new_id("rq"),
+                    cid,
+                    2 if risk == "high" else 5,
+                    risk,
+                    f"冷启动批量抽取（第 {chapter} 章，{risk} 风险）",
+                ),
             )
             out["queued_review"].append(cid)
             continue
@@ -359,15 +433,17 @@ def tier_route_proposals(
                 "SELECT * FROM fact_candidates WHERE candidate_id=?", (cid,)
             ).fetchone()
             cand = FactCandidate(
-                candidate_id=row["candidate_id"], entity_id=row["entity_id"],
-                fact_type=row["fact_type"], proposal_json=row["proposal_json"],
-                status=row["status"], risk_tier=row["risk_tier"],
+                candidate_id=row["candidate_id"],
+                entity_id=row["entity_id"],
+                fact_type=row["fact_type"],
+                proposal_json=row["proposal_json"],
+                status=row["status"],
+                risk_tier=row["risk_tier"],
                 source_chapter=row["source_chapter"] or 0,
                 target_fact_id=row["target_fact_id"],
                 evidence_refs=row["evidence_refs"],
             )
-            with_retry(lambda c=cand: commit_canon(
-                c, conn, policy_mode="human_gate", actor=actor))
+            with_retry(lambda c=cand: commit_canon(c, conn, policy_mode="human_gate", actor=actor))
             out["auto_promoted"].append(cid)
         except Exception as e:
             out["staged_low"].append(cid)
@@ -378,11 +454,12 @@ def tier_route_proposals(
 
 # ── 4. 后台导入 job ───────────────────────────────────────────────────────────
 
+
 @dataclass
 class ColdStartJob:
     job_id: str
     project_id: str
-    status: str = "running"          # running / completed / error
+    status: str = "running"  # running / completed / error
     chapters_total: int = 0
     chapters_done: int = 0
     proposals_extracted: int = 0
@@ -391,14 +468,15 @@ class ColdStartJob:
     auto_promoted: int = 0
     staged_low: int = 0
     queued_review: int = 0
-    error: Optional[str] = None
+    error: str | None = None
     started_at: str = ""
-    finished_at: Optional[str] = None
+    finished_at: str | None = None
     errors: list = field(default_factory=list)
 
     def snapshot(self) -> dict:
         return {
-            "job_id": self.job_id, "project_id": self.project_id,
+            "job_id": self.job_id,
+            "project_id": self.project_id,
             "status": self.status,
             "chapters_total": self.chapters_total,
             "chapters_done": self.chapters_done,
@@ -409,7 +487,8 @@ class ColdStartJob:
             "staged_low": self.staged_low,
             "queued_review": self.queued_review,
             "error": self.error,
-            "started_at": self.started_at, "finished_at": self.finished_at,
+            "started_at": self.started_at,
+            "finished_at": self.finished_at,
         }
 
 
@@ -418,13 +497,14 @@ class ColdStartJobManager:
         self._jobs: dict[str, ColdStartJob] = {}
         self._lock = threading.Lock()
 
-    def get(self, job_id: str) -> Optional[ColdStartJob]:
+    def get(self, job_id: str) -> ColdStartJob | None:
         return self._jobs.get(job_id)
 
     def list_for_project(self, project_id: str) -> list[ColdStartJob]:
         return sorted(
             (j for j in self._jobs.values() if j.project_id == project_id),
-            key=lambda j: j.started_at, reverse=True,
+            key=lambda j: j.started_at,
+            reverse=True,
         )
 
     def start(
@@ -435,27 +515,35 @@ class ColdStartJobManager:
         *,
         auto_promote_low_risk: bool = False,
         max_concurrency: int = 4,
-        api_key: Optional[str] = None,
+        api_key: str | None = None,
     ) -> ColdStartJob:
         job = ColdStartJob(
-            job_id=new_id("csj"), project_id=project_id,
+            job_id=new_id("csj"),
+            project_id=project_id,
             chapters_total=len(chapters),
             started_at=datetime.datetime.now(datetime.UTC).isoformat(),
         )
         with self._lock:
             self._jobs[job.job_id] = job
         thread = threading.Thread(
-            target=self._run, daemon=True, name=f"coldstart-{job.job_id}",
-            args=(job, chapters, registry, auto_promote_low_risk,
-                  max_concurrency, api_key),
+            target=self._run,
+            daemon=True,
+            name=f"coldstart-{job.job_id}",
+            args=(job, chapters, registry, auto_promote_low_risk, max_concurrency, api_key),
         )
         thread.start()
         return job
 
     # LLM 抽取并发（无共享 conn），DB 写入串行在 job 线程内完成
-    def _run(self, job: ColdStartJob, chapters: list[dict], registry,
-             auto_promote_low_risk: bool, max_concurrency: int,
-             api_key: Optional[str]) -> None:
+    def _run(
+        self,
+        job: ColdStartJob,
+        chapters: list[dict],
+        registry,
+        auto_promote_low_risk: bool,
+        max_concurrency: int,
+        api_key: str | None,
+    ) -> None:
         from concurrent.futures import ThreadPoolExecutor
 
         from ..control_plane.budget import BudgetLedger
@@ -498,16 +586,19 @@ class ColdStartJobManager:
                 }
                 ctx = SkillContext(
                     project_id=job.project_id,
-                    target_chapter=ch["chapter_no"], mode="human_gate",
+                    target_chapter=ch["chapter_no"],
+                    mode="human_gate",
                     as_of_chapter=ch["chapter_no"] - 1,
-                    budget=gw.ledger, llm=gw, conn=None, workspace=ws,
+                    budget=gw.ledger,
+                    llm=gw,
+                    conn=None,
+                    workspace=ws,
                 )
                 try:
                     skill.run(ctx)
                 except Exception as e:
                     with self._lock:
-                        job.errors.append(
-                            {"chapter": ch["chapter_no"], "error": str(e)[:200]})
+                        job.errors.append({"chapter": ch["chapter_no"], "error": str(e)[:200]})
                 with self._lock:
                     job.chapters_done += 1
                 proposals = ws.get("proposals", []) or []
@@ -518,8 +609,7 @@ class ColdStartJobManager:
 
             workers = max(1, min(8, max_concurrency))
             all_props: list[dict] = []
-            with ThreadPoolExecutor(max_workers=workers,
-                                    thread_name_prefix="coldx") as pool:
+            with ThreadPoolExecutor(max_workers=workers, thread_name_prefix="coldx") as pool:
                 for props in pool.map(_extract, chapters):
                     all_props.extend(props)
             job.proposals_extracted = len(all_props)
@@ -535,9 +625,7 @@ class ColdStartJobManager:
                     chapter = int(ch["chapter_no"])
                     text = ch["text"]
                     chapter_texts[chapter] = text
-                    source_hash = hashlib.sha256(
-                        text.encode("utf-8")
-                    ).hexdigest()
+                    source_hash = hashlib.sha256(text.encode("utf-8")).hexdigest()
                     latest = conn.execute(
                         "SELECT id, sha256 FROM draft_index WHERE chapter=?"
                         " ORDER BY revision_round DESC LIMIT 1",
@@ -547,15 +635,21 @@ class ColdStartJobManager:
                         draft_id = latest["id"]
                     else:
                         draft_id = _persist_draft(
-                            conn, text, chapter, job.project_id,
+                            conn,
+                            text,
+                            chapter,
+                            job.project_id,
                             project_meta.db_path if project_meta else "novel.db",
                         )
                     if draft_id is None:
                         raise RuntimeError(f"第 {chapter} 章 L0 落盘失败")
                     draft_ids[chapter] = draft_id
-                    atom_id = "atom_" + hashlib.sha256(
-                        f"{draft_id}:cold_start_source".encode("utf-8")
-                    ).hexdigest()[:26]
+                    atom_id = (
+                        "atom_"
+                        + hashlib.sha256(
+                            f"{draft_id}:cold_start_source".encode("utf-8")
+                        ).hexdigest()[:26]
+                    )
                     conn.execute(
                         "INSERT INTO l1_atoms("
                         " id, chapter, draft_id, atom_text, anchor, extracted_by,"
@@ -565,20 +659,35 @@ class ColdStartJobManager:
                         " ON CONFLICT(id) DO UPDATE SET status='active', anchor=excluded.anchor,"
                         " source_line_start=excluded.source_line_start,"
                         " source_line_end=excluded.source_line_end",
-                        (atom_id, chapter, draft_id, text[:500], text[:500],
-                         "cold_extract_batch", "cold_start_source",
-                         json.dumps({"source": "cold_start_batch", "draft_id": draft_id},
-                                    ensure_ascii=False),
-                         1, max(1, len(text.splitlines())), source_hash),
+                        (
+                            atom_id,
+                            chapter,
+                            draft_id,
+                            text[:500],
+                            text[:500],
+                            "cold_extract_batch",
+                            "cold_start_source",
+                            json.dumps(
+                                {"source": "cold_start_batch", "draft_id": draft_id},
+                                ensure_ascii=False,
+                            ),
+                            1,
+                            max(1, len(text.splitlines())),
+                            source_hash,
+                        ),
                     )
                 kept, dropped = dedup_proposals(
-                    all_props, conn,
+                    all_props,
+                    conn,
                     language=str(profile.get("content_language") or "zh-CN"),
                 )
                 job.dedup_dropped = dropped
                 routed = tier_route_proposals(
-                    conn, kept, auto_promote_low_risk=auto_promote_low_risk,
-                    source_draft_ids=draft_ids)
+                    conn,
+                    kept,
+                    auto_promote_low_risk=auto_promote_low_risk,
+                    source_draft_ids=draft_ids,
+                )
                 from ..memory.l1_atoms import persist_proposal_atoms
 
                 links_by_chapter: dict[int, list[dict]] = {}
@@ -613,7 +722,7 @@ class ColdStartJobManager:
             job.finished_at = datetime.datetime.now(datetime.UTC).isoformat()
 
 
-_manager: Optional[ColdStartJobManager] = None
+_manager: ColdStartJobManager | None = None
 _manager_lock = threading.Lock()
 
 

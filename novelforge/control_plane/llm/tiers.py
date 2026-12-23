@@ -1,8 +1,9 @@
 """模型层级枚举（FAST/MID/STRONG 与 HAIKU/SONNET/OPUS 双命名）。"""
-from enum import Enum
+
+from enum import StrEnum
 
 
-class ModelTier(str, Enum):
+class ModelTier(StrEnum):
     FAST = "fast"
     MID = "mid"
     STRONG = "strong"

@@ -2,16 +2,16 @@
 
 调用方只感知 ModelTier，不感知具体 model ID 或 SDK 细节。
 """
+
 from __future__ import annotations
 
 import time
+from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Callable, Optional
 
-from .tiers import ModelTier
-from .provider import CacheHint, LLMProvider, Message, Response, Tool
 from ..budget import BudgetLedger, CircuitBreaker, CircuitTripped
-
+from .provider import CacheHint, LLMProvider, Message, Response, Tool
+from .tiers import ModelTier
 
 _TIER_ORDER = (ModelTier.FAST, ModelTier.MID, ModelTier.STRONG)
 
@@ -19,10 +19,11 @@ _TIER_ORDER = (ModelTier.FAST, ModelTier.MID, ModelTier.STRONG)
 @dataclass
 class ValidatedResult:
     """generate_validated 产物：parse 成功值 + 实际档位 + 是否升级过。"""
-    value: object | None      # parse 成功的产物；全档失败为 None
-    response: Response        # 最后一次调用的原始响应（成本已计入 ledger）
-    tier_used: str            # 实际产出档位
-    escalated: bool           # 是否发生过升级
+
+    value: object | None  # parse 成功的产物；全档失败为 None
+    response: Response  # 最后一次调用的原始响应（成本已计入 ledger）
+    tier_used: str  # 实际产出档位
+    escalated: bool  # 是否发生过升级
 
 
 _DEFAULT_MODEL_MAP: dict[str, str] = {
@@ -41,7 +42,7 @@ class LLMGateway:
         provider: LLMProvider,
         ledger: BudgetLedger,
         *,
-        model_map: Optional[dict[str, str]] = None,
+        model_map: dict[str, str] | None = None,
         max_retries: int = 3,
     ) -> None:
         self._provider = provider
@@ -55,11 +56,11 @@ class LLMGateway:
         tier: ModelTier,
         messages: list[Message],
         *,
-        system: Optional[str] = None,
-        tools: Optional[list[Tool]] = None,
+        system: str | None = None,
+        tools: list[Tool] | None = None,
         max_tokens: int = 4096,
         temperature: float = 1.0,
-        cache_hint: Optional[CacheHint] = None,
+        cache_hint: CacheHint | None = None,
     ) -> Response:
         model = self._model_map[tier.value]
         # 粗估输入 token 数（4 bytes/token）
@@ -67,17 +68,18 @@ class LLMGateway:
         self._cb.guard(tokens_in=est_in, tokens_out_est=max_tokens // 2, model=model)
 
         resp = self._call_with_retry(
-            model, messages,
-            system=system, tools=tools,
-            max_tokens=max_tokens, temperature=temperature,
+            model,
+            messages,
+            system=system,
+            tools=tools,
+            max_tokens=max_tokens,
+            temperature=temperature,
             cache_hint=cache_hint,
         )
         self._ledger.charge(resp.usage)
         return resp
 
-    def _call_with_retry(
-        self, model: str, messages: list[Message], **kw
-    ) -> Response:
+    def _call_with_retry(self, model: str, messages: list[Message], **kw) -> Response:
         last_err: Exception = RuntimeError("no attempts")
         for attempt in range(self._max_retries):
             try:
@@ -87,7 +89,7 @@ class LLMGateway:
             except Exception as e:
                 msg = str(e).lower()
                 if any(sig in msg for sig in _RETRYABLE):
-                    wait = 2 ** attempt
+                    wait = 2**attempt
                     time.sleep(wait)
                     last_err = e
                     continue
@@ -100,11 +102,11 @@ class LLMGateway:
         messages: list[Message],
         *,
         parse: Callable[[str], object],
-        system: Optional[str] = None,
-        tools: Optional[list[Tool]] = None,
+        system: str | None = None,
+        tools: list[Tool] | None = None,
         max_tokens: int = 4096,
         temperature: float = 1.0,
-        cache_hint: Optional[CacheHint] = None,
+        cache_hint: CacheHint | None = None,
         max_tier: ModelTier = ModelTier.STRONG,
         attempts_per_tier: int = 1,
     ) -> ValidatedResult:
@@ -120,15 +122,20 @@ class LLMGateway:
         """
         start = _TIER_ORDER.index(tier)
         end = _TIER_ORDER.index(max_tier)
-        last_resp: Optional[Response] = None
+        last_resp: Response | None = None
         used = tier
         attempts = max(1, attempts_per_tier)
-        for t in _TIER_ORDER[start:end + 1]:
+        for t in _TIER_ORDER[start : end + 1]:
             used = t
             for _ in range(attempts):
                 resp = self.generate(
-                    t, messages, system=system, tools=tools,
-                    max_tokens=max_tokens, temperature=temperature, cache_hint=cache_hint,
+                    t,
+                    messages,
+                    system=system,
+                    tools=tools,
+                    max_tokens=max_tokens,
+                    temperature=temperature,
+                    cache_hint=cache_hint,
                 )
                 last_resp = resp
                 try:
@@ -137,11 +144,11 @@ class LLMGateway:
                     value = None
                 if value is not None:
                     return ValidatedResult(
-                        value=value, response=resp, tier_used=t.value,
-                        escalated=(t != tier))
+                        value=value, response=resp, tier_used=t.value, escalated=(t != tier)
+                    )
         return ValidatedResult(
-            value=None, response=last_resp, tier_used=used.value,
-            escalated=(used != tier))
+            value=None, response=last_resp, tier_used=used.value, escalated=(used != tier)
+        )
 
     @property
     def ledger(self) -> BudgetLedger:

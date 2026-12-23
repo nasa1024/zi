@@ -1,4 +1,5 @@
 """L0/L1/L2 记忆闭环回归：项目隔离路径、FTS、证据原子与维护 API。"""
+
 from __future__ import annotations
 
 import json
@@ -65,12 +66,20 @@ def test_l1_atoms_are_idempotent_and_evidence_linked(tmp_path):
             "valid_from_chapter": 1,
         }
         first = persist_proposal_atoms(
-            conn, chapter=1, draft_id=draft_id, draft_text=text,
-            proposals=[proposal], candidate_ids=["cand_1"],
+            conn,
+            chapter=1,
+            draft_id=draft_id,
+            draft_text=text,
+            proposals=[proposal],
+            candidate_ids=["cand_1"],
         )
         second = persist_proposal_atoms(
-            conn, chapter=1, draft_id=draft_id, draft_text=text,
-            proposals=[proposal], candidate_ids=["cand_1"],
+            conn,
+            chapter=1,
+            draft_id=draft_id,
+            draft_text=text,
+            proposals=[proposal],
+            candidate_ids=["cand_1"],
         )
         assert first == second == {"atoms": 1, "anchored": 1, "unanchored": 0}
         row = conn.execute("SELECT * FROM l1_atoms").fetchone()
@@ -98,38 +107,58 @@ def test_new_revision_supersedes_old_l1_and_backfill_never_rebinds_legacy_candid
         old_text = "旧稿中林枫取得玄铁令。"
         old_id = _persist_draft(conn, old_text, 1, "p", str(db))
         proposal = {
-            "op": "add", "fact_type": "item", "entity": "林枫",
+            "op": "add",
+            "fact_type": "item",
+            "entity": "林枫",
             "new": {"subject": "林枫", "predicate": "获得", "object": "玄铁令"},
             "valid_from_chapter": 1,
         }
         persist_proposal_atoms(
-            conn, chapter=1, draft_id=old_id, draft_text=old_text,
-            proposals=[proposal], candidate_ids=["legacy_cand"],
+            conn,
+            chapter=1,
+            draft_id=old_id,
+            draft_text=old_text,
+            proposals=[proposal],
+            candidate_ids=["legacy_cand"],
         )
         conn.execute(
             "INSERT INTO fact_candidates(candidate_id,proposal_json,op,fact_type,status,"
             " risk_tier,source_chapter) VALUES(?,?,?,?,?,?,?)",
-            ("legacy_cand", json.dumps(proposal, ensure_ascii=False), "add", "item",
-             "proposed", "low", 1),
+            (
+                "legacy_cand",
+                json.dumps(proposal, ensure_ascii=False),
+                "add",
+                "item",
+                "proposed",
+                "low",
+                1,
+            ),
         )
         conn.commit()
 
         new_id = _persist_draft(conn, "新稿改为林枫空手离开。", 1, "p", str(db))
         assert new_id != old_id
-        assert conn.execute(
-            "SELECT status FROM l1_atoms WHERE draft_id=?", (old_id,)
-        ).fetchone()["status"] == "superseded"
+        assert (
+            conn.execute("SELECT status FROM l1_atoms WHERE draft_id=?", (old_id,)).fetchone()[
+                "status"
+            ]
+            == "superseded"
+        )
 
         stats = rebuild_l1_atoms(conn, force=True)
         assert stats["ambiguous_legacy_candidates"] == 1
-        assert conn.execute(
-            "SELECT COUNT(*) FROM l1_atoms WHERE draft_id=?", (new_id,)
-        ).fetchone()[0] == 0
+        assert (
+            conn.execute("SELECT COUNT(*) FROM l1_atoms WHERE draft_id=?", (new_id,)).fetchone()[0]
+            == 0
+        )
         # 历史审计仍保留，且不会被 force 全表删除。
-        assert conn.execute(
-            "SELECT COUNT(*) FROM l1_atoms WHERE draft_id=? AND status='superseded'",
-            (old_id,),
-        ).fetchone()[0] == 1
+        assert (
+            conn.execute(
+                "SELECT COUNT(*) FROM l1_atoms WHERE draft_id=? AND status='superseded'",
+                (old_id,),
+            ).fetchone()[0]
+            == 1
+        )
     finally:
         conn.close()
 
@@ -140,36 +169,46 @@ def api_client(tmp_path, monkeypatch):
     for name in ("NOVELFORGE_ENABLE_L2", "NOVELFORGE_ENABLE_VECTOR"):
         monkeypatch.delenv(name, raising=False)
     import novelforge.app.deps as deps_mod
+
     deps_mod._DATA_ROOT = tmp_path
     deps_mod._REGISTRY_FILE = tmp_path / "projects.json"
     deps_mod._registry = None
     from novelforge.app.main import app
+
     with TestClient(app) as client:
         yield client
     deps_mod._registry = None
 
 
 def test_memory_health_settings_and_rebuild_api(api_client):
-    created = api_client.post(
-        "/v1/projects", json={"name": "记忆闭环", "genre": "xuanhuan"}
-    ).json()
+    created = api_client.post("/v1/projects", json={"name": "记忆闭环", "genre": "xuanhuan"}).json()
     pid = created["project_id"]
     from novelforge.app.deps import get_registry
+
     registry = get_registry()
     conn = registry.open_conn(pid)
     try:
         text = "林枫进入青云山门，并从长老处得到玄铁令。"
         draft_id = _persist_draft(conn, text, 1, pid, created["db_path"])
         proposal = {
-            "op": "add", "fact_type": "item", "entity": "林枫",
+            "op": "add",
+            "fact_type": "item",
+            "entity": "林枫",
             "new": {"subject": "林枫", "predicate": "获得", "object": "玄铁令"},
             "valid_from_chapter": 1,
         }
         conn.execute(
             "INSERT INTO fact_candidates(candidate_id,proposal_json,op,fact_type,status,"
             " risk_tier,source_chapter) VALUES(?,?,?,?,?,?,?)",
-            ("cand_memory", json.dumps(proposal, ensure_ascii=False), "add", "item",
-             "proposed", "low", 1),
+            (
+                "cand_memory",
+                json.dumps(proposal, ensure_ascii=False),
+                "add",
+                "item",
+                "proposed",
+                "low",
+                1,
+            ),
         )
         conn.commit()
         assert draft_id
@@ -181,16 +220,19 @@ def test_memory_health_settings_and_rebuild_api(api_client):
     assert settings.json()["enable_l2"] is True
     assert settings.json()["enable_vector"] is True
 
-    patched = api_client.patch(
-        f"/v1/{pid}/memory/settings", json={"l2_every_n_chapters": 3}
-    )
+    patched = api_client.patch(f"/v1/{pid}/memory/settings", json={"l2_every_n_chapters": 3})
     assert patched.status_code == 200
     assert patched.json()["l2_every_n_chapters"] == 3
 
     rebuilt = api_client.post(
         f"/v1/{pid}/memory/rebuild",
-        json={"rebuild_l0": True, "rebuild_l1": True, "rebuild_l2": True,
-              "rebuild_vectors": True, "force": True},
+        json={
+            "rebuild_l0": True,
+            "rebuild_l1": True,
+            "rebuild_l2": True,
+            "rebuild_vectors": True,
+            "force": True,
+        },
     )
     assert rebuilt.status_code == 200, rebuilt.text
     result = rebuilt.json()["result"]
@@ -218,7 +260,9 @@ def test_memory_health_settings_and_rebuild_api(api_client):
 
 def test_project_and_env_memory_settings_reject_invalid_values(tmp_path, monkeypatch):
     from novelforge.config import (
-        NovelForgeConfig, apply_project_memory_settings, apply_runtime_env,
+        NovelForgeConfig,
+        apply_project_memory_settings,
+        apply_runtime_env,
         memory_env_overrides,
     )
 
@@ -227,12 +271,16 @@ def test_project_and_env_memory_settings_reject_invalid_values(tmp_path, monkeyp
         conn.execute(
             "INSERT INTO meta_kv(key,value) VALUES('memory_settings',?)"
             " ON CONFLICT(key) DO UPDATE SET value=excluded.value",
-            (json.dumps({
-                "enable_l2": "false",
-                "enable_vector": 1,
-                "l2_max_scenes_per_chapter": -5,
-                "vector_top_k": "9",
-            }),),
+            (
+                json.dumps(
+                    {
+                        "enable_l2": "false",
+                        "enable_vector": 1,
+                        "l2_max_scenes_per_chapter": -5,
+                        "vector_top_k": "9",
+                    }
+                ),
+            ),
         )
         conn.commit()
         cfg = NovelForgeConfig()
@@ -273,11 +321,12 @@ def test_embedding_env_never_reuses_rest_auth_secret(monkeypatch):
 
 
 def test_force_rebuild_embeds_each_scene_once_and_preserves_old_index_on_failure(
-    tmp_path, monkeypatch,
+    tmp_path,
+    monkeypatch,
 ):
+    import novelforge.memory.maintenance as maintenance_mod
     from novelforge.config import NovelForgeConfig
     from novelforge.memory.maintenance import rebuild_memory
-    import novelforge.memory.maintenance as maintenance_mod
 
     db = tmp_path / "rebuild" / "novel.db"
     db.parent.mkdir()
@@ -304,8 +353,13 @@ def test_force_rebuild_embeds_each_scene_once_and_preserves_old_index_on_failure
         cfg.memory.enable_l2 = True
         cfg.recall.enable_vector = True
         result = rebuild_memory(
-            conn, cfg, rebuild_l0=False, rebuild_l1=False,
-            rebuild_l2=True, rebuild_vectors=True, force=True,
+            conn,
+            cfg,
+            rebuild_l0=False,
+            rebuild_l1=False,
+            rebuild_l2=True,
+            rebuild_vectors=True,
+            force=True,
         )
         assert result["l2"]["processed"] == 1
         assert result["vectors"]["indexed"] == 1
@@ -323,15 +377,21 @@ def test_force_rebuild_embeds_each_scene_once_and_preserves_old_index_on_failure
             def embed(self, texts):
                 raise RuntimeError("embedding down")
 
-        monkeypatch.setattr(
-            maintenance_mod, "build_embedder", lambda *a, **k: BrokenEmbedder()
-        )
+        monkeypatch.setattr(maintenance_mod, "build_embedder", lambda *a, **k: BrokenEmbedder())
         with pytest.raises(RuntimeError, match="embedding down"):
             rebuild_memory(
-                conn, cfg, rebuild_l0=False, rebuild_l1=False,
-                rebuild_l2=True, rebuild_vectors=True, force=True,
+                conn,
+                cfg,
+                rebuild_l0=False,
+                rebuild_l1=False,
+                rebuild_l2=True,
+                rebuild_vectors=True,
+                force=True,
             )
-        assert conn.execute("SELECT summary FROM l2_scenes").fetchone()["summary"] == "保留的高质量摘要"
+        assert (
+            conn.execute("SELECT summary FROM l2_scenes").fetchone()["summary"]
+            == "保留的高质量摘要"
+        )
         assert conn.execute("SELECT vec_json FROM scene_vec").fetchone()["vec_json"] == before_vec
     finally:
         conn.close()
@@ -348,9 +408,7 @@ def test_memory_health_counts_only_current_vectors_and_reports_orphans(tmp_path)
     conn = init_db(db)
     try:
         assert _persist_draft(conn, "山门旧事场景。", 1, "p", str(db))
-        aggregate_chapter_scenes(
-            conn, None, 1, "山门旧事场景。", embedder=HashEmbedder(dim=64)
-        )
+        aggregate_chapter_scenes(conn, None, 1, "山门旧事场景。", embedder=HashEmbedder(dim=64))
         conn.execute(
             "INSERT INTO scene_vec(scene_id,chapter,dim,vec_json,model,version)"
             " VALUES('orphan',1,128,'[]','hash','v1')"
@@ -371,11 +429,12 @@ def test_memory_health_counts_only_current_vectors_and_reports_orphans(tmp_path)
 
 
 def test_rebuild_memory_batches_embeddings_and_avoids_duplicate_l2_updates(
-    tmp_path, monkeypatch,
+    tmp_path,
+    monkeypatch,
 ):
+    import novelforge.memory.maintenance as maintenance_mod
     from novelforge.config import NovelForgeConfig
     from novelforge.memory.maintenance import rebuild_memory
-    import novelforge.memory.maintenance as maintenance_mod
 
     db = tmp_path / "batch_rebuild" / "novel.db"
     db.parent.mkdir()
@@ -425,8 +484,11 @@ def test_rebuild_memory_batches_embeddings_and_avoids_duplicate_l2_updates(
         conn.set_trace_callback(_trace)
         try:
             result = rebuild_memory(
-                conn, cfg,
-                rebuild_l0=False, rebuild_l1=False, rebuild_l2=False,
+                conn,
+                cfg,
+                rebuild_l0=False,
+                rebuild_l1=False,
+                rebuild_l2=False,
                 rebuild_vectors=True,
             )
         finally:
@@ -446,11 +508,12 @@ def test_rebuild_memory_batches_embeddings_and_avoids_duplicate_l2_updates(
 
 
 def test_rebuild_memory_rolls_back_first_chunk_when_second_chunk_fails(
-    tmp_path, monkeypatch,
+    tmp_path,
+    monkeypatch,
 ):
+    import novelforge.memory.maintenance as maintenance_mod
     from novelforge.config import NovelForgeConfig
     from novelforge.memory.maintenance import rebuild_memory
-    import novelforge.memory.maintenance as maintenance_mod
 
     db = tmp_path / "batch_rollback" / "novel.db"
     db.parent.mkdir()
@@ -479,19 +542,24 @@ def test_rebuild_memory_rolls_back_first_chunk_when_second_chunk_fails(
 
         monkeypatch.setattr(maintenance_mod, "build_embedder", lambda *a, **k: GoodEmbedder())
         first = rebuild_memory(
-            conn, cfg,
-            rebuild_l0=False, rebuild_l1=False, rebuild_l2=False,
+            conn,
+            cfg,
+            rebuild_l0=False,
+            rebuild_l1=False,
+            rebuild_l2=False,
             rebuild_vectors=True,
         )
         assert first["vectors"]["indexed"] == 6
 
         before_vecs = [
-            dict(r) for r in conn.execute(
+            dict(r)
+            for r in conn.execute(
                 "SELECT scene_id, vec_json, model, version FROM scene_vec ORDER BY scene_id"
             ).fetchall()
         ]
         before_meta = [
-            dict(r) for r in conn.execute(
+            dict(r)
+            for r in conn.execute(
                 "SELECT id, embedding_model, embedding_dim, embedding_version, indexed_at"
                 " FROM l2_scenes ORDER BY id"
             ).fetchall()
@@ -516,19 +584,24 @@ def test_rebuild_memory_rolls_back_first_chunk_when_second_chunk_fails(
 
         with pytest.raises(RuntimeError, match="second chunk failed"):
             rebuild_memory(
-                conn, cfg,
-                rebuild_l0=False, rebuild_l1=False, rebuild_l2=False,
+                conn,
+                cfg,
+                rebuild_l0=False,
+                rebuild_l1=False,
+                rebuild_l2=False,
                 rebuild_vectors=True,
             )
 
         assert flaky.calls == 2
         after_vecs = [
-            dict(r) for r in conn.execute(
+            dict(r)
+            for r in conn.execute(
                 "SELECT scene_id, vec_json, model, version FROM scene_vec ORDER BY scene_id"
             ).fetchall()
         ]
         after_meta = [
-            dict(r) for r in conn.execute(
+            dict(r)
+            for r in conn.execute(
                 "SELECT id, embedding_model, embedding_dim, embedding_version, indexed_at"
                 " FROM l2_scenes ORDER BY id"
             ).fetchall()
@@ -561,7 +634,11 @@ def test_aggregate_chapter_scenes_updates_l2_embedding_metadata_once_per_scene(t
         conn.set_trace_callback(_trace)
         try:
             count = aggregate_chapter_scenes(
-                conn, None, 1, draft, embedder=HashEmbedder(dim=64),
+                conn,
+                None,
+                1,
+                draft,
+                embedder=HashEmbedder(dim=64),
             )
         finally:
             conn.set_trace_callback(None)
@@ -583,11 +660,12 @@ def test_aggregate_chapter_scenes_updates_l2_embedding_metadata_once_per_scene(t
 
 
 def test_incremental_rebuild_skips_unchanged_and_reembeds_only_affected(
-    tmp_path, monkeypatch,
+    tmp_path,
+    monkeypatch,
 ):
+    import novelforge.memory.maintenance as maintenance_mod
     from novelforge.config import NovelForgeConfig
     from novelforge.memory.maintenance import rebuild_memory
-    import novelforge.memory.maintenance as maintenance_mod
 
     db = tmp_path / "incremental" / "novel.db"
     db.parent.mkdir()
@@ -620,8 +698,13 @@ def test_incremental_rebuild_skips_unchanged_and_reembeds_only_affected(
 
         # 第一次非强制重建：全部 4 条场景落库
         r1 = rebuild_memory(
-            conn, cfg, rebuild_l0=False, rebuild_l1=False,
-            rebuild_l2=False, rebuild_vectors=True, force=False,
+            conn,
+            cfg,
+            rebuild_l0=False,
+            rebuild_l1=False,
+            rebuild_l2=False,
+            rebuild_vectors=True,
+            force=False,
         )
         assert r1["vectors"] == {"indexed": 4, "skipped": 0}
         assert len(emb_v1.batches) == 1
@@ -630,8 +713,13 @@ def test_incremental_rebuild_skips_unchanged_and_reembeds_only_affected(
         # 第二次非强制重建：未变更 → 零次 embed() 调用
         emb_v1.batches.clear()
         r2 = rebuild_memory(
-            conn, cfg, rebuild_l0=False, rebuild_l1=False,
-            rebuild_l2=False, rebuild_vectors=True, force=False,
+            conn,
+            cfg,
+            rebuild_l0=False,
+            rebuild_l1=False,
+            rebuild_l2=False,
+            rebuild_vectors=True,
+            force=False,
         )
         assert r2["vectors"] == {"indexed": 0, "skipped": 4}
         assert emb_v1.batches == []
@@ -640,8 +728,13 @@ def test_incremental_rebuild_skips_unchanged_and_reembeds_only_affected(
         conn.execute("UPDATE l2_scenes SET summary='修改后的摘要1' WHERE id='s1'")
         conn.commit()
         r3 = rebuild_memory(
-            conn, cfg, rebuild_l0=False, rebuild_l1=False,
-            rebuild_l2=False, rebuild_vectors=True, force=False,
+            conn,
+            cfg,
+            rebuild_l0=False,
+            rebuild_l1=False,
+            rebuild_l2=False,
+            rebuild_vectors=True,
+            force=False,
         )
         assert r3["vectors"] == {"indexed": 1, "skipped": 3}
         assert emb_v1.batches == [["修改后的摘要1"]]
@@ -650,8 +743,13 @@ def test_incremental_rebuild_skips_unchanged_and_reembeds_only_affected(
         emb_v2 = TrackingEmbedder(version="v2")
         monkeypatch.setattr(maintenance_mod, "build_embedder", lambda *a, **k: emb_v2)
         r4 = rebuild_memory(
-            conn, cfg, rebuild_l0=False, rebuild_l1=False,
-            rebuild_l2=False, rebuild_vectors=True, force=False,
+            conn,
+            cfg,
+            rebuild_l0=False,
+            rebuild_l1=False,
+            rebuild_l2=False,
+            rebuild_vectors=True,
+            force=False,
         )
         assert r4["vectors"] == {"indexed": 4, "skipped": 0}
         assert len(emb_v2.batches) == 1
@@ -660,8 +758,13 @@ def test_incremental_rebuild_skips_unchanged_and_reembeds_only_affected(
         # force=True → 忽略 content_hash，全量重嵌
         emb_v2.batches.clear()
         r5 = rebuild_memory(
-            conn, cfg, rebuild_l0=False, rebuild_l1=False,
-            rebuild_l2=False, rebuild_vectors=True, force=True,
+            conn,
+            cfg,
+            rebuild_l0=False,
+            rebuild_l1=False,
+            rebuild_l2=False,
+            rebuild_vectors=True,
+            force=True,
         )
         assert r5["vectors"] == {"indexed": 4, "skipped": 0}
         assert len(emb_v2.batches) == 1
@@ -671,14 +774,16 @@ def test_incremental_rebuild_skips_unchanged_and_reembeds_only_affected(
 
 
 def test_concurrent_batched_rebuild_bounds_workers_and_preserves_vectors_on_failure(
-    tmp_path, monkeypatch,
+    tmp_path,
+    monkeypatch,
 ):
     import math
     import threading
     import time
+
+    import novelforge.memory.maintenance as maintenance_mod
     from novelforge.config import NovelForgeConfig
     from novelforge.memory.maintenance import rebuild_memory
-    import novelforge.memory.maintenance as maintenance_mod
 
     db = tmp_path / "concurrent" / "novel.db"
     db.parent.mkdir()
@@ -733,8 +838,13 @@ def test_concurrent_batched_rebuild_bounds_workers_and_preserves_vectors_on_fail
 
         main_tid = threading.get_ident()
         res = rebuild_memory(
-            conn, cfg, rebuild_l0=False, rebuild_l1=False,
-            rebuild_l2=False, rebuild_vectors=True, force=False,
+            conn,
+            cfg,
+            rebuild_l0=False,
+            rebuild_l1=False,
+            rebuild_l2=False,
+            rebuild_vectors=True,
+            force=False,
         )
         assert res["vectors"] == {"indexed": total_scenes, "skipped": 0}
         assert emb.calls == math.ceil(total_scenes / batch_size)
@@ -770,8 +880,13 @@ def test_concurrent_batched_rebuild_bounds_workers_and_preserves_vectors_on_fail
         )
         with pytest.raises(RuntimeError, match="batch 3 failed"):
             rebuild_memory(
-                conn, cfg, rebuild_l0=False, rebuild_l1=False,
-                rebuild_l2=False, rebuild_vectors=True, force=False,
+                conn,
+                cfg,
+                rebuild_l0=False,
+                rebuild_l1=False,
+                rebuild_l2=False,
+                rebuild_vectors=True,
+                force=False,
             )
 
         after = {
@@ -784,8 +899,9 @@ def test_concurrent_batched_rebuild_bounds_workers_and_preserves_vectors_on_fail
 
 
 def test_openai_embedder_thread_safe_dim_discovery():
-    from concurrent.futures import ThreadPoolExecutor
     import time
+    from concurrent.futures import ThreadPoolExecutor
+
     from novelforge.memory.embedding import OpenAIEmbedder
 
     class SlowFakeEmbeddings:

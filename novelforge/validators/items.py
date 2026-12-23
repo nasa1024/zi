@@ -4,18 +4,20 @@ item_ownership columns: item_entity_id, owner_entity_id, quantity, since_chapter
 item_log columns: item_entity_id, from_owner_id, to_owner_id, quantity_delta, change_chapter, change_type
 Claim payload: {item: str, op: "gain"/"lose"/"consume"/"transfer", qty: int, counterparty?: str}
 """
+
 from __future__ import annotations
+
 import sqlite3
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     from .types import WorldState
 
-from .types import Claim, ClaimType, Issue
+from .types import ClaimType, Issue
 
 
 def validate_item_inventory(
-    claims: list, world: "WorldState", conn: sqlite3.Connection
+    claims: list, world: WorldState, conn: sqlite3.Connection
 ) -> list[Issue]:
     """Check item ownership consistency per §04.3.6."""
     issues = []
@@ -47,13 +49,17 @@ def validate_item_inventory(
             if held < qty:
                 ever = world.ever_owned(owner_entity_id, item_entity_id)
                 code = "ITEM_DOUBLE_SPEND" if ever and held == 0 else "ITEM_NOT_OWNED"
-                issues.append(Issue(
-                    code=code, severity="major", kind="hard",
-                    claim_id=c.claim_id, chapter=c.chapter,
-                    message=(f"{owner} 试图 {op} {qty}×「{item}」，"
-                             f"但当前持有仅 {held}"),
-                    evidence_refs=[c.claim_id],
-                    suggested_fix="补 item_log 获得记录，或修正情节",
-                ))
+                issues.append(
+                    Issue(
+                        code=code,
+                        severity="major",
+                        kind="hard",
+                        claim_id=c.claim_id,
+                        chapter=c.chapter,
+                        message=(f"{owner} 试图 {op} {qty}×「{item}」，但当前持有仅 {held}"),
+                        evidence_refs=[c.claim_id],
+                        suggested_fix="补 item_log 获得记录，或修正情节",
+                    )
+                )
 
     return issues

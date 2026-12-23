@@ -1,4 +1,5 @@
 """v22 migration: promise ledger columns, aftermath beats, polarity streaks, batches."""
+
 from __future__ import annotations
 
 import sqlite3
@@ -9,7 +10,6 @@ from novelforge import SCHEMA_VERSION
 from novelforge.db.connection import init_db
 from novelforge.db.migrations import column_exists, migrate, table_exists
 from novelforge.db.migrations.v22 import migrate_v22
-
 
 _OLD_BEATS = """
 CREATE TABLE beats (
@@ -90,9 +90,7 @@ def test_fresh_schema_contains_v22_contract(tmp_path):
             "INSERT INTO foreshadow(id, label, description, planted_chapter)"
             " VALUES('f1', '血仇', '灭门真凶', 1)"
         )
-        fs = conn.execute(
-            "SELECT line_type, visibility FROM foreshadow WHERE id='f1'"
-        ).fetchone()
+        fs = conn.execute("SELECT line_type, visibility FROM foreshadow WHERE id='f1'").fetchone()
         assert (fs["line_type"], fs["visibility"]) == ("long", "reader")
         with pytest.raises(sqlite3.IntegrityError):
             conn.execute(
@@ -145,7 +143,8 @@ def test_upgrade_from_v21_preserves_rows_and_is_idempotent(tmp_path):
         " VALUES('b2', 3, 2, 'aftermath', '余波')"
     )
     indexes = {
-        row["name"] for row in conn.execute(
+        row["name"]
+        for row in conn.execute(
             "SELECT name FROM sqlite_master WHERE type='index' AND tbl_name='beats'"
         )
     }
@@ -183,9 +182,9 @@ def test_failed_v22_rolls_back(tmp_path, monkeypatch):
     monkeypatch.setattr(v22, "_add_columns", boom)
     with pytest.raises(RuntimeError):
         migrate(conn)
-    assert conn.execute(
-        "SELECT value FROM meta_kv WHERE key='schema_version'"
-    ).fetchone()[0] == "21"
+    assert (
+        conn.execute("SELECT value FROM meta_kv WHERE key='schema_version'").fetchone()[0] == "21"
+    )
     assert not column_exists(conn, "beats", "witnesses_json")
     assert not column_exists(conn, "foreshadow", "line_type")
     assert not table_exists(conn, "beats__v22")

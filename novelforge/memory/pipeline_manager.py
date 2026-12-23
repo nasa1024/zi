@@ -9,13 +9,12 @@ L1：每章提取实体+关键词，写 fact_candidates。
 L2：卷边界或每 3-5 章摘要（存根 → 见 l2_aggregate.aggregate_chapter_scenes）。
 L3：事件驱动（存根 → 见 l3_events.extract_canon_events）。
 """
+
 from __future__ import annotations
 
 import json
-import re
 import sqlite3
 from dataclasses import dataclass, field
-from typing import Optional
 
 from ..ids import new_id
 

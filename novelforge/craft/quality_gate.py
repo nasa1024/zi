@@ -17,20 +17,22 @@
 纯函数、确定性、无 IO。``qcfg`` 既可以是 ``QualityConfig``，也可以是
 ``verdict_detail()`` 落库的 dict（看板/换稿按当时的阈值复算）。
 """
+
 from __future__ import annotations
 
 import math
+from collections.abc import Mapping
 from dataclasses import dataclass, field
-from typing import Any, Mapping, Optional
+from typing import Any
 
 GATE_DIMENSIONS = "dimensions"
 GATE_TOTAL = "total"
 
 # QualityVerdict.mode：实际采用的判定依据
-MODE_DIMENSIONS = "dimensions"          # 按维度下限判定
-MODE_TOTAL = "total"                    # 配置为总分口径
+MODE_DIMENSIONS = "dimensions"  # 按维度下限判定
+MODE_TOTAL = "total"  # 配置为总分口径
 MODE_TOTAL_FALLBACK = "total_fallback"  # 配置为维度口径，但无可校验维度 → 总分兜底
-MODE_UNSCORED = "unscored"              # 既无总分也无维度：不判低分
+MODE_UNSCORED = "unscored"  # 既无总分也无维度：不判低分
 
 _DEFAULT_MIN_SCORE = 6.0
 
@@ -51,7 +53,7 @@ def _cfg(qcfg: Any, name: str, default: Any) -> Any:
     return getattr(qcfg, name, default)
 
 
-def _num(value: Any) -> Optional[float]:
+def _num(value: Any) -> float | None:
     if isinstance(value, bool):
         return None
     try:
@@ -83,8 +85,8 @@ def dimension_thresholds(qcfg: Any) -> dict[str, float]:
 
 
 def evaluate_quality(
-    score: Optional[float],
-    dimensions: Optional[Mapping[str, Any]],
+    score: float | None,
+    dimensions: Mapping[str, Any] | None,
     qcfg: Any,
 ) -> QualityVerdict:
     """按 ``qcfg.gate_mode`` 判定本章是否低质量。
@@ -104,7 +106,8 @@ def evaluate_quality(
         if checked:
             reasons = [
                 f"{dim} {_fmt(value)}<{_fmt(threshold)}"
-                for dim, value, threshold in checked if value < threshold
+                for dim, value, threshold in checked
+                if value < threshold
             ]
             return QualityVerdict(low=bool(reasons), reasons=reasons, mode=MODE_DIMENSIONS)
     total = _num(score)
@@ -133,9 +136,9 @@ def verdict_detail(verdict: QualityVerdict, qcfg: Any) -> dict[str, Any]:
 
 
 def is_improvement(
-    old_score: Optional[float],
+    old_score: float | None,
     old: QualityVerdict,
-    new_score: Optional[float],
+    new_score: float | None,
     new: QualityVerdict,
 ) -> bool:
     """润色稿是否保留：未过线项更少者胜；持平时总分不降即保留（旧行为）。

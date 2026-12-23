@@ -1,7 +1,6 @@
 """SkillRegistry：注册 + 按名调用 skill（§07.4）。"""
-from __future__ import annotations
 
-from typing import Optional
+from __future__ import annotations
 
 from .skill_base import Skill, SkillContext, SkillResult
 
@@ -13,14 +12,15 @@ class SkillRegistry:
     def register(self, skill: Skill) -> None:
         self._registry[skill.contract.name] = skill
 
-    def get(self, name: str) -> Optional[Skill]:
+    def get(self, name: str) -> Skill | None:
         return self._registry.get(name)
 
     def invoke(self, name: str, ctx: SkillContext) -> SkillResult:
         skill = self._registry.get(name)
         if skill is None:
             return SkillResult(
-                skill_name=name, ok=False,
+                skill_name=name,
+                ok=False,
                 error=f"skill '{name}' not registered",
             )
         return skill.run(ctx)

@@ -3,20 +3,20 @@
 流程：FTS 近邻 → 阈值判定 → LLM 仲裁（Haiku/Fast）
 输出：DedupVerdict { store | merge | conflict }
 """
+
 from __future__ import annotations
 
 import json
 import sqlite3
 from dataclasses import dataclass
-from typing import Optional
 
 from ..contracts import FactCandidate
 
 
 @dataclass
 class DedupVerdict:
-    action: str           # "store" | "merge" | "conflict"
-    target_id: Optional[str] = None   # merge 时：被合并进的 candidate_id 或 fact_id
+    action: str  # "store" | "merge" | "conflict"
+    target_id: str | None = None  # merge 时：被合并进的 candidate_id 或 fact_id
     reason: str = ""
 
 
@@ -72,7 +72,7 @@ class DeduplicationEngine:
         except Exception:
             return ""
 
-    def _fts_facts(self, query: str, conn) -> Optional[dict]:
+    def _fts_facts(self, query: str, conn) -> dict | None:
         try:
             rows = conn.execute(
                 "SELECT fact_id, bm25(facts_fts) AS score"
@@ -90,7 +90,7 @@ class DeduplicationEngine:
         except Exception:
             return None
 
-    def _fts_candidates(self, query: str, exclude_id: str, conn) -> Optional[dict]:
+    def _fts_candidates(self, query: str, exclude_id: str, conn) -> dict | None:
         """在 fact_candidates 的 proposal_json 做全文检索（简化版：字符串包含）。"""
         try:
             rows = conn.execute(
@@ -115,9 +115,7 @@ class DeduplicationEngine:
 - conflict：两者矛盾 → 标记 conflict_flags，交人工处理
 只输出 JSON，不要其他文字。"""
 
-    def _arbiter(
-        self, cand: FactCandidate, hit: dict, hit_type: str, conn
-    ) -> DedupVerdict:
+    def _arbiter(self, cand: FactCandidate, hit: dict, hit_type: str, conn) -> DedupVerdict:
         if self._gw is None:
             # 无 LLM 时保守 store
             return DedupVerdict(action="store", reason="no_llm_arbiter")
@@ -129,15 +127,21 @@ class DeduplicationEngine:
         try:
             from ..control_plane.llm.provider import Message
             from ..control_plane.llm.tiers import ModelTier
+
             resp = self._gw.generate(
                 ModelTier.FAST,
-                [Message(role="user", content=(
-                    f"候选A（新）：{cand_summary}\n"
-                    f"候选B（已有/{hit_type}）：{hit_summary}\n"
-                    "请判断：store / merge / conflict？"
-                ))],
+                [
+                    Message(
+                        role="user",
+                        content=(
+                            f"候选A（新）：{cand_summary}\n"
+                            f"候选B（已有/{hit_type}）：{hit_summary}\n"
+                            "请判断：store / merge / conflict？"
+                        ),
+                    )
+                ],
                 system=self._ARBITER_SYSTEM,
-                max_tokens=1024,   # 思考型模型推理计入预算，128 会截断 JSON
+                max_tokens=1024,  # 思考型模型推理计入预算，128 会截断 JSON
             )
             result = json.loads(resp.text.strip())
             action = result.get("action", "store")
@@ -164,7 +168,7 @@ class DeduplicationEngine:
                 if row:
                     p = json.loads(row["proposal_json"])
                     n = p.get("new") or {}
-                    return f"{n.get('subject','')} {n.get('predicate','')} {n.get('object','')}"
+                    return f"{n.get('subject', '')} {n.get('predicate', '')} {n.get('object', '')}"
         except Exception:
             pass
         return str(hit)

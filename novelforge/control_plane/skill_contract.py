@@ -2,16 +2,16 @@
 
 Contract 是纯数据描述，不包含执行逻辑。
 """
+
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from enum import Enum
-from typing import Optional
+from enum import StrEnum
 
 from .llm.tiers import ModelTier
 
 
-class SkillTrigger(str, Enum):
+class SkillTrigger(StrEnum):
     CHAPTER_START = "chapter_start"
     CHAPTER_DRAFT = "chapter_draft"
     CONTINUITY_CHECK = "continuity_check"
@@ -23,6 +23,7 @@ class SkillTrigger(str, Enum):
 @dataclass
 class IOSpec:
     """输入/输出字段描述（文档用，运行时不强制类型）。"""
+
     fields: list[str] = field(default_factory=list)
     description: str = ""
 
@@ -30,6 +31,7 @@ class IOSpec:
 @dataclass
 class DoDCheck:
     """Definition-of-Done 检查项。"""
+
     name: str
     description: str
     required: bool = True
@@ -44,8 +46,8 @@ class SkillContract:
     inputs: IOSpec = field(default_factory=IOSpec)
     outputs: IOSpec = field(default_factory=IOSpec)
     dod: list[DoDCheck] = field(default_factory=list)
-    read_scopes: list[str] = field(default_factory=list)   # DB 表或逻辑域
+    read_scopes: list[str] = field(default_factory=list)  # DB 表或逻辑域
     write_scopes: list[str] = field(default_factory=list)
     cache_prefix_keys: list[str] = field(default_factory=list)
-    description: Optional[str] = None
+    description: str | None = None
     timeout_seconds: int = 120

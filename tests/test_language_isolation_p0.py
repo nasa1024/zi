@@ -18,12 +18,17 @@ def test_english_tokenizer_is_unicode_aware_and_never_emits_cjk():
     source = "The state-of-the-art knight didn’t enter 青云山. Café déjà vu."
 
     assert cut(source, "en-US") == [
-        "the", "state-of-the-art", "knight", "didn't", "enter",
-        "café", "déjà", "vu",
+        "the",
+        "state-of-the-art",
+        "knight",
+        "didn't",
+        "enter",
+        "café",
+        "déjà",
+        "vu",
     ]
     assert tokenize(source, "en-US") == (
-        "the stateoftheart state art knight didnt didn enter "
-        "café déjà vu"
+        "the stateoftheart state art knight didnt didn enter café déjà vu"
     )
     assert tokenizer_version("en-US").startswith("en-US:unicode-latin-word-4-lemma")
     assert tokenizer_version("en-US") != tokenizer_version("zh-CN")
@@ -37,7 +42,9 @@ def test_english_draft_fts_uses_same_index_and_query_representation():
     try:
         set_meta(conn, "content_language", "en-US")
         index_draft_fts(
-            conn, "draft_en", 1,
+            conn,
+            "draft_en",
+            1,
             "Mara's state-of-the-art compass pointed north.",
         )
         row = conn.execute(
@@ -45,10 +52,13 @@ def test_english_draft_fts_uses_same_index_and_query_representation():
             (_fts_escape("STATE-OF-THE-ART", "en-US"),),
         ).fetchone()
         assert row is not None and row["draft_id"] == "draft_en"
-        assert conn.execute(
-            "SELECT draft_id FROM drafts_fts WHERE drafts_fts MATCH ?",
-            (_fts_escape("Mara", "en-US"),),
-        ).fetchone()["draft_id"] == "draft_en"
+        assert (
+            conn.execute(
+                "SELECT draft_id FROM drafts_fts WHERE drafts_fts MATCH ?",
+                (_fts_escape("Mara", "en-US"),),
+            ).fetchone()["draft_id"]
+            == "draft_en"
+        )
     finally:
         conn.close()
 
@@ -61,7 +71,9 @@ def test_english_fts_normalizes_common_inflections_on_both_paths():
     try:
         set_meta(conn, "content_language", "en-US")
         index_draft_fts(
-            conn, "draft_lemma", 1,
+            conn,
+            "draft_lemma",
+            1,
             "Mara was running north while she studied the old maps.",
         )
         for query in ("run", "runs", "study", "studies"):
@@ -132,12 +144,15 @@ def test_english_coldstart_dedup_matches_existing_canon_case_insensitively():
             " 'canon',1,'fact_en')"
         )
         proposal = {
-            "fact_type": "character_trait", "entity": "mara",
+            "fact_type": "character_trait",
+            "entity": "mara",
             "new": {"predicate": "role", "object": "guild warden"},
         }
 
         kept, dropped = dedup_proposals(
-            [proposal], conn, language="en-US",
+            [proposal],
+            conn,
+            language="en-US",
         )
 
         assert kept == [] and dropped == 1
@@ -158,14 +173,21 @@ def test_cold_extract_uses_locked_english_profile_in_system_and_user_prompt():
     workspace = {
         "source_text": "Mara gave Rowan the key and told him the truth.",
         "chapter_no": 2,
-        "writing_profile": normalize_writing_selection({
-            "content_language": "en-US",
-        }),
+        "writing_profile": normalize_writing_selection(
+            {
+                "content_language": "en-US",
+            }
+        ),
     }
     ctx = SkillContext(
-        project_id="p_en", target_chapter=2, mode="human_gate",
-        as_of_chapter=1, budget=ledger,
-        llm=LLMGateway(provider, ledger), conn=None, workspace=workspace,
+        project_id="p_en",
+        target_chapter=2,
+        mode="human_gate",
+        as_of_chapter=1,
+        budget=ledger,
+        llm=LLMGateway(provider, ledger),
+        conn=None,
+        workspace=workspace,
     )
 
     ColdExtractSkill().run(ctx)
@@ -190,7 +212,10 @@ def test_english_cold_extract_preserves_source_grounded_cjk_proper_noun():
 ```"""
 
     proposals = _parse_proposals_validated(
-        raw, 2, content_language="en-US", source_text=source,
+        raw,
+        2,
+        content_language="en-US",
+        source_text=source,
     )
 
     assert proposals and proposals[0]["entity"] == "青云山"
@@ -204,44 +229,57 @@ def test_cold_extract_retries_wrong_language_values_for_english_project():
     from novelforge.skills.cold_extract_skill import ColdExtractSkill
     from novelforge.writing_profiles import normalize_writing_selection
 
-    wrong_language = [{
-        "op": "add",
-        "fact_type": "relationship",
-        "entity": "Mara",
-        "new": {
-            "subject": "Mara",
-            "predicate": "relationship",
-            "object": "Rowan's trusted ally",
-        },
-        "evidence_refs": [{"chapter": 2, "quote": "她把钥匙交给了罗文"}],
-    }]
-    english = [{
-        "op": "add",
-        "fact_type": "relationship",
-        "entity": "Mara",
-        "new": {
-            "subject": "Mara",
-            "predicate": "relationship",
-            "object": "Rowan's trusted ally",
-        },
-        "evidence_refs": [{"chapter": 2, "quote": "Mara gave Rowan the key"}],
-    }]
-    provider = FakeProvider(responses=[
-        f"```proposals\n{json.dumps(wrong_language, ensure_ascii=False)}\n```",
-        f"```proposals\n{json.dumps(english)}\n```",
-    ])
+    wrong_language = [
+        {
+            "op": "add",
+            "fact_type": "relationship",
+            "entity": "Mara",
+            "new": {
+                "subject": "Mara",
+                "predicate": "relationship",
+                "object": "Rowan's trusted ally",
+            },
+            "evidence_refs": [{"chapter": 2, "quote": "她把钥匙交给了罗文"}],
+        }
+    ]
+    english = [
+        {
+            "op": "add",
+            "fact_type": "relationship",
+            "entity": "Mara",
+            "new": {
+                "subject": "Mara",
+                "predicate": "relationship",
+                "object": "Rowan's trusted ally",
+            },
+            "evidence_refs": [{"chapter": 2, "quote": "Mara gave Rowan the key"}],
+        }
+    ]
+    provider = FakeProvider(
+        responses=[
+            f"```proposals\n{json.dumps(wrong_language, ensure_ascii=False)}\n```",
+            f"```proposals\n{json.dumps(english)}\n```",
+        ]
+    )
     ledger = BudgetLedger()
     workspace = {
         "source_text": "Mara gave Rowan the key and told him the truth.",
         "chapter_no": 2,
-        "writing_profile": normalize_writing_selection({
-            "content_language": "en-US",
-        }),
+        "writing_profile": normalize_writing_selection(
+            {
+                "content_language": "en-US",
+            }
+        ),
     }
     ctx = SkillContext(
-        project_id="p_en", target_chapter=2, mode="human_gate",
-        as_of_chapter=1, budget=ledger,
-        llm=LLMGateway(provider, ledger), conn=None, workspace=workspace,
+        project_id="p_en",
+        target_chapter=2,
+        mode="human_gate",
+        as_of_chapter=1,
+        budget=ledger,
+        llm=LLMGateway(provider, ledger),
+        conn=None,
+        workspace=workspace,
     )
 
     result = ColdExtractSkill().run(ctx)
@@ -262,31 +300,40 @@ def test_cold_extract_degrades_to_empty_after_all_english_values_fail():
     from novelforge.skills.cold_extract_skill import ColdExtractSkill
     from novelforge.writing_profiles import normalize_writing_selection
 
-    chinese = [{
-        "op": "add",
-        "fact_type": "knowledge",
-        "entity": "玛拉",
-        "new": {
-            "subject": "玛拉",
-            "predicate": "知道",
-            "object": "密门的名字",
-        },
-        "evidence": "玛拉说出了密门的名字",
-    }]
+    chinese = [
+        {
+            "op": "add",
+            "fact_type": "knowledge",
+            "entity": "玛拉",
+            "new": {
+                "subject": "玛拉",
+                "predicate": "知道",
+                "object": "密门的名字",
+            },
+            "evidence": "玛拉说出了密门的名字",
+        }
+    ]
     response = f"```proposals\n{json.dumps(chinese, ensure_ascii=False)}\n```"
     provider = FakeProvider(responses=[response, response])
     ledger = BudgetLedger()
     workspace = {
         "source_text": "Mara spoke the sealed door's true name.",
         "chapter_no": 3,
-        "writing_profile": normalize_writing_selection({
-            "content_language": "en-US",
-        }),
+        "writing_profile": normalize_writing_selection(
+            {
+                "content_language": "en-US",
+            }
+        ),
     }
     ctx = SkillContext(
-        project_id="p_en", target_chapter=3, mode="human_gate",
-        as_of_chapter=2, budget=ledger,
-        llm=LLMGateway(provider, ledger), conn=None, workspace=workspace,
+        project_id="p_en",
+        target_chapter=3,
+        mode="human_gate",
+        as_of_chapter=2,
+        budget=ledger,
+        llm=LLMGateway(provider, ledger),
+        conn=None,
+        workspace=workspace,
     )
 
     result = ColdExtractSkill().run(ctx)
@@ -295,9 +342,7 @@ def test_cold_extract_degrades_to_empty_after_all_english_values_fail():
     assert workspace["proposals"] == []
     assert result.payload["proposals"] == []
     assert workspace["degraded"] is True
-    assert workspace["fallback_reason"] == (
-        "english_proposal_parse_or_language_validation_failed"
-    )
+    assert workspace["fallback_reason"] == ("english_proposal_parse_or_language_validation_failed")
     assert workspace["cold_extract_tier_used"] == "strong"
     assert workspace["raw_response"] == response
 
@@ -320,15 +365,23 @@ def test_style_anchor_selection_isolates_language_rights_and_profile_tags():
                 "id, emotion, content, language, source_type, rights_confirmed,"
                 " profile_tags) VALUES(?,?,?,?,?,?,?)",
                 (
-                    anchor_id, "suspense", "A licensed reference passage. " * 5,
-                    language, "licensed", rights, tags,
+                    anchor_id,
+                    "suspense",
+                    "A licensed reference passage. " * 5,
+                    language,
+                    "licensed",
+                    rights,
+                    tags,
                 ),
             )
         conn.commit()
 
         picked = pick_style_anchors(
-            conn, "suspense", 10,
-            language="en-US", profile_tags=["mystery"],
+            conn,
+            "suspense",
+            10,
+            language="en-US",
+            profile_tags=["mystery"],
         )
 
         assert {item["id"] for item in picked} == {"en_match", "en_general"}

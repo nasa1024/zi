@@ -7,6 +7,7 @@ Historical truth and future intent must never be conflated:
 
 The second channel may constrain writing but must not be projected into canon.
 """
+
 from __future__ import annotations
 
 import json
@@ -34,13 +35,18 @@ def _rows(conn: sqlite3.Connection, sql: str, params=()) -> list[dict]:
 
 _POLARITY_LABELS = {
     "zh": {"+": "+（趋近主角目标）", "-": "-（远离目标/受挫）", "±": "±（得失参半/代价换取）"},
-    "en": {"+": "+ (toward the goal)", "-": "- (away from the goal)",
-           "±": "± (a gain with a cost)"},
+    "en": {
+        "+": "+ (toward the goal)",
+        "-": "- (away from the goal)",
+        "±": "± (a gain with a cost)",
+    },
 }
 _TURNING_LABELS = {
     "zh": {"action": "行动（角色的选择与行动造成转折）", "revelation": "揭示（新信息造成转折）"},
-    "en": {"action": "action (a character's choice causes the turn)",
-           "revelation": "revelation (new information causes the turn)"},
+    "en": {
+        "action": "action (a character's choice causes the turn)",
+        "revelation": "revelation (new information causes the turn)",
+    },
 }
 _PROMISE_ACTION_LABELS = {
     "zh": {"plant": "埋设", "remind": "提醒", "advance": "推进", "payoff": "兑现"},
@@ -73,7 +79,11 @@ def _promise_action_lines(contract: dict[str, Any], lang: str) -> list[str]:
         if not name:
             continue
         promise_id = item.get("promise_id")
-        line = f"{labels[item['action']]}：{name}" if lang == "zh" else f"{labels[item['action']]}: {name}"
+        line = (
+            f"{labels[item['action']]}：{name}"
+            if lang == "zh"
+            else f"{labels[item['action']]}: {name}"
+        )
         if promise_id and item.get("label"):
             line += f"（{promise_id}）" if lang == "zh" else f" ({promise_id})"
         if item.get("note"):
@@ -89,8 +99,10 @@ def _beat_rows(conn: sqlite3.Connection, columns: str, table_sql: str, params=()
     """
     try:
         rows = [
-            dict(r) for r in conn.execute(
-                f"SELECT {columns}, witnesses_json {table_sql}", params,
+            dict(r)
+            for r in conn.execute(
+                f"SELECT {columns}, witnesses_json {table_sql}",
+                params,
             ).fetchall()
         ]
     except sqlite3.OperationalError:
@@ -263,7 +275,8 @@ class PlanContext:
             constraints = self.story_plan.get("constraints") or {}
             if constraints:
                 story_lines.append(
-                    "- 全书约束：" + json.dumps(constraints, ensure_ascii=False, separators=(",", ":"))
+                    "- 全书约束："
+                    + json.dumps(constraints, ensure_ascii=False, separators=(",", ":"))
                 )
             parts.append("## 全书不变锚点（未来计划，不是已发生事实）\n" + "\n".join(story_lines))
 
@@ -297,8 +310,9 @@ class PlanContext:
 
             required_blocks = [
                 _bullet_block("### 必须推进", contract.get("must_advance")),
-                _bullet_block("### 承诺操作（伏笔埋设/提醒/推进/兑现）",
-                              _promise_action_lines(contract, "zh")),
+                _bullet_block(
+                    "### 承诺操作（伏笔埋设/提醒/推进/兑现）", _promise_action_lines(contract, "zh")
+                ),
                 _bullet_block("### 必须解决", contract.get("must_resolve")),
                 _bullet_block("### 必须出场实体", contract.get("must_include_entities")),
                 _bullet_block("### 服务的情节弧", contract.get("arc_targets")),
@@ -366,14 +380,12 @@ class PlanContext:
             )
         if self.due_milestones:
             parts.append(
-                "本章应服务的长期里程碑："
-                + "；".join(m["title"] for m in self.due_milestones[:8])
+                "本章应服务的长期里程碑：" + "；".join(m["title"] for m in self.due_milestones[:8])
             )
         if not parts:
             return ""
-        return (
-            "## 未来剧情护栏（作者视角；绝不能写成已经发生）\n"
-            + "\n".join(f"- {p}" for p in parts)
+        return "## 未来剧情护栏（作者视角；绝不能写成已经发生）\n" + "\n".join(
+            f"- {p}" for p in parts
         )
 
 
@@ -419,9 +431,7 @@ def _render_for_planner_en(context: PlanContext) -> str:
             + (f"; hook: {item['hook_text']}" if item.get("hook_text") else "")
             for item in context.lookahead
         ]
-        parts.append(
-            "## Upcoming route (seed only; do not resolve early)\n" + "\n".join(lines)
-        )
+        parts.append("## Upcoming route (seed only; do not resolve early)\n" + "\n".join(lines))
     if context.due_milestones:
         lines = [
             f"- {item['title']}: {item['summary']} (window "
@@ -467,7 +477,8 @@ def _render_contract_for_draft_en(context: PlanContext) -> str:
         if synopsis := context.current_volume.get("synopsis"):
             volume_lines.append(f"- Synopsis: {synopsis}")
         key_results = [
-            text for item in _as_list(context.current_volume.get("key_results"))
+            text
+            for item in _as_list(context.current_volume.get("key_results"))
             if (text := _kr_text(item))
         ]
         if key_results:
@@ -490,8 +501,10 @@ def _render_contract_for_draft_en(context: PlanContext) -> str:
 
         required = [
             _bullet_block("### Must advance", contract.get("must_advance")),
-            _bullet_block("### Promise actions (plant / remind / advance / pay off)",
-                          _promise_action_lines(contract, "en")),
+            _bullet_block(
+                "### Promise actions (plant / remind / advance / pay off)",
+                _promise_action_lines(contract, "en"),
+            ),
             _bullet_block("### Must resolve", contract.get("must_resolve")),
             _bullet_block("### Required entities", contract.get("must_include_entities")),
             _bullet_block("### Story arcs served", contract.get("arc_targets")),
@@ -576,7 +589,9 @@ def _chapter_contract(conn: sqlite3.Connection, chapter: int) -> dict[str, Any] 
     # databases simply omit them and continue with the v16 card fields.
     for name in _CONTRACT_LIST_FIELDS:
         raw = value.pop(f"{name}_json", None)
-        value[name] = _json(raw, value.get(name) or []) if raw is not None else _as_list(value.get(name))
+        value[name] = (
+            _json(raw, value.get(name) or []) if raw is not None else _as_list(value.get(name))
+        )
     raw_state = value.pop("target_state_json", None)
     if raw_state is not None:
         value["target_state"] = _json(raw_state, {})

@@ -1,15 +1,16 @@
 """Evidence-backed plan fidelity and post-draft alignment scoring."""
+
 from __future__ import annotations
 
 import json
 import sqlite3
-from typing import Any, Iterable
+from collections.abc import Iterable
+from typing import Any
 
 from ..ids import new_id
 from .actuals import find_evidence_span, text_match_score
 from .context import PlanContext
 from .models import AlignmentFinding, ChapterActuals, EvidenceSpan, PlanAlignmentReport
-
 
 EVALUATOR_VERSION = "weighted-evidence-v1"
 _ALIGNMENT_WEIGHTS = {
@@ -106,7 +107,8 @@ def _contract_targets(contract: dict[str, Any]) -> list[tuple[str, float]]:
 
 
 def _arc_targets(
-    context: dict[str, Any], contract: dict[str, Any],
+    context: dict[str, Any],
+    contract: dict[str, Any],
 ) -> list[tuple[str, str]]:
     requested = set(_strings(contract.get("arc_targets")))
     if not requested:
@@ -144,29 +146,35 @@ def evaluate_candidate_against_plan(
         start = draft_text.find(target)
         if start < 0:
             continue
-        plan_blocks.append({
-            "source": "plan",
-            "code": code,
-            "severity": "block",
-            "target": target,
-            "evidence": [{
-                "start_char": start,
-                "end_char": start + len(target),
-                "text": draft_text[start:start + len(target)],
-            }],
-            "message": f"正文触发计划禁止项：{target}",
-        })
+        plan_blocks.append(
+            {
+                "source": "plan",
+                "code": code,
+                "severity": "block",
+                "target": target,
+                "evidence": [
+                    {
+                        "start_char": start,
+                        "end_char": start + len(target),
+                        "text": draft_text[start : start + len(target)],
+                    }
+                ],
+                "message": f"正文触发计划禁止项：{target}",
+            }
+        )
 
     contract_rows: list[tuple[float, float]] = []
     contract_evidence: list[dict[str, Any]] = []
     for target, weight in _contract_targets(contract):
         score, span = _target_score(draft_text, target)
         contract_rows.append((score, weight))
-        contract_evidence.append({
-            "target": target,
-            "score": score,
-            "evidence_spans": [span.model_dump(mode="json")] if span else [],
-        })
+        contract_evidence.append(
+            {
+                "target": target,
+                "score": score,
+                "evidence_spans": [span.model_dump(mode="json")] if span else [],
+            }
+        )
     contract_score = _weighted_mean(contract_rows)
 
     arc_rows: list[float] = []
@@ -174,12 +182,14 @@ def evaluate_candidate_against_plan(
     for arc_id, target in _arc_targets(context, contract):
         score, span = _target_score(draft_text, target)
         arc_rows.append(score)
-        arc_evidence.append({
-            "arc_id": arc_id,
-            "target": target,
-            "score": score,
-            "evidence_spans": [span.model_dump(mode="json")] if span else [],
-        })
+        arc_evidence.append(
+            {
+                "arc_id": arc_id,
+                "target": target,
+                "score": score,
+                "evidence_spans": [span.model_dump(mode="json")] if span else [],
+            }
+        )
     arc_score = _mean(arc_rows)
     plan_fidelity = round(0.7 * contract_score + 0.3 * arc_score, 4)
     if plan_blocks:
@@ -306,10 +316,15 @@ def score_plan_alignment(
     for target, weight in _goal_targets(contract):
         score, span = _target_score(draft_text, target)
         goal_rows.append((score, weight))
-        findings.append(_finding(
-            "goal", target, score, span,
-            explanation="正文证据支持本章目标/完成标准" if span else "未找到足够正文证据",
-        ))
+        findings.append(
+            _finding(
+                "goal",
+                target,
+                score,
+                span,
+                explanation="正文证据支持本章目标/完成标准" if span else "未找到足够正文证据",
+            )
+        )
     goal_score = _weighted_mean(goal_rows)
 
     actual_beats = {item.beat_seq: item for item in actuals.completed_beats}
@@ -322,11 +337,16 @@ def score_plan_alignment(
         weight = 2.0 if beat.get("constraint_level") == "hard" else 1.0
         beat_rows.append((score, weight))
         span = evidence.evidence_spans[0] if evidence and evidence.evidence_spans else None
-        findings.append(_finding(
-            "beat", target, score, span,
-            confidence=evidence.confidence if evidence else 0.55,
-            explanation="节拍已完成" if score else "节拍缺少完成证据",
-        ))
+        findings.append(
+            _finding(
+                "beat",
+                target,
+                score,
+                span,
+                confidence=evidence.confidence if evidence else 0.55,
+                explanation="节拍已完成" if score else "节拍缺少完成证据",
+            )
+        )
     beat_score = _weighted_mean(beat_rows)
 
     arc_by_id = {item.arc_id: item for item in actuals.arc_progress}
@@ -341,20 +361,31 @@ def score_plan_alignment(
             score, span = _target_score(draft_text, target)
             confidence = 0.72
         arc_rows.append(score)
-        findings.append(_finding(
-            "arc", target, score, span, confidence=confidence,
-            explanation="正文推进了目标情节弧" if span else "未找到情节弧推进证据",
-        ))
+        findings.append(
+            _finding(
+                "arc",
+                target,
+                score,
+                span,
+                confidence=confidence,
+                explanation="正文推进了目标情节弧" if span else "未找到情节弧推进证据",
+            )
+        )
     arc_score = _mean(arc_rows)
 
     volume_rows: list[float] = []
     for target in _volume_targets(context, contract):
         score, span = _target_score(draft_text, target)
         volume_rows.append(score)
-        findings.append(_finding(
-            "volume", target, score, span,
-            explanation="正文服务当前卷 Objective/KR" if span else "未找到卷目标推进证据",
-        ))
+        findings.append(
+            _finding(
+                "volume",
+                target,
+                score,
+                span,
+                explanation="正文服务当前卷 Objective/KR" if span else "未找到卷目标推进证据",
+            )
+        )
     volume_score = _mean(volume_rows)
 
     forbidden = _forbidden_targets(context, contract)
@@ -366,18 +397,30 @@ def score_plan_alignment(
             span = EvidenceSpan(
                 start_char=start,
                 end_char=start + len(target),
-                text=draft_text[start:start + len(target)],
+                text=draft_text[start : start + len(target)],
                 label="forbidden_reveal",
             )
-            findings.append(_finding(
-                "reveal", target, 0.0, span, confidence=1.0,
-                explanation="正文命中禁止提前揭示/解决项",
-            ))
+            findings.append(
+                _finding(
+                    "reveal",
+                    target,
+                    0.0,
+                    span,
+                    confidence=1.0,
+                    explanation="正文命中禁止提前揭示/解决项",
+                )
+            )
         else:
-            findings.append(_finding(
-                "reveal", target, 1.0, None, confidence=1.0,
-                explanation="正文未触发禁止项",
-            ))
+            findings.append(
+                _finding(
+                    "reveal",
+                    target,
+                    1.0,
+                    None,
+                    confidence=1.0,
+                    explanation="正文未触发禁止项",
+                )
+            )
     reveal_score = 0.0 if reveal_hits else 1.0
 
     alignment = (

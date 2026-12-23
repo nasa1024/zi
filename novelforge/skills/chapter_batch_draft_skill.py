@@ -16,11 +16,12 @@
     batch_rejects    {chapter: reason}  missing | empty | truncated | language_mismatch | too_short
     batch_raw        原始输出
 """
+
 from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field
-from typing import Any, Optional
+from typing import Any
 
 from ..control_plane.llm.tiers import ModelTier
 from ..control_plane.skill_base import DoDOutcome, SkillContext, SkillResult
@@ -124,11 +125,23 @@ def per_chapter_output_tokens(profile: dict, target_chars: int = 3000) -> int:
     return int(1.6 * max(1, chars)) + 1024
 
 
-_ZH_DIGITS = {"零": 0, "〇": 0, "一": 1, "二": 2, "两": 2, "三": 3, "四": 4, "五": 5,
-              "六": 6, "七": 7, "八": 8, "九": 9}
+_ZH_DIGITS = {
+    "零": 0,
+    "〇": 0,
+    "一": 1,
+    "二": 2,
+    "两": 2,
+    "三": 3,
+    "四": 4,
+    "五": 5,
+    "六": 6,
+    "七": 7,
+    "八": 8,
+    "九": 9,
+}
 
 
-def _mark_number(raw: str) -> Optional[int]:
+def _mark_number(raw: str) -> int | None:
     """章节标记里的章号：阿拉伯数字或中文数字（十二 / 一百零三 / 逐位写法一〇三）。"""
     if raw.isdigit():
         return int(raw)
@@ -165,7 +178,7 @@ def build_batch_prompt(
     profile: dict,
     *,
     target_chars: int = 3000,
-    target_words: Optional[int] = None,
+    target_words: int | None = None,
 ) -> tuple[str, str]:
     """组装连写 user 消息，返回 ``(user_msg, stable_prefix)``。
 
@@ -177,13 +190,14 @@ def build_batch_prompt(
     stable = str(workspace.get("stable_context") or "")
     dynamic = str(workspace.get("dynamic_context") or "")
     context_block = "\n\n".join(
-        p for p in (
+        p
+        for p in (
             stable,
-            (
-                f"## Current world state\n{dynamic}" if english
-                else f"## 世界状态（当前）\n{dynamic}"
-            ) if dynamic else "",
-        ) if p
+            (f"## Current world state\n{dynamic}" if english else f"## 世界状态（当前）\n{dynamic}")
+            if dynamic
+            else "",
+        )
+        if p
     ) or ("(No recalled context)" if english else "(无召回上下文)")
     craft_brief = str(workspace.get("craft_brief") or "").strip()
 
@@ -199,9 +213,7 @@ def build_batch_prompt(
         # 该章动态提示（F1/F3/F5 brief）嵌在本章小节的"动态提示"标题下：整体降两级
         brief = _demote_headings(_demote_headings(str(spec.get("brief") or "").strip()))
         beats = spec.get("beats") or []
-        beats_str = _fmt_beats(beats) if beats else (
-            "(no beats)" if english else "(无 beats)"
-        )
+        beats_str = _fmt_beats(beats) if beats else ("(no beats)" if english else "(无 beats)")
         goal = str(spec.get("goal") or "").strip()
         if english:
             lines = [f"## Batch chapter {i}/{total} · Chapter {chapter}"]
@@ -297,7 +309,7 @@ def parse_batch_output(
     - 校验：非空、未截断、``language_matches``、``count_content_units >= hard_min``。
     """
     wanted = {int(c) for c in chapters}
-    marks: list[tuple[int, int, int, str]] = []   # (start, end, chapter, kind)
+    marks: list[tuple[int, int, int, str]] = []  # (start, end, chapter, kind)
     for regex in (_ZH_MARK, _EN_MARK):
         for m in regex.finditer(text or ""):
             number = _mark_number(m.group(1))
@@ -307,7 +319,7 @@ def parse_batch_output(
             marks.append((m.start(), m.end(), number, kind))
     marks.sort()
 
-    candidates: dict[int, list[tuple[str, bool]]] = {}   # chapter -> [(正文, 延伸到文末)]
+    candidates: dict[int, list[tuple[str, bool]]] = {}  # chapter -> [(正文, 延伸到文末)]
     for idx, (_, body_start, chapter, kind) in enumerate(marks):
         if kind != "start" or chapter not in wanted:
             continue
@@ -364,18 +376,22 @@ class ChapterBatchDraftSkill:
 
         ws = ctx.workspace
         profile = ws.get("writing_profile") or get_project_writing_profile(
-            ctx.conn, chapter=ctx.target_chapter,
+            ctx.conn,
+            chapter=ctx.target_chapter,
         )
         language = str(profile.get("content_language") or "zh-CN")
         specs: list[dict] = list(ws.get("batch_chapters") or [])
         chapters = [int(s["chapter"]) for s in specs]
         if not chapters:
             return SkillResult(
-                skill_name=_CONTRACT.name, ok=False, error="no chapters requested",
+                skill_name=_CONTRACT.name,
+                ok=False,
+                error="no chapters requested",
             )
         target_chars = int(ctx.extra.get("draft_target_chars") or 3000)
         user_msg, stable = build_batch_prompt(
-            ws, profile,
+            ws,
+            profile,
             target_chars=target_chars,
             target_words=ctx.extra.get("draft_target_words"),
         )
@@ -395,7 +411,10 @@ class ChapterBatchDraftSkill:
             cache_hint=CacheHint(user_prefix_chars=len(stable)) if stable else None,
         )
         parsed = parse_batch_output(
-            resp.text, chapters, language=language, hard_min=hard_min_units(profile),
+            resp.text,
+            chapters,
+            language=language,
+            hard_min=hard_min_units(profile),
             truncated=resp.stop_reason == "max_tokens",
         )
         ws["batch_drafts"] = parsed.drafts
@@ -404,11 +423,13 @@ class ChapterBatchDraftSkill:
 
         dod = [
             DoDOutcome(
-                "start_chapter_parsed", passed=chapters[0] in parsed.drafts,
+                "start_chapter_parsed",
+                passed=chapters[0] in parsed.drafts,
                 detail=parsed.rejects.get(chapters[0], "ok"),
             ),
             DoDOutcome(
-                "all_chapters_parsed", passed=not parsed.rejects,
+                "all_chapters_parsed",
+                passed=not parsed.rejects,
                 detail=f"parsed={sorted(parsed.drafts)}; rejected={parsed.rejects}",
             ),
         ]

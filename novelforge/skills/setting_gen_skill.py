@@ -15,6 +15,7 @@
   candidates         list[dict]（PlotSetting 形状）
   tier_used          实际产出档位
 """
+
 from __future__ import annotations
 
 import json
@@ -24,7 +25,10 @@ from ..app.models import GENRE_GENERATABLE, GENRE_VALUES
 from ..control_plane.llm.tiers import ModelTier
 from ..control_plane.skill_base import DoDOutcome, SkillContext, SkillResult
 from ..control_plane.skill_contract import (
-    DoDCheck, IOSpec, SkillContract, SkillTrigger,
+    DoDCheck,
+    IOSpec,
+    SkillContract,
+    SkillTrigger,
 )
 from ..writing_profiles import (
     compile_system_prompt,
@@ -34,8 +38,14 @@ from ..writing_profiles import (
 
 # PlotSetting 文本字段（power_ranks 单独处理为有序列表）
 _TEXT_FIELDS = (
-    "premise", "world_setting", "power_system", "protagonist",
-    "main_conflict", "opening_hook", "target_audience", "tone",
+    "premise",
+    "world_setting",
+    "power_system",
+    "protagonist",
+    "main_conflict",
+    "opening_hook",
+    "target_audience",
+    "tone",
 )
 _REQUIRED_FIELDS = ("premise", "protagonist", "main_conflict")
 _MAX_LEN = 1000
@@ -57,7 +67,7 @@ _CONTRACT = SkillContract(
         DoDCheck("genre_valid", "每个候选 genre 在白名单内"),
         DoDCheck("min_fields", "每个候选 premise/protagonist/main_conflict 非空"),
     ],
-    read_scopes=["workspace"],     # 文档性声明：本 skill 不读 DB（运行时不强制）
+    read_scopes=["workspace"],  # 文档性声明：本 skill 不读 DB（运行时不强制）
     write_scopes=["workspace"],
     cache_prefix_keys=["locked", "genre"],
     description="据用户输入正向生成 N 个彼此不同的情节设定候选（建项目前，无 DB）",
@@ -131,15 +141,17 @@ class SettingGenSkill:
         profile = ws.get("writing_profile")
         if not isinstance(profile, dict):
             profile = normalize_writing_selection(ws)
-            profile.update({
-                "profile_id": profile["writing_profile_id"],
-                "profile_version": 1,
-                "writing_profile_version": 1,
-                "cache_key": (
-                    f"{profile['content_language']}:{profile['writing_profile_id']}:"
-                    f"1:{profile['prompt_version']}"
-                ),
-            })
+            profile.update(
+                {
+                    "profile_id": profile["writing_profile_id"],
+                    "profile_version": 1,
+                    "writing_profile_version": 1,
+                    "cache_key": (
+                        f"{profile['content_language']}:{profile['writing_profile_id']}:"
+                        f"1:{profile['prompt_version']}"
+                    ),
+                }
+            )
         ws["writing_profile"] = profile
         ws.setdefault("content_language", profile["content_language"])
 
@@ -147,18 +159,25 @@ class SettingGenSkill:
         user_msg = f"{stable}\n\n{dynamic}" if stable else dynamic
 
         from ..control_plane.llm.provider import CacheHint, Message
+
         result = ctx.llm.generate_validated(
             ModelTier.MID,
             [Message(role="user", content=user_msg)],
             parse=lambda txt: _parse_candidates(
-                txt, n=n, field=field, locked=locked, avoid=avoid,
-                locked_fields=locked_fields, require_n=not field,
-                content_language=profile["content_language"]),
+                txt,
+                n=n,
+                field=field,
+                locked=locked,
+                avoid=avoid,
+                locked_fields=locked_fields,
+                require_n=not field,
+                content_language=profile["content_language"],
+            ),
             system=compile_system_prompt(_SYSTEM, profile, english_system=_SYSTEM_EN),
             max_tokens=4096,
             temperature=1.0,
             cache_hint=CacheHint(user_prefix_chars=len(stable)) if stable else None,
-            max_tier=ModelTier.MID,   # 探索阶段单档；升档收益仅在 anthropic provider 成立
+            max_tier=ModelTier.MID,  # 探索阶段单档；升档收益仅在 anthropic provider 成立
         )
 
         fallback_used = not result.value
@@ -170,13 +189,14 @@ class SettingGenSkill:
         ctx.workspace["tier_used"] = result.tier_used
 
         dod = [
-            DoDOutcome("has_candidates", passed=bool(candidates),
-                       detail=f"n={len(candidates)}"),
-            DoDOutcome("genre_valid",
-                       passed=all(c.get("genre") in GENRE_VALUES for c in candidates)),
-            DoDOutcome("min_fields",
-                       passed=all(all(c.get(f) for f in _REQUIRED_FIELDS)
-                                  for c in candidates)),
+            DoDOutcome("has_candidates", passed=bool(candidates), detail=f"n={len(candidates)}"),
+            DoDOutcome(
+                "genre_valid", passed=all(c.get("genre") in GENRE_VALUES for c in candidates)
+            ),
+            DoDOutcome(
+                "min_fields",
+                passed=all(all(c.get(f) for f in _REQUIRED_FIELDS) for c in candidates),
+            ),
         ]
         return SkillResult(
             skill_name="setting_gen",
@@ -189,16 +209,24 @@ class SettingGenSkill:
 
 # ── prompt 构造 ────────────────────────────────────────────────────────────────
 
+
 def _build_prompt(
-    ws: dict, n: int, field, locked, avoid, *, profile: dict | None = None,
+    ws: dict,
+    n: int,
+    field,
+    locked,
+    avoid,
+    *,
+    profile: dict | None = None,
 ) -> tuple[str, str]:
     """返回 (stable_prefix, dynamic_task)。stable 为可缓存前缀。"""
     stable_parts: list[str] = [profile_prompt_block(profile)] if profile else []
     if locked:
         kept = {k: v for k, v in locked.items() if v}
         if kept:
-            stable_parts.append("## 已确定的设定（保持一致）\n" + json.dumps(
-                kept, ensure_ascii=False))
+            stable_parts.append(
+                "## 已确定的设定（保持一致）\n" + json.dumps(kept, ensure_ascii=False)
+            )
     stable = "\n\n".join(stable_parts)
 
     dyn: list[str] = []
@@ -227,6 +255,7 @@ def _build_prompt(
 
 
 # ── 解析 ───────────────────────────────────────────────────────────────────────
+
 
 def _extract_block(text: str) -> str:
     m = re.search(r"```settings\s*(.*?)\s*```", text, re.DOTALL)
@@ -284,25 +313,31 @@ def _setting_language_matches(candidate: dict, content_language: str) -> bool:
     from ..text_metrics import language_matches
 
     text_fields = (
-        "premise", "world_setting", "power_system", "protagonist",
-        "main_conflict", "opening_hook", "target_audience", "tone",
+        "premise",
+        "world_setting",
+        "power_system",
+        "protagonist",
+        "main_conflict",
+        "opening_hook",
+        "target_audience",
+        "tone",
     )
-    values = [
-        str(candidate.get(key) or "").strip()
-        for key in text_fields
-        if candidate.get(key)
-    ]
+    values = [str(candidate.get(key) or "").strip() for key in text_fields if candidate.get(key)]
     ranks = candidate.get("power_ranks") or []
     if ranks:
         values.append(" ".join(str(item) for item in ranks))
-    return bool(values) and all(
-        language_matches(value, content_language) for value in values
-    )
+    return bool(values) and all(language_matches(value, content_language) for value in values)
 
 
 def _parse_candidates(
-    text, n, field=None, locked=None, avoid=None, locked_fields=None,
-    require_n: bool = False, content_language: str = "zh-CN",
+    text,
+    n,
+    field=None,
+    locked=None,
+    avoid=None,
+    locked_fields=None,
+    require_n: bool = False,
+    content_language: str = "zh-CN",
 ):
     """解析 LLM 输出为候选列表。失败/同质/不达标返回 None（触发升档/兜底）。"""
     avoid = avoid or []
@@ -342,10 +377,7 @@ def _parse_candidates(
     # ── 多候选：规范化 + genre/必填过滤 ──
     valid = [c for c in (_normalize(p) for p in parsed) if c]
     if content_language.startswith("en"):
-        valid = [
-            c for c in valid
-            if _setting_language_matches(c, content_language)
-        ]
+        valid = [c for c in valid if _setting_language_matches(c, content_language)]
     if not valid:
         return None
 
@@ -382,6 +414,7 @@ def _parse_candidates(
 
 # ── 确定性兜底 ─────────────────────────────────────────────────────────────────
 
+
 def _fallback_candidate(ws: dict) -> dict:
     """degraded / 解析全失败时返回 1 条 genre 合法、必填字段非脏的占位候选。"""
     genre = ws.get("genre")
@@ -391,7 +424,8 @@ def _fallback_candidate(ws: dict) -> dict:
     if str(ws.get("content_language") or "").startswith("en"):
         return {
             "genre": genre,
-            "premise": locked.get("premise") or "[Example] Generation is unavailable; enter your premise manually.",
+            "premise": locked.get("premise")
+            or "[Example] Generation is unavailable; enter your premise manually.",
             "world_setting": locked.get("world_setting") or "",
             "power_system": locked.get("power_system") or "[Example] Progression system",
             "power_ranks": locked.get("power_ranks") or [],

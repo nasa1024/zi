@@ -7,13 +7,13 @@ v15 的 scene_vec 普通表把 embedding 以 JSON 存，召回时把候选行 em
 未来快路替换：若 sqlite-vec 可用，可在 upsert/search 内改走 vec0 KNN，
 scene_vec 表契约与调用方签名保持不变。
 """
+
 from __future__ import annotations
 
-from collections.abc import Iterable
 import hashlib
 import json
 import sqlite3
-from typing import Sequence
+from collections.abc import Iterable, Sequence
 
 from .embedding import Embedder, cosine
 
@@ -75,15 +75,17 @@ class SceneVectorStore:
             dim = len(vec)
             if dim <= 0:
                 raise ValueError("embedding 返回空向量")
-            vec_params.append((
-                scene_id,
-                chapter,
-                dim,
-                json.dumps(list(vec)),
-                model,
-                version,
-                content_hash,
-            ))
+            vec_params.append(
+                (
+                    scene_id,
+                    chapter,
+                    dim,
+                    json.dumps(list(vec)),
+                    model,
+                    version,
+                    content_hash,
+                )
+            )
             scene_params.append((model, dim, version, scene_id))
         self._conn.executemany(_UPSERT_SCENE_VEC_SQL, vec_params)
         self._conn.executemany(_UPDATE_SCENE_META_SQL, scene_params)
@@ -120,9 +122,7 @@ class SceneVectorStore:
             texts = [text for _, _, text in chunk]
             vecs = self._emb.embed(texts)
             if len(vecs) != len(chunk):
-                raise ValueError(
-                    f"embedding 返回数量不匹配：期望 {len(chunk)}，实际 {len(vecs)}"
-                )
+                raise ValueError(f"embedding 返回数量不匹配：期望 {len(chunk)}，实际 {len(vecs)}")
             precomputed = [
                 (scene_id, chapter, scene_content_hash(text), vec)
                 for (scene_id, chapter, text), vec in zip(chunk, vecs)

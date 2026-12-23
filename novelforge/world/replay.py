@@ -10,10 +10,10 @@ Branch isolation (§9.4 Group 13):
   Pass branch_id to scope projections to a branch's ancestry chain.
   branch_id=None → mainline behaviour (no extra filtering).
 """
+
 from __future__ import annotations
 
 import sqlite3
-from typing import Optional
 
 from ..validators.types import WorldState
 from .branch import build_branch_filter
@@ -29,15 +29,13 @@ _AS_OF = (
 def get_world_state(
     as_of_chapter: int,
     conn: sqlite3.Connection,
-    branch_id: Optional[str] = None,
+    branch_id: str | None = None,
 ) -> WorldState:
     """Factory: return a WorldState snapshot lazily backed by *_log tables."""
     return WorldState(as_of=as_of_chapter, conn=conn, branch_id=branch_id)
 
 
-def replay_power(
-    conn: sqlite3.Connection, N: int, branch_id: Optional[str] = None
-) -> dict:
+def replay_power(conn: sqlite3.Connection, N: int, branch_id: str | None = None) -> dict:
     """Returns {entity_id: rank_order} — latest power state as of chapter N."""
     branch_sql, branch_params = build_branch_filter(conn, branch_id)
     rows = conn.execute(
@@ -55,9 +53,7 @@ def replay_power(
     return out
 
 
-def replay_knowledge(
-    conn: sqlite3.Connection, N: int, branch_id: Optional[str] = None
-) -> dict:
+def replay_knowledge(conn: sqlite3.Connection, N: int, branch_id: str | None = None) -> dict:
     """Returns {knower_entity_id: {secret_key: knowledge_state}} as of chapter N."""
     branch_sql, branch_params = build_branch_filter(conn, branch_id)
     rows = conn.execute(
@@ -75,9 +71,7 @@ def replay_knowledge(
     return out
 
 
-def replay_items(
-    conn: sqlite3.Connection, N: int, branch_id: Optional[str] = None
-) -> dict:
+def replay_items(conn: sqlite3.Connection, N: int, branch_id: str | None = None) -> dict:
     """Returns {(owner_entity_id, item_entity_id): quantity} — folded ownership as of N."""
     branch_sql, branch_params = build_branch_filter(conn, branch_id)
     rows = conn.execute(
@@ -106,9 +100,7 @@ def replay_items(
     return {(owner.get(it), it): qty.get(it, 0) for it in qty}
 
 
-def replay_numeric(
-    conn: sqlite3.Connection, N: int, branch_id: Optional[str] = None
-) -> dict:
+def replay_numeric(conn: sqlite3.Connection, N: int, branch_id: str | None = None) -> dict:
     """Returns {(entity_id, metric_key): {value, unit}} — latest numeric as of N."""
     branch_sql, branch_params = build_branch_filter(conn, branch_id)
     rows = conn.execute(
@@ -126,9 +118,7 @@ def replay_numeric(
     return out
 
 
-def replay_gimmick(
-    conn: sqlite3.Connection, N: int, branch_id: Optional[str] = None
-) -> dict:
+def replay_gimmick(conn: sqlite3.Connection, N: int, branch_id: str | None = None) -> dict:
     """Returns {gimmick_name: {id, cooldown, last_use}} as of chapter N."""
     branch_sql, branch_params = build_branch_filter(conn, branch_id)
     rules = conn.execute(
@@ -160,24 +150,25 @@ def replay_gimmick(
 
 
 def branch_world_snapshot(
-    conn: sqlite3.Connection, as_of_chapter: int, branch_id: Optional[str],
+    conn: sqlite3.Connection,
+    as_of_chapter: int,
+    branch_id: str | None,
 ) -> dict:
     """POST-v15 P1#3：分支沙盒投影的 JSON 可序列化快照。
 
     branch_id=None 时即主线快照（与分支视图同构，便于前端 diff）。
     entity id 归一为 canonical_name；power 的 rank_order 归一为 rank_name。
     """
+
     def _name(eid) -> str:
         if not eid:
             return ""
-        row = conn.execute(
-            "SELECT canonical_name FROM entities WHERE id=?", (eid,)).fetchone()
+        row = conn.execute("SELECT canonical_name FROM entities WHERE id=?", (eid,)).fetchone()
         return row["canonical_name"] if row else str(eid)
 
     rank_names = {
         r["rank_order"]: r["rank_name"]
-        for r in conn.execute(
-            "SELECT rank_order, rank_name FROM power_ranks ORDER BY rank_order")
+        for r in conn.execute("SELECT rank_order, rank_name FROM power_ranks ORDER BY rank_order")
     }
 
     power = {
@@ -211,7 +202,7 @@ def branch_world_snapshot(
 def load_timeline(
     conn: sqlite3.Connection,
     N: int | None = None,
-    branch_id: Optional[str] = None,
+    branch_id: str | None = None,
 ) -> list:
     """All canon timeline_events, optionally filtered to chapter <= N."""
     branch_sql, branch_params = build_branch_filter(conn, branch_id)

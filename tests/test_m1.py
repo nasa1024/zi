@@ -2,6 +2,7 @@
 
 全部 FakeProvider / monkeypatch，无网络。
 """
+
 from __future__ import annotations
 
 import json
@@ -10,14 +11,15 @@ import time
 import pytest
 from fastapi.testclient import TestClient
 
-
 # ── fixtures（与 test_autopilot.py 同款）──────────────────────────────────────
+
 
 @pytest.fixture
 def tmp_data(tmp_path, monkeypatch):
     monkeypatch.setenv("NOVELFORGE_DATA", str(tmp_path))
-    import novelforge.app.deps as deps_mod
     import novelforge.app.autopilot_manager as ap_mod
+    import novelforge.app.deps as deps_mod
+
     deps_mod._registry = None
     ap_mod._manager = None
     yield tmp_path
@@ -28,6 +30,7 @@ def tmp_data(tmp_path, monkeypatch):
 @pytest.fixture
 def client(tmp_data):
     from novelforge.app.main import app
+
     with TestClient(app) as c:
         yield c
 
@@ -41,6 +44,7 @@ def project(client):
 
 def _open_conn(project_id):
     from novelforge.app.deps import get_registry
+
     return get_registry().open_conn(project_id)
 
 
@@ -71,14 +75,20 @@ def _wait_finish(client, project, sid, timeout=5.0):
 
 # ── ③ Autopilot 持久化 ────────────────────────────────────────────────────────
 
+
 class TestAutopilotPersistence:
     def test_session_persisted_through_lifecycle(self, client, project, monkeypatch):
         """start → DB 有行；完成 → status/chapters_done/预算累计写穿。"""
         _patch_orchestrator(monkeypatch)
-        r = client.post(f"/v1/{project}/autopilot/start", json={
-            "from_chapter": 1, "to_chapter": 3, "mode": "auto_promote",
-            "chapter_goals": {"2": "第二章目标"},
-        })
+        r = client.post(
+            f"/v1/{project}/autopilot/start",
+            json={
+                "from_chapter": 1,
+                "to_chapter": 3,
+                "mode": "auto_promote",
+                "chapter_goals": {"2": "第二章目标"},
+            },
+        )
         assert r.status_code == 202
         sid = r.json()["session_id"]
 
@@ -86,9 +96,7 @@ class TestAutopilotPersistence:
         assert s["status"] == "completed"
 
         conn = _open_conn(project)
-        row = conn.execute(
-            "SELECT * FROM autopilot_sessions WHERE session_id=?", (sid,)
-        ).fetchone()
+        row = conn.execute("SELECT * FROM autopilot_sessions WHERE session_id=?", (sid,)).fetchone()
         conn.close()
         assert row is not None
         assert row["status"] == "completed"
@@ -134,7 +142,7 @@ class TestAutopilotPersistence:
             "(session_id, project_id, from_chapter, to_chapter, current_chapter,"
             " status, policy_mode, chapters_done, req_json, started_at)"
             " VALUES('aps_int', ?, 1, 5, 3, 'interrupted', 'auto_promote', 2,"
-            " '{\"mode\":\"auto_promote\",\"chapter_goals\":{\"4\":\"恢复后的目标\"}}',"
+            ' \'{"mode":"auto_promote","chapter_goals":{"4":"恢复后的目标"}}\','
             " '2026-01-01T00:00:00')",
             (project,),
         )
@@ -149,7 +157,7 @@ class TestAutopilotPersistence:
         body = r.json()
         new_sid = body["session_id"]
         assert new_sid != "aps_int"
-        assert body["from_chapter"] == 3   # max(current=3, next=1)
+        assert body["from_chapter"] == 3  # max(current=3, next=1)
         assert body["to_chapter"] == 5
 
         s = _wait_finish(client, project, new_sid)
@@ -167,9 +175,14 @@ class TestAutopilotPersistence:
 
     def test_resume_running_session_409(self, client, project, monkeypatch):
         _patch_orchestrator(monkeypatch)
-        r = client.post(f"/v1/{project}/autopilot/start", json={
-            "from_chapter": 1, "to_chapter": 1, "mode": "auto_promote",
-        })
+        r = client.post(
+            f"/v1/{project}/autopilot/start",
+            json={
+                "from_chapter": 1,
+                "to_chapter": 1,
+                "mode": "auto_promote",
+            },
+        )
         sid = r.json()["session_id"]
         _wait_finish(client, project, sid)
         # completed 状态不可恢复
@@ -229,6 +242,7 @@ class TestStablePrefix:
     def _seed_setting(self, project):
         """造一点慢变设定，让 stable_context 非空。"""
         from novelforge.ids import new_id
+
         conn = _open_conn(project)
         conn.execute(
             "INSERT INTO entities(id, canonical_name, entity_type) VALUES(?,?,?)",
@@ -240,6 +254,7 @@ class TestStablePrefix:
     def test_recall_pack_split_is_lossless(self):
         """to_context_str == stable + dynamic（兼容入口无信息丢失）。"""
         from novelforge.memory.recall import RecallPack
+
         pack = RecallPack(
             entities=[{"canonical_name": "陆天", "entity_type": "character"}],
             taboos=[{"rule_text": "禁止穿越", "reason": "世界观"}],
@@ -257,10 +272,8 @@ class TestStablePrefix:
         calls, outcome = self._run_pipeline_with_fake(client, project)
         assert outcome.ok, outcome.error
 
-        draft_calls = [c for c in calls
-                       if c["system"] and "创作助手" in c["system"]]
-        soft_calls = [c for c in calls
-                      if c["system"] and "一致性审稿员" in c["system"]]
+        draft_calls = [c for c in calls if c["system"] and "创作助手" in c["system"]]
+        soft_calls = [c for c in calls if c["system"] and "一致性审稿员" in c["system"]]
         assert draft_calls and soft_calls
 
         def user_text(call):

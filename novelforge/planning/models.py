@@ -1,7 +1,8 @@
 """Typed contracts used by planning generators and the Agent decision graph."""
+
 from __future__ import annotations
 
-from typing import Any, Literal, Optional
+from typing import Any, Literal
 
 from pydantic import BaseModel, Field, field_validator, model_validator
 
@@ -25,21 +26,21 @@ DivergenceLevel = Literal["normal", "minor", "major", "severe"]
 class MilestoneDraft(BaseModel):
     title: str
     summary: str
-    due_start_chapter: Optional[int] = None
-    due_end_chapter: Optional[int] = None
-    not_before_chapter: Optional[int] = None
+    due_start_chapter: int | None = None
+    due_end_chapter: int | None = None
+    not_before_chapter: int | None = None
     target_state: dict[str, Any] = Field(default_factory=dict)
 
 
 class StoryArcDraft(BaseModel):
-    arc_type: Literal[
-        "main", "character", "mystery", "romance", "foreshadow", "world", "other"
-    ] = "main"
+    arc_type: Literal["main", "character", "mystery", "romance", "foreshadow", "world", "other"] = (
+        "main"
+    )
     title: str
     summary: str
-    objective: Optional[str] = None
+    objective: str | None = None
     start_chapter: int = 1
-    end_chapter: Optional[int] = None
+    end_chapter: int | None = None
     priority: int = Field(default=3, ge=1, le=5)
     constraints: dict[str, Any] = Field(default_factory=dict)
     milestones: list[MilestoneDraft] = Field(default_factory=list)
@@ -47,9 +48,9 @@ class StoryArcDraft(BaseModel):
 
 class StoryPlanPayload(BaseModel):
     title: str
-    premise: Optional[str] = None
-    ending_direction: Optional[str] = None
-    phase_summary: Optional[str] = None
+    premise: str | None = None
+    ending_direction: str | None = None
+    phase_summary: str | None = None
     constraints: dict[str, Any] = Field(default_factory=dict)
     arcs: list[StoryArcDraft] = Field(default_factory=list)
 
@@ -57,7 +58,7 @@ class StoryPlanPayload(BaseModel):
 class VolumePlanPayload(BaseModel):
     title: str
     synopsis: str
-    objective: Optional[str] = None
+    objective: str | None = None
     key_results: list[str] = Field(default_factory=list)
     start_chapter: int
     end_chapter: int
@@ -67,11 +68,16 @@ class BeatDraft(BaseModel):
     seq: int
     # v22: aftermath = 高潮后的平复/余韵（猫腻"小高潮、平复期和余韵"）
     beat_type: Literal[
-        "setup", "turn", "payoff_beat", "tension_point", "aftermath", "hook",
+        "setup",
+        "turn",
+        "payoff_beat",
+        "tension_point",
+        "aftermath",
+        "hook",
     ]
     summary: str
-    value_axis: Optional[str] = None
-    arc_id: Optional[str] = None
+    value_axis: str | None = None
+    arc_id: str | None = None
     constraint_level: Literal["soft", "hard"] = "soft"
     # v22: 必须对本 beat 作出可见反应的非主角角色（爽点三段式：动作→反应→收获展示）
     witnesses: list[str] = Field(default_factory=list)
@@ -85,10 +91,10 @@ class BeatDraft(BaseModel):
 class PromiseAction(BaseModel):
     """v22: the chapter's planned operation on one reader promise (foreshadow row)."""
 
-    promise_id: Optional[str] = None
-    label: Optional[str] = None
+    promise_id: str | None = None
+    label: str | None = None
     action: PromiseActionKind
-    note: Optional[str] = None
+    note: str | None = None
 
     @model_validator(mode="after")
     def require_reference(self):
@@ -99,7 +105,7 @@ class PromiseAction(BaseModel):
 
 class ChapterPlanDraft(BaseModel):
     chapter: int
-    title: Optional[str] = None
+    title: str | None = None
     goal: str
     arc_targets: list[str] = Field(default_factory=list)
     volume_kr_targets: list[str] = Field(default_factory=list)
@@ -112,15 +118,15 @@ class ChapterPlanDraft(BaseModel):
     forbidden_state_changes: list[str] = Field(default_factory=list)
     target_state: dict[str, Any] = Field(default_factory=dict)
     success_criteria: list[str] = Field(default_factory=list)
-    hook_text: Optional[str] = None
-    target_emotion: Optional[str] = None
-    opening_hook_type: Optional[OpeningHookType] = None
-    hook_type: Optional[EndingHookType] = None
-    expectation_score: Optional[int] = Field(default=None, ge=1, le=5)
+    hook_text: str | None = None
+    target_emotion: str | None = None
+    opening_hook_type: OpeningHookType | None = None
+    hook_type: EndingHookType | None = None
+    expectation_score: int | None = Field(default=None, ge=1, le=5)
     beats: list[BeatDraft] = Field(default_factory=list)
     # v22: Story Grid 式"每章必须转"——转向（+ 趋近目标 / - 远离目标 / ± 得失参半）与转折类型
-    polarity: Optional[Polarity] = None
-    turning_point: Optional[TurningPoint] = None
+    polarity: Polarity | None = None
+    turning_point: TurningPoint | None = None
     # v22: 读者承诺账本——本章对伏笔/承诺的计划操作（plant/remind/advance/payoff）
     promise_actions: list[PromiseAction] = Field(default_factory=list)
 
@@ -178,7 +184,7 @@ class EvidenceSpan(BaseModel):
     start_char: int = Field(ge=0)
     end_char: int = Field(ge=0)
     text: str
-    label: Optional[str] = None
+    label: str | None = None
 
     @model_validator(mode="after")
     def validate_offsets(self):
@@ -230,17 +236,17 @@ class ReactionEvidence(BaseModel):
     """v22: a non-protagonist's visible reaction to an action/payoff in the draft."""
 
     reactor: str
-    target: Optional[str] = None
+    target: str | None = None
     reaction: str = ""
-    attitude_shift: Optional[str] = None
-    beat_seq: Optional[int] = Field(default=None, ge=1)
+    attitude_shift: str | None = None
+    beat_seq: int | None = Field(default=None, ge=1)
     evidence_spans: list[EvidenceSpan] = Field(default_factory=list)
     confidence: float = Field(default=1.0, ge=0.0, le=1.0)
 
 
 class ChapterActuals(BaseModel):
     chapter: int = Field(ge=1)
-    draft_id: Optional[str] = None
+    draft_id: str | None = None
     events: list[ActualEvent] = Field(default_factory=list)
     state_changes: list[StateChange] = Field(default_factory=list)
     completed_beats: list[BeatEvidence] = Field(default_factory=list)
@@ -249,10 +255,10 @@ class ChapterActuals(BaseModel):
     unresolved_promises: list[str] = Field(default_factory=list)
     involved_entities: list[str] = Field(default_factory=list)
     evidence_spans: list[EvidenceSpan] = Field(default_factory=list)
-    extractor_version: Optional[str] = None
+    extractor_version: str | None = None
     # v22: 实际转向/转折（由 enrich_actuals 扩展回填）与非主角反应证据
-    polarity: Optional[Polarity] = None
-    turning_point: Optional[TurningPoint] = None
+    polarity: Polarity | None = None
+    turning_point: TurningPoint | None = None
     reactions: list[ReactionEvidence] = Field(default_factory=list)
 
     @field_validator("polarity", mode="before")
@@ -278,8 +284,8 @@ class AlignmentFinding(BaseModel):
 
 class PlanAlignmentReport(BaseModel):
     chapter: int = Field(ge=1)
-    plan_version_id: Optional[str] = None
-    actuals_id: Optional[str] = None
+    plan_version_id: str | None = None
+    actuals_id: str | None = None
     goal_score: float = Field(ge=0.0, le=1.0)
     beat_score: float = Field(ge=0.0, le=1.0)
     arc_score: float = Field(ge=0.0, le=1.0)
@@ -287,20 +293,20 @@ class PlanAlignmentReport(BaseModel):
     reveal_score: float = Field(ge=0.0, le=1.0)
     divergence_score: float = Field(ge=0.0, le=1.0)
     divergence_level: DivergenceLevel
-    confidence: Optional[float] = Field(default=None, ge=0.0, le=1.0)
-    decision: Optional[PlanAction] = None
+    confidence: float | None = Field(default=None, ge=0.0, le=1.0)
+    decision: PlanAction | None = None
     findings: list[AlignmentFinding] = Field(default_factory=list)
     detail: dict[str, Any] = Field(default_factory=dict)
-    evaluator_version: Optional[str] = None
+    evaluator_version: str | None = None
 
 
 class DecisionOptionDraft(BaseModel):
     title: str
     summary: str
     payload: dict[str, Any]
-    rationale: Optional[str] = None
+    rationale: str | None = None
     impact: dict[str, Any] = Field(default_factory=dict)
-    score: Optional[float] = None
+    score: float | None = None
 
 
 class DecisionRecommendation(BaseModel):
@@ -314,10 +320,10 @@ class DecisionEnvelope(BaseModel):
     decision_id: str
     stage: str
     scope_type: str
-    scope_id: Optional[str] = None
+    scope_id: str | None = None
     question: str
     status: str
-    recommended_option_id: Optional[str] = None
-    selected_option_id: Optional[str] = None
+    recommended_option_id: str | None = None
+    selected_option_id: str | None = None
     context: dict[str, Any] = Field(default_factory=dict)
     options: list[dict[str, Any]] = Field(default_factory=list)

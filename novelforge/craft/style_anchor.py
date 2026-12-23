@@ -4,11 +4,11 @@
 精确情绪匹配 → bigram Jaccard ≥0.5 近似匹配 → 空（fail-fast 不瞎编）。
 注入位置在 dynamic 段（draft/polish prompt），不碰稳定前缀（缓存无损）。
 """
+
 from __future__ import annotations
 
 import json
 import sqlite3
-from typing import Optional
 
 _FUZZY_THRESHOLD = 0.5
 _LIMIT = 2
@@ -16,11 +16,11 @@ _LIMIT = 2
 
 def pick_style_anchors(
     conn: sqlite3.Connection,
-    emotion: Optional[str],
+    emotion: str | None,
     limit: int = _LIMIT,
     *,
-    language: Optional[str] = None,
-    profile_tags: Optional[list[str]] = None,
+    language: str | None = None,
+    profile_tags: list[str] | None = None,
 ) -> list[dict]:
     """Pick licensed anchors inside one language/profile boundary.
 
@@ -47,13 +47,12 @@ def pick_style_anchors(
                 " WHERE enabled=1 ORDER BY created_at DESC"
             ).fetchall()
         except Exception:
-            return []   # 老库无表 → 静默跳过
+            return []  # 老库无表 → 静默跳过
     if not rows:
         return []
 
     requested_tags = {
-        str(tag).strip().casefold() for tag in (profile_tags or [])
-        if str(tag).strip()
+        str(tag).strip().casefold() for tag in (profile_tags or []) if str(tag).strip()
     }
     candidates: list[dict] = []
     for row in rows:
@@ -75,8 +74,7 @@ def pick_style_anchors(
             continue
         if profile_tags is not None:
             anchor_tags = {
-                str(tag).strip().casefold() for tag in item["profile_tags"]
-                if str(tag).strip()
+                str(tag).strip().casefold() for tag in item["profile_tags"] if str(tag).strip()
             }
             # Untagged anchors are general-purpose; tagged anchors must share
             # at least one project tag.
@@ -89,14 +87,19 @@ def pick_style_anchors(
         return exact[:limit]
     # 近似：字符 bigram overlap 系数（交集/较短者——情绪标签多为包含关系，
     # "紧张" vs "紧张刺激" 得 1.0；Jaccard 对短标签太苛刻）
-    scored = [(score, item) for item in candidates
-              if (score := _similarity(emotion, item["emotion"])) >= _FUZZY_THRESHOLD]
+    scored = [
+        (score, item)
+        for item in candidates
+        if (score := _similarity(emotion, item["emotion"])) >= _FUZZY_THRESHOLD
+    ]
     scored.sort(key=lambda x: -x[0])
     return [r for _, r in scored[:limit]]
 
 
 def render_anchor_block(
-    anchors: list[dict], *, language: str = "zh-CN",
+    anchors: list[dict],
+    *,
+    language: str = "zh-CN",
 ) -> str:
     """渲染注入块；空列表返回空串（调用方据此决定是否拼接）。"""
     if not anchors:
@@ -108,22 +111,18 @@ def render_anchor_block(
         ]
         for i, anchor in enumerate(anchors, 1):
             lines.append(
-                f"[Reference {i}] (target emotion: {anchor['emotion']})\n"
-                f"{anchor['content']}"
+                f"[Reference {i}] (target emotion: {anchor['emotion']})\n{anchor['content']}"
             )
     else:
         lines = ["## 文风参考（只学习抽象笔触、节奏与语气，禁止照搬措辞/人名/角色/情节）"]
         for i, anchor in enumerate(anchors, 1):
-            lines.append(
-                f"【参考段 {i}】（情绪：{anchor['emotion']}）\n"
-                f"{anchor['content']}"
-            )
+            lines.append(f"【参考段 {i}】（情绪：{anchor['emotion']}）\n{anchor['content']}")
     return "\n".join(lines)
 
 
 def _bigrams(s: str) -> set[str]:
     s = "".join(s.split())
-    return {s[i:i + 2] for i in range(len(s) - 1)} if len(s) >= 2 else {s}
+    return {s[i : i + 2] for i in range(len(s) - 1)} if len(s) >= 2 else {s}
 
 
 def _similarity(a: str, b: str) -> float:

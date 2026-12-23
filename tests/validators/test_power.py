@@ -1,13 +1,13 @@
 """Unit tests for validate_power_monotonicity.
 3 cases: legal rise, illegal regression, illegal skip.
 """
-import sqlite3
-import pathlib
+
 import pytest
+
 from novelforge.db.connection import connect, init_db_from_conn
-from novelforge.validators.types import Claim, ClaimType, WorldState
-from novelforge.validators.power import validate_power_monotonicity
 from novelforge.ids import new_id
+from novelforge.validators.power import validate_power_monotonicity
+from novelforge.validators.types import Claim, ClaimType, WorldState
 
 
 @pytest.fixture
@@ -39,9 +39,13 @@ def _seed_power(conn, entity_name: str = "叶凡", system: str = "练气体系")
     return ent_id, ranks
 
 
-def _add_power_log(conn, entity_id, system, rank_name, rank_order, chapter, change_type="breakthrough"):
+def _add_power_log(
+    conn, entity_id, system, rank_name, rank_order, chapter, change_type="breakthrough"
+):
     rid = new_id("cpl")
-    rank_id = conn.execute("SELECT id FROM power_ranks WHERE rank_name=?", (rank_name,)).fetchone()[0]
+    rank_id = conn.execute("SELECT id FROM power_ranks WHERE rank_name=?", (rank_name,)).fetchone()[
+        0
+    ]
     conn.execute(
         "INSERT INTO character_power_log(id, entity_id, system_name, rank_id, rank_order, change_chapter, change_type) "
         "VALUES(?,?,?,?,?,?,?)",
@@ -50,7 +54,9 @@ def _add_power_log(conn, entity_id, system, rank_name, rank_order, chapter, chan
     conn.commit()
 
 
-def _make_power_claim(chapter: int, rank_label: str, subject_entity_id: str, direction: str = "up") -> Claim:
+def _make_power_claim(
+    chapter: int, rank_label: str, subject_entity_id: str, direction: str = "up"
+) -> Claim:
     """Create a POWER_LEVEL Claim using the entity_id (not human name) as subject_entity.
 
     validate_power_monotonicity passes subject_entity directly to
@@ -75,7 +81,9 @@ class TestLegalRise:
         _add_power_log(mem_conn, ent_id, "练气体系", "炼气·初期", 101, chapter=1)
 
         world = WorldState(as_of=9, conn=mem_conn)
-        claim = _make_power_claim(chapter=10, rank_label="筑基·初期", subject_entity_id=ent_id, direction="up")
+        claim = _make_power_claim(
+            chapter=10, rank_label="筑基·初期", subject_entity_id=ent_id, direction="up"
+        )
         issues = validate_power_monotonicity([claim], world, mem_conn)
         # 1 big-boundary jump (炼气→筑基) == MAX_JUMP_THRESHOLD → no issue
         assert issues == [], f"Expected no issues but got: {[i.code for i in issues]}"
@@ -91,7 +99,9 @@ class TestIllegalRegression:
 
         world = WorldState(as_of=9, conn=mem_conn)
         # Claim: chapter 10 = 炼气 (lower rank_order) without reason_tag
-        claim = _make_power_claim(chapter=10, rank_label="炼气·初期", subject_entity_id=ent_id, direction="down")
+        claim = _make_power_claim(
+            chapter=10, rank_label="炼气·初期", subject_entity_id=ent_id, direction="down"
+        )
         issues = validate_power_monotonicity([claim], world, mem_conn)
         codes = [i.code for i in issues]
         assert "POWER_REGRESSION" in codes, f"Expected POWER_REGRESSION but got: {codes}"
@@ -101,11 +111,15 @@ class TestIllegalRegression:
         _add_power_log(mem_conn, ent_id, "练气体系", "筑基·初期", 201, chapter=5)
 
         world = WorldState(as_of=9, conn=mem_conn)
-        claim = _make_power_claim(chapter=10, rank_label="炼气·初期", subject_entity_id=ent_id, direction="down")
+        claim = _make_power_claim(
+            chapter=10, rank_label="炼气·初期", subject_entity_id=ent_id, direction="down"
+        )
         claim.payload["reason_tag"] = "injury_drop"  # Legal drop
         issues = validate_power_monotonicity([claim], world, mem_conn)
         codes = [i.code for i in issues]
-        assert "POWER_REGRESSION" not in codes, f"Should not report POWER_REGRESSION for legal drop: {codes}"
+        assert "POWER_REGRESSION" not in codes, (
+            f"Should not report POWER_REGRESSION for legal drop: {codes}"
+        )
 
 
 class TestIllegalSkip:
@@ -117,7 +131,9 @@ class TestIllegalSkip:
 
         world = WorldState(as_of=9, conn=mem_conn)
         # Claim: jump from 炼气(101) to 金丹(301) = 2 big boundaries → skip
-        claim = _make_power_claim(chapter=10, rank_label="金丹·初期", subject_entity_id=ent_id, direction="up")
+        claim = _make_power_claim(
+            chapter=10, rank_label="金丹·初期", subject_entity_id=ent_id, direction="up"
+        )
         issues = validate_power_monotonicity([claim], world, mem_conn)
         codes = [i.code for i in issues]
         assert "POWER_LEVEL_SKIP" in codes, f"Expected POWER_LEVEL_SKIP but got: {codes}"

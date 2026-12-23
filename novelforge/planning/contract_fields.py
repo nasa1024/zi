@@ -15,10 +15,11 @@ the whole plan window.
 - ``witnesses``: non-protagonist characters who must visibly react to a beat
   (usually a payoff beat).
 """
+
 from __future__ import annotations
 
 import re
-from typing import Any, Literal, Optional
+from typing import Any, Literal
 
 Polarity = Literal["+", "-", "±"]
 TurningPoint = Literal["action", "revelation"]
@@ -29,39 +30,99 @@ TURNING_POINT_VALUES: tuple[str, ...] = ("action", "revelation")
 PROMISE_ACTION_VALUES: tuple[str, ...] = ("plant", "remind", "advance", "payoff")
 
 BEAT_TYPES: tuple[str, ...] = (
-    "setup", "turn", "payoff_beat", "tension_point", "aftermath", "hook",
+    "setup",
+    "turn",
+    "payoff_beat",
+    "tension_point",
+    "aftermath",
+    "hook",
 )
 
 _POLARITY_ALIASES = {
-    "+": "+", "positive": "+", "pos": "+", "up": "+", "rise": "+", "gain": "+",
-    "正": "+", "正向": "+", "扬": "+", "升": "+", "爽": "+", "好转": "+",
-    "-": "-", "−": "-", "–": "-", "negative": "-", "neg": "-", "down": "-",
-    "fall": "-", "loss": "-", "负": "-", "负向": "-", "抑": "-", "降": "-",
-    "压": "-", "虐": "-", "恶化": "-",
-    "±": "±", "+/-": "±", "+-": "±", "-/+": "±", "mixed": "±", "ironic": "±",
-    "irony": "±", "bittersweet": "±", "双向": "±", "混合": "±", "得失参半": "±",
+    "+": "+",
+    "positive": "+",
+    "pos": "+",
+    "up": "+",
+    "rise": "+",
+    "gain": "+",
+    "正": "+",
+    "正向": "+",
+    "扬": "+",
+    "升": "+",
+    "爽": "+",
+    "好转": "+",
+    "-": "-",
+    "−": "-",
+    "–": "-",
+    "negative": "-",
+    "neg": "-",
+    "down": "-",
+    "fall": "-",
+    "loss": "-",
+    "负": "-",
+    "负向": "-",
+    "抑": "-",
+    "降": "-",
+    "压": "-",
+    "虐": "-",
+    "恶化": "-",
+    "±": "±",
+    "+/-": "±",
+    "+-": "±",
+    "-/+": "±",
+    "mixed": "±",
+    "ironic": "±",
+    "irony": "±",
+    "bittersweet": "±",
+    "双向": "±",
+    "混合": "±",
+    "得失参半": "±",
     "喜忧参半": "±",
 }
 _TURNING_ALIASES = {
-    "action": "action", "act": "action", "行动": "action", "动作": "action",
-    "选择": "action", "抉择": "action",
-    "revelation": "revelation", "reveal": "revelation", "揭示": "revelation",
-    "揭秘": "revelation", "揭露": "revelation", "发现": "revelation",
+    "action": "action",
+    "act": "action",
+    "行动": "action",
+    "动作": "action",
+    "选择": "action",
+    "抉择": "action",
+    "revelation": "revelation",
+    "reveal": "revelation",
+    "揭示": "revelation",
+    "揭秘": "revelation",
+    "揭露": "revelation",
+    "发现": "revelation",
     "真相": "revelation",
 }
 _PROMISE_ACTION_ALIASES = {
-    "plant": "plant", "埋": "plant", "埋设": "plant", "埋下": "plant", "埋伏笔": "plant",
+    "plant": "plant",
+    "埋": "plant",
+    "埋设": "plant",
+    "埋下": "plant",
+    "埋伏笔": "plant",
     "open": "plant",
-    "remind": "remind", "reminder": "remind", "mention": "remind", "提醒": "remind",
-    "提及": "remind", "呼应": "remind",
-    "advance": "advance", "progress": "advance", "推进": "advance", "加深": "advance",
-    "payoff": "payoff", "pay_off": "payoff", "resolve": "payoff", "close": "payoff",
-    "兑现": "payoff", "回收": "payoff", "揭晓": "payoff",
+    "remind": "remind",
+    "reminder": "remind",
+    "mention": "remind",
+    "提醒": "remind",
+    "提及": "remind",
+    "呼应": "remind",
+    "advance": "advance",
+    "progress": "advance",
+    "推进": "advance",
+    "加深": "advance",
+    "payoff": "payoff",
+    "pay_off": "payoff",
+    "resolve": "payoff",
+    "close": "payoff",
+    "兑现": "payoff",
+    "回收": "payoff",
+    "揭晓": "payoff",
 }
 _SPLIT_RE = re.compile(r"[,，、;；/|]+")
 
 
-def normalize_polarity(raw: Any) -> Optional[str]:
+def normalize_polarity(raw: Any) -> str | None:
     if raw is None:
         return None
     key = str(raw).strip().lower()
@@ -70,7 +131,7 @@ def normalize_polarity(raw: Any) -> Optional[str]:
     return _POLARITY_ALIASES.get(key)
 
 
-def normalize_turning_point(raw: Any) -> Optional[str]:
+def normalize_turning_point(raw: Any) -> str | None:
     if raw is None:
         return None
     key = str(raw).strip().lower()
@@ -79,7 +140,7 @@ def normalize_turning_point(raw: Any) -> Optional[str]:
     return _TURNING_ALIASES.get(key)
 
 
-def normalize_promise_action_kind(raw: Any) -> Optional[str]:
+def normalize_promise_action_kind(raw: Any) -> str | None:
     if raw is None:
         return None
     return _PROMISE_ACTION_ALIASES.get(str(raw).strip().lower())
@@ -99,9 +160,14 @@ def normalize_promise_actions(raw: Any) -> list[dict[str, Any]]:
         if action is None or (promise_id is None and label is None):
             continue
         note = str(item.get("note") or "").strip()[:300] or None
-        out.append({
-            "promise_id": promise_id, "label": label, "action": action, "note": note,
-        })
+        out.append(
+            {
+                "promise_id": promise_id,
+                "label": label,
+                "action": action,
+                "note": note,
+            }
+        )
     return out
 
 

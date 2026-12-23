@@ -22,6 +22,7 @@
   hybrid 模式保持旧行为：转 human_gate 后继续连写（status='degraded'）。
 - paused 会话可经 /resume 从断点恢复（恢复后以 human_gate 续写）。
 """
+
 from __future__ import annotations
 
 import datetime
@@ -30,7 +31,6 @@ import queue as _queue
 import threading
 import time
 from dataclasses import dataclass, field
-from typing import Optional
 
 from ..craft.quality_gate import evaluate_quality
 from ..ids import new_id
@@ -46,18 +46,18 @@ class AutopilotSession:
     from_chapter: int
     to_chapter: int
     current_chapter: int
-    status: str          # running / degraded / paused / circuit_broken / completed / error / canceled
-    policy_mode: str     # auto_promote / hybrid / human_gate
+    status: str  # running / degraded / paused / circuit_broken / completed / error / canceled
+    policy_mode: str  # auto_promote / hybrid / human_gate
     chapters_done: int = 0
     budget_tokens_total: int = 0
     budget_usd_total: float = 0.0
     consecutive_hard_issues: int = 0
-    last_error: Optional[str] = None
+    last_error: str | None = None
     started_at: str = ""
-    finished_at: Optional[str] = None
+    finished_at: str | None = None
     # 会话级预算封顶（None = 不限）
-    budget_session_max_tokens: Optional[int] = None
-    budget_session_max_usd: Optional[float] = None
+    budget_session_max_tokens: int | None = None
+    budget_session_max_usd: float | None = None
     # 内部控制标志（不序列化）
     _degrade_requested: bool = field(default=False, repr=False)
     _cancel_requested: bool = field(default=False, repr=False)
@@ -114,13 +114,13 @@ class AutopilotManager:
 
     # ── 事件订阅（M8 SSE）─────────────────────────────────────────────────────
 
-    def subscribe(self, session_id: str) -> "_queue.Queue":
+    def subscribe(self, session_id: str) -> _queue.Queue:
         q: _queue.Queue = _queue.Queue(maxsize=256)
         with self._sub_lock:
             self._subscribers.setdefault(session_id, []).append(q)
         return q
 
-    def unsubscribe(self, session_id: str, q: "_queue.Queue") -> None:
+    def unsubscribe(self, session_id: str, q: _queue.Queue) -> None:
         with self._sub_lock:
             subs = self._subscribers.get(session_id)
             if subs and q in subs:
@@ -139,14 +139,19 @@ class AutopilotManager:
                 pass
 
     def _emit_session(self, session: AutopilotSession, reason: str) -> None:
-        self._emit(session, {"event": "session", "reason": reason,
-                             "session": _session_snapshot(session)})
+        self._emit(
+            session, {"event": "session", "reason": reason, "session": _session_snapshot(session)}
+        )
 
     # ── 公开 API ──────────────────────────────────────────────────────────────
 
     def start(
-        self, req, registry, api_key: Optional[str] = None,
-        *, resumed_from: Optional[str] = None,
+        self,
+        req,
+        registry,
+        api_key: str | None = None,
+        *,
+        resumed_from: str | None = None,
     ) -> AutopilotSession:
         sid = new_id("aps")
         session = AutopilotSession(
@@ -173,7 +178,7 @@ class AutopilotManager:
         thread.start()
         return session
 
-    def get(self, session_id: str) -> Optional[AutopilotSession]:
+    def get(self, session_id: str) -> AutopilotSession | None:
         return self._sessions.get(session_id)
 
     def list_for_project(self, project_id: str) -> list[AutopilotSession]:
@@ -249,25 +254,27 @@ class AutopilotManager:
                     conn.commit()
                 except Exception:
                     pass
-            out.append(AutopilotSession(
-                session_id=sid,
-                project_id=r["project_id"],
-                from_chapter=r["from_chapter"],
-                to_chapter=r["to_chapter"],
-                current_chapter=r["current_chapter"],
-                status=status,
-                policy_mode=r["policy_mode"],
-                chapters_done=r["chapters_done"],
-                budget_tokens_total=r["budget_tokens_total"],
-                budget_usd_total=r["budget_usd_total"],
-                consecutive_hard_issues=r["consecutive_hard_issues"],
-                last_error=r["last_error"],
-                started_at=r["started_at"],
-                finished_at=r["finished_at"],
-            ))
+            out.append(
+                AutopilotSession(
+                    session_id=sid,
+                    project_id=r["project_id"],
+                    from_chapter=r["from_chapter"],
+                    to_chapter=r["to_chapter"],
+                    current_chapter=r["current_chapter"],
+                    status=status,
+                    policy_mode=r["policy_mode"],
+                    chapters_done=r["chapters_done"],
+                    budget_tokens_total=r["budget_tokens_total"],
+                    budget_usd_total=r["budget_usd_total"],
+                    consecutive_hard_issues=r["consecutive_hard_issues"],
+                    last_error=r["last_error"],
+                    started_at=r["started_at"],
+                    finished_at=r["finished_at"],
+                )
+            )
         return out
 
-    def get_db_session_req(self, session_id: str, conn) -> Optional[dict]:
+    def get_db_session_req(self, session_id: str, conn) -> dict | None:
         """读取持久化行的启动参数（resume 用）。返回 None = 行不存在。"""
         try:
             row = conn.execute(
@@ -290,22 +297,30 @@ class AutopilotManager:
             "status": row["status"],
         }
 
-    def _db_insert(self, session: AutopilotSession, req, registry,
-                   *, resumed_from: Optional[str] = None) -> None:
+    def _db_insert(
+        self, session: AutopilotSession, req, registry, *, resumed_from: str | None = None
+    ) -> None:
         try:
-            req_json = json.dumps({
-                "chapter_goals": getattr(req, "chapter_goals", {}) or {},
-                "mode": session.policy_mode,
-                "budget_max_tokens_per_chapter": getattr(req, "budget_max_tokens_per_chapter", None),
-                "budget_max_usd_per_chapter": getattr(req, "budget_max_usd_per_chapter", None),
-                "budget_session_max_tokens": session.budget_session_max_tokens,
-                "budget_session_max_usd": session.budget_session_max_usd,
-                "auto_degrade_after_consecutive_issues": getattr(req, "auto_degrade_after_consecutive_issues", 2),
-                "pause_on_degrade": getattr(req, "pause_on_degrade", True),
-                "quality_check": getattr(req, "quality_check", False),
-                "n_candidates": getattr(req, "n_candidates", 1),
-                "batch_size": getattr(req, "batch_size", None),
-            }, ensure_ascii=False)
+            req_json = json.dumps(
+                {
+                    "chapter_goals": getattr(req, "chapter_goals", {}) or {},
+                    "mode": session.policy_mode,
+                    "budget_max_tokens_per_chapter": getattr(
+                        req, "budget_max_tokens_per_chapter", None
+                    ),
+                    "budget_max_usd_per_chapter": getattr(req, "budget_max_usd_per_chapter", None),
+                    "budget_session_max_tokens": session.budget_session_max_tokens,
+                    "budget_session_max_usd": session.budget_session_max_usd,
+                    "auto_degrade_after_consecutive_issues": getattr(
+                        req, "auto_degrade_after_consecutive_issues", 2
+                    ),
+                    "pause_on_degrade": getattr(req, "pause_on_degrade", True),
+                    "quality_check": getattr(req, "quality_check", False),
+                    "n_candidates": getattr(req, "n_candidates", 1),
+                    "batch_size": getattr(req, "batch_size", None),
+                },
+                ensure_ascii=False,
+            )
             conn = registry.open_conn(session.project_id)
             try:
                 conn.execute(
@@ -313,9 +328,18 @@ class AutopilotManager:
                     "(session_id, project_id, from_chapter, to_chapter, current_chapter,"
                     " status, policy_mode, req_json, resumed_from, started_at, heartbeat_at)"
                     " VALUES(?,?,?,?,?,?,?,?,?,?,datetime('now'))",
-                    (session.session_id, session.project_id, session.from_chapter,
-                     session.to_chapter, session.current_chapter, session.status,
-                     session.policy_mode, req_json, resumed_from, session.started_at),
+                    (
+                        session.session_id,
+                        session.project_id,
+                        session.from_chapter,
+                        session.to_chapter,
+                        session.current_chapter,
+                        session.status,
+                        session.policy_mode,
+                        req_json,
+                        resumed_from,
+                        session.started_at,
+                    ),
                 )
                 conn.commit()
             finally:
@@ -334,11 +358,18 @@ class AutopilotManager:
                     " consecutive_hard_issues=?, last_error=?, finished_at=?,"
                     " heartbeat_at=datetime('now')"
                     " WHERE session_id=?",
-                    (session.current_chapter, session.status, session.policy_mode,
-                     session.chapters_done, session.budget_tokens_total,
-                     round(session.budget_usd_total, 6),
-                     session.consecutive_hard_issues, session.last_error,
-                     session.finished_at, session.session_id),
+                    (
+                        session.current_chapter,
+                        session.status,
+                        session.policy_mode,
+                        session.chapters_done,
+                        session.budget_tokens_total,
+                        round(session.budget_usd_total, 6),
+                        session.consecutive_hard_issues,
+                        session.last_error,
+                        session.finished_at,
+                        session.session_id,
+                    ),
                 )
                 conn.commit()
             finally:
@@ -348,7 +379,7 @@ class AutopilotManager:
 
     # ── 内部循环 ──────────────────────────────────────────────────────────────
 
-    def _run_loop(self, session: AutopilotSession, req, registry, api_key: Optional[str]):
+    def _run_loop(self, session: AutopilotSession, req, registry, api_key: str | None):
         from ..control_plane.llm.runtime import build_configured_gateway
         from ..control_plane.orchestrator import Orchestrator
         from ..control_plane.skill_registry import SkillRegistry
@@ -380,23 +411,34 @@ class AutopilotManager:
                 register_default_skills(reg)
                 orch = Orchestrator(gw, reg, cfg)
 
-                chapter_goal = req.chapter_goals.get(str(chapter)) or req.chapter_goals.get(chapter) or ""
+                chapter_goal = (
+                    req.chapter_goals.get(str(chapter)) or req.chapter_goals.get(chapter) or ""
+                )
                 if not chapter_goal:
                     # 未显式指定目标 → 按章节卡/上一章钩子/卷大纲/到期伏笔/已计划节拍自动拼装
                     try:
                         from .chapter_suggest import assemble_chapter_goal
+
                         chapter_goal, _ = assemble_chapter_goal(conn, chapter)
                     except Exception:
                         chapter_goal = ""
 
                 # M8 SSE：章内 stage 级进度实时广播（与单章 SSE 同构）
                 def _on_stage(stage, status, detail, _ch=chapter):
-                    self._emit(session, {"event": "stage", "chapter": _ch,
-                                         "stage": stage, "status": status,
-                                         "detail": detail})
+                    self._emit(
+                        session,
+                        {
+                            "event": "stage",
+                            "chapter": _ch,
+                            "stage": stage,
+                            "status": status,
+                            "detail": detail,
+                        },
+                    )
 
-                outcome = orch.generate_chapter(chapter, conn, chapter_goal=chapter_goal,
-                                                progress_cb=_on_stage)
+                outcome = orch.generate_chapter(
+                    chapter, conn, chapter_goal=chapter_goal, progress_cb=_on_stage
+                )
 
                 with self._lock:
                     if self._account_chapter(session, req, registry, cfg, chapter, outcome):
@@ -404,6 +446,7 @@ class AutopilotManager:
 
             except Exception as exc:
                 from ..control_plane.budget import CircuitTripped
+
                 with self._lock:
                     if isinstance(exc, CircuitTripped):
                         session.status = "circuit_broken"
@@ -432,7 +475,7 @@ class AutopilotManager:
         self._emit_session(session, "finished")
         self._emit(session, None)
 
-    def _gate_before_chapter(self, session: AutopilotSession, registry) -> Optional[str]:
+    def _gate_before_chapter(self, session: AutopilotSession, registry) -> str | None:
         """每章开始前（调用方持有 _lock）：取消 / 降级 / 会话预算检查。
 
         返回 ``"stop"``（已写终态并广播，调用方直接 return）、``"break"``（会话已非
@@ -454,8 +497,10 @@ class AutopilotManager:
         elif session.status not in ("running", "degraded"):
             return "break"
         # 检查会话级预算封顶（E4 跨章累计）
-        if (session.budget_session_max_tokens and
-                session.budget_tokens_total >= session.budget_session_max_tokens):
+        if (
+            session.budget_session_max_tokens
+            and session.budget_tokens_total >= session.budget_session_max_tokens
+        ):
             session.status = "circuit_broken"
             session.last_error = "session token budget exceeded"
             session.finished_at = datetime.datetime.now(datetime.UTC).isoformat()
@@ -463,8 +508,10 @@ class AutopilotManager:
             self._emit_session(session, "circuit_broken")
             self._emit(session, None)
             return "stop"
-        if (session.budget_session_max_usd and
-                session.budget_usd_total >= session.budget_session_max_usd):
+        if (
+            session.budget_session_max_usd
+            and session.budget_usd_total >= session.budget_session_max_usd
+        ):
             session.status = "circuit_broken"
             session.last_error = "session USD budget exceeded"
             session.finished_at = datetime.datetime.now(datetime.UTC).isoformat()
@@ -474,13 +521,15 @@ class AutopilotManager:
             return "stop"
         return None
 
-    def _chapter_cfg(self, session: AutopilotSession, req, registry, conn, api_key: Optional[str]):
+    def _chapter_cfg(self, session: AutopilotSession, req, registry, conn, api_key: str | None):
         """逐章配置（手工构建，不经 build_project_config；与旧循环逐项一致）。"""
         from ..config import NovelForgeConfig
 
         cfg = NovelForgeConfig(
             project_id=session.project_id,
-            db_path=registry.get(session.project_id).db_path if registry.get(session.project_id) else "novel.db",
+            db_path=registry.get(session.project_id).db_path
+            if registry.get(session.project_id)
+            else "novel.db",
         )
         cfg.governance.mode = session.policy_mode
         if req.budget_max_tokens_per_chapter:
@@ -494,14 +543,24 @@ class AutopilotManager:
             cfg.candidates.n_candidates = max(1, min(3, _n_cands))
         from ..config import apply_project_memory_settings, apply_runtime_env
         from ..control_plane.llm.runtime import apply_provider_env
+
         apply_project_memory_settings(cfg, conn)
-        apply_runtime_env(cfg)   # env 覆盖项目记忆设置（运维优先级最高）
+        apply_runtime_env(cfg)  # env 覆盖项目记忆设置（运维优先级最高）
         # 与 build_project_config 同序：provider 端点不得充当 embedding 回退端点
         apply_provider_env(cfg, api_key=api_key)
         return cfg
 
-    def _account_chapter(self, session: AutopilotSession, req, registry, cfg,
-                         chapter: int, outcome, *, batch: bool = False) -> bool:
+    def _account_chapter(
+        self,
+        session: AutopilotSession,
+        req,
+        registry,
+        cfg,
+        chapter: int,
+        outcome,
+        *,
+        batch: bool = False,
+    ) -> bool:
         """每章完成后的会话记账与降级判定（调用方持有 _lock）。返回 True = 已暂停挂机
         （终态已写入并广播），调用方必须立即结束循环。
 
@@ -525,8 +584,12 @@ class AutopilotManager:
         hard_issues = [i for i in (outcome.issues or []) if i.get("severity") == "block"]
         # M5-⑦：质量分低于阈值视同一次 hard issue，连续低分同样触发降级
         q_score = getattr(outcome, "quality_score", None)
-        low_quality = cfg.quality.enabled and evaluate_quality(  # v22/F4 分维度门控
-            q_score, getattr(outcome, "quality_dimensions", None), cfg.quality).low
+        low_quality = (
+            cfg.quality.enabled
+            and evaluate_quality(  # v22/F4 分维度门控
+                q_score, getattr(outcome, "quality_dimensions", None), cfg.quality
+            ).low
+        )
         # P1#11：结算降级计入连续问题——连续失败自然转人审
         degraded = getattr(outcome, "state_degraded", False)
         auto_degraded_now = False
@@ -539,9 +602,8 @@ class AutopilotManager:
                     session.status = "degraded"
                 # P0#1：auto_promote（无干预连写）连续失败 → 暂停挂机，
                 # 抛降级预警交回作者；hybrid 保持旧行为（human_gate 续写）
-                auto_degraded_now = (
-                    prev_mode == "auto_promote"
-                    and getattr(req, "pause_on_degrade", True)
+                auto_degraded_now = prev_mode == "auto_promote" and getattr(
+                    req, "pause_on_degrade", True
                 )
         else:
             session.consecutive_hard_issues = 0
@@ -554,12 +616,16 @@ class AutopilotManager:
             )
             session.finished_at = datetime.datetime.now(datetime.UTC).isoformat()
             self._db_update(session, registry)
-            self._emit(session, {
-                "event": "session", "reason": "degrade_alert",
-                "chapter": chapter,
-                "consecutive_hard_issues": session.consecutive_hard_issues,
-                "session": _session_snapshot(session),
-            })
+            self._emit(
+                session,
+                {
+                    "event": "session",
+                    "reason": "degrade_alert",
+                    "chapter": chapter,
+                    "consecutive_hard_issues": session.consecutive_hard_issues,
+                    "session": _session_snapshot(session),
+                },
+            )
             self._emit(session, None)
             return True
         self._db_update(session, registry)  # 每章一次写穿（天然 checkpoint）
@@ -568,8 +634,9 @@ class AutopilotManager:
 
     # ── v22/F6 多章连写 ────────────────────────────────────────────────────────
 
-    def _batch_window_size(self, session: AutopilotSession, req, registry,
-                           api_key: Optional[str]) -> int:
+    def _batch_window_size(
+        self, session: AutopilotSession, req, registry, api_key: str | None
+    ) -> int:
         """探测连写容量：返回单次连写章数（≥ 门槛），0 = 走旧逐章循环。
 
         ``batch_size=1`` 显式要求逐章；gateway 不可构建/不可探测（测试里
@@ -590,7 +657,9 @@ class AutopilotManager:
             if gateway is None:
                 return 0
             capacity = batch_capacity(
-                gateway, cfg, get_project_writing_profile(conn, chapter=session.from_chapter),
+                gateway,
+                cfg,
+                get_project_writing_profile(conn, chapter=session.from_chapter),
             )
             if requested:
                 capacity = min(capacity, int(requested))
@@ -604,8 +673,9 @@ class AutopilotManager:
                 except Exception:
                     pass
 
-    def _run_batch_loop(self, session: AutopilotSession, req, registry,
-                        api_key: Optional[str], batch_size: int) -> bool:
+    def _run_batch_loop(
+        self, session: AutopilotSession, req, registry, api_key: str | None, batch_size: int
+    ) -> bool:
         """多章连写窗口（run_batch）。逐章记账/降级复用 ``_account_chapter``；
         取消/降级/预算在每章与每次连写调用前检查。返回 True = 终态已广播。"""
         from ..control_plane.batch import run_batch
@@ -626,7 +696,9 @@ class AutopilotManager:
                 cfg = self._chapter_cfg(session, req, registry, conn, api_key)
                 scale = max(1, int(budget_scale or 1))
                 if scale > 1:
-                    cfg.budget.max_tokens_per_chapter = int(cfg.budget.max_tokens_per_chapter * scale)
+                    cfg.budget.max_tokens_per_chapter = int(
+                        cfg.budget.max_tokens_per_chapter * scale
+                    )
                     cfg.budget.max_usd_per_chapter = float(cfg.budget.max_usd_per_chapter * scale)
                 reg = SkillRegistry()
                 register_default_skills(reg)
@@ -645,8 +717,9 @@ class AutopilotManager:
 
             def chapter_cb(chapter: int, chapter_outcome) -> None:
                 with self._lock:
-                    if self._account_chapter(session, req, registry, acct_cfg,
-                                             chapter, chapter_outcome, batch=True):
+                    if self._account_chapter(
+                        session, req, registry, acct_cfg, chapter, chapter_outcome, batch=True
+                    ):
                         state["terminal"] = True
 
             def progress_cb(event: dict) -> None:
@@ -658,8 +731,13 @@ class AutopilotManager:
                         session.budget_usd_total += float(event.get("usd") or 0.0)
                         session._touch()
                         self._db_update(session, registry)
-                if kind in ("stage", "batch_start", "batch_draft", "batch_discarded",
-                            "batch_regenerate"):
+                if kind in (
+                    "stage",
+                    "batch_start",
+                    "batch_draft",
+                    "batch_discarded",
+                    "batch_regenerate",
+                ):
                     self._emit(session, event)
 
             outcome = run_batch(
@@ -676,6 +754,7 @@ class AutopilotManager:
             )
         except Exception as exc:
             from ..control_plane.budget import CircuitTripped
+
             if state["terminal"]:
                 return True
             with self._lock:
@@ -706,7 +785,7 @@ class AutopilotManager:
 
 
 # 全局单例（与 deps._registry 模式一致）
-_manager: Optional[AutopilotManager] = None
+_manager: AutopilotManager | None = None
 _manager_lock = threading.Lock()
 
 

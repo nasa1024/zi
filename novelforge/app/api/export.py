@@ -9,6 +9,7 @@ GET /v1/{project_id}/export
 
 只读端点：绝不修改 draft_index、facts 或 fact_candidates。
 """
+
 from __future__ import annotations
 
 import re
@@ -18,9 +19,9 @@ from urllib.parse import quote
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import Response
 
-from ..deps import ProjectRegistry, get_registry
 from ...db.l0 import resolve_draft_path
 from ...memory.bible_render import render_bible
+from ..deps import ProjectRegistry, get_registry
 
 router = APIRouter(tags=["export"])
 
@@ -67,7 +68,7 @@ def build_content_disposition(
     ascii_filename = f"{ascii_stem[:60]}{suffix}.{fmt}"
 
     encoded_utf8 = quote(utf8_filename, safe="")
-    return f'attachment; filename="{ascii_filename}"; filename*=UTF-8\'\'{encoded_utf8}'
+    return f"attachment; filename=\"{ascii_filename}\"; filename*=UTF-8''{encoded_utf8}"
 
 
 def _markdown_bible_to_txt(bible_md: str) -> str:
@@ -140,11 +141,13 @@ def _load_latest_chapters(
             text = draft_path.read_text(encoding="utf-8")
         except (OSError, ValueError):
             continue
-        chapters.append({
-            "chapter": int(row["chapter"]),
-            "title": row["title"],
-            "text": text.strip(),
-        })
+        chapters.append(
+            {
+                "chapter": int(row["chapter"]),
+                "title": row["title"],
+                "text": text.strip(),
+            }
+        )
     return chapters
 
 

@@ -12,21 +12,25 @@
 
 与 ContinuityCheckSkill 并行运行（Orchestrator 负责调度）。
 """
+
 from __future__ import annotations
 
 import json
+from collections.abc import Mapping
 from dataclasses import dataclass
-from typing import Any, Mapping
+from typing import Any
 
+from ..control_plane.llm.tiers import ModelTier
 from ..control_plane.skill_base import DoDOutcome, SkillContext, SkillResult
 from ..control_plane.skill_contract import (
-    DoDCheck, IOSpec, SkillContract, SkillTrigger,
+    DoDCheck,
+    IOSpec,
+    SkillContract,
+    SkillTrigger,
 )
-from ..control_plane.llm.tiers import ModelTier
-from ..craft.payoff_binding import check_payoff_binding
 from ..craft.language_quality import check_english_quality
+from ..craft.payoff_binding import check_payoff_binding
 from ..craft.voice import check_voice_distinctness
-
 
 _CONTRACT = SkillContract(
     name="craft_check",
@@ -52,7 +56,7 @@ _CONTRACT = SkillContract(
 @dataclass
 class CraftIssue:
     check: str
-    severity: str   # "block" | "warn"
+    severity: str  # "block" | "warn"
     detail: str
     span: str = ""
     fix: str = ""
@@ -71,8 +75,9 @@ class CraftCheckSkill:
         draft_text: str = ctx.workspace.get("draft_text", "")
         beats: list[dict] = ctx.workspace.get("beats", [])
         proposals: list[dict] = ctx.workspace.get("proposals", [])
-        entities: list[dict] = (ctx.workspace.get("recall_pack") and
-                                 ctx.workspace["recall_pack"].entities) or []
+        entities: list[dict] = (
+            ctx.workspace.get("recall_pack") and ctx.workspace["recall_pack"].entities
+        ) or []
         writing_profile = _writing_profile(ctx)
         content_language = str(
             writing_profile.get("content_language") or writing_profile.get("language") or ""
@@ -98,11 +103,18 @@ class CraftCheckSkill:
 
         # ④ dialogue：对话区分度
         for vi in check_voice_distinctness(
-            draft_text, entities, language=content_language if english else None,
+            draft_text,
+            entities,
+            language=content_language if english else None,
         ):
-            issues.append(CraftIssue(
-                check="dialogue", severity=vi.severity, detail=vi.detail, span=vi.span,
-            ))
+            issues.append(
+                CraftIssue(
+                    check="dialogue",
+                    severity=vi.severity,
+                    detail=vi.detail,
+                    span=vi.span,
+                )
+            )
 
         # ⑤ payoff：爽点兑现强制
         if not english or bool(quality_rules.get("requires_payoff_event")):
@@ -111,7 +123,9 @@ class CraftCheckSkill:
 
         # ⑥ flat_character（LLM soft check）
         issues += _check_flat_character_llm(
-            draft_text, ctx, language=content_language if english else None,
+            draft_text,
+            ctx,
+            language=content_language if english else None,
         )
 
         # ⑦ beat_contract：beats 条数与 beat_type 合规
@@ -123,31 +137,45 @@ class CraftCheckSkill:
 
         # ⑨ 英文 profile 确定性质量：每条 finding 都携带原文 evidence。
         if english:
-            issues.extend(_english_findings_as_issues(
-                check_english_quality(draft_text, writing_profile)
-            ))
+            issues.extend(
+                _english_findings_as_issues(check_english_quality(draft_text, writing_profile))
+            )
 
         # ⑩ v22 特性扩展检查（承诺账本 / 天降外挂 / 极性序列 / 爽点反应），
         # 见 craft/extensions.py：各自隔离、只读、默认 warn。
         from ..craft.extensions import run_craft_checks
+
         for raw in run_craft_checks(ctx):
-            issues.append(CraftIssue(
-                check=raw["check"], severity=raw["severity"], detail=raw["detail"],
-                span=raw["span"], fix=raw["fix"], repair_scope=raw["repair_scope"],
-                category=raw["category"], advisory=True,
-            ))
+            issues.append(
+                CraftIssue(
+                    check=raw["check"],
+                    severity=raw["severity"],
+                    detail=raw["detail"],
+                    span=raw["span"],
+                    fix=raw["fix"],
+                    repair_scope=raw["repair_scope"],
+                    category=raw["category"],
+                    advisory=True,
+                )
+            )
 
         ctx.workspace["craft_issues"] = [_issue_dict(i) for i in issues]
         blocks = [i for i in issues if i.severity == "block"]
 
         dod = [
-            DoDOutcome("no_fake_payoff",
-                       passed=not any(i.check == "payoff" for i in blocks),
-                       detail=f"payoff blocks={sum(1 for i in blocks if i.check=='payoff')}"),
-            DoDOutcome("has_hook",
-                       passed=not any(i.check == "hook" and i.severity == "block" for i in issues)),
-            DoDOutcome("has_value_shift",
-                       passed=not any(i.check == "value_shift" and i.severity == "block" for i in issues)),
+            DoDOutcome(
+                "no_fake_payoff",
+                passed=not any(i.check == "payoff" for i in blocks),
+                detail=f"payoff blocks={sum(1 for i in blocks if i.check == 'payoff')}",
+            ),
+            DoDOutcome(
+                "has_hook",
+                passed=not any(i.check == "hook" and i.severity == "block" for i in issues),
+            ),
+            DoDOutcome(
+                "has_value_shift",
+                passed=not any(i.check == "value_shift" and i.severity == "block" for i in issues),
+            ),
         ]
 
         return SkillResult(
@@ -160,13 +188,19 @@ class CraftCheckSkill:
 
 # ── 确定性检查 ────────────────────────────────────────────────────────────────
 
+
 def _check_value_shift(beats: list[dict]) -> list[CraftIssue]:
     if not beats:
         return []
     has_shift = any(b.get("value_axis") for b in beats)
     if not has_shift:
-        return [CraftIssue(check="value_shift", severity="block",
-                           detail="所有 beats 的 value_axis 均为空，本章缺乏价值轴变化")]
+        return [
+            CraftIssue(
+                check="value_shift",
+                severity="block",
+                detail="所有 beats 的 value_axis 均为空，本章缺乏价值轴变化",
+            )
+        ]
     return []
 
 
@@ -175,8 +209,13 @@ def _check_hook(beats: list[dict]) -> list[CraftIssue]:
         return []
     last = beats[-1]
     if last.get("beat_type") != "hook":
-        return [CraftIssue(check="hook", severity="block",
-                           detail=f"末尾 beat 类型为 {last.get('beat_type')!r}，应为 hook")]
+        return [
+            CraftIssue(
+                check="hook",
+                severity="block",
+                detail=f"末尾 beat 类型为 {last.get('beat_type')!r}，应为 hook",
+            )
+        ]
     # 检测重复钩子（与上上章相同摘要）
     return []
 
@@ -188,25 +227,39 @@ def _check_pacing(beats: list[dict], pacing_state) -> list[CraftIssue]:
     if pacing_state.needs_cooldown:
         high_count = sum(1 for b in beats if b.get("beat_type") in ("tension_point", "payoff_beat"))
         if high_count >= 2:
-            issues.append(CraftIssue(
-                check="pacing", severity="warn",
-                detail="节奏提示：recent_high_streak 已达上限，建议本章减少高张力 beats 以防读者麻木",
-            ))
+            issues.append(
+                CraftIssue(
+                    check="pacing",
+                    severity="warn",
+                    detail="节奏提示：recent_high_streak 已达上限，建议本章减少高张力 beats 以防读者麻木",
+                )
+            )
     return issues
 
 
 def _check_beat_contract(beats: list[dict]) -> list[CraftIssue]:
     issues = []
     if len(beats) < 2:
-        issues.append(CraftIssue(check="beat_contract", severity="block",
-                                  detail=f"beats 数量={len(beats)}，至少需要 2 条"))
+        issues.append(
+            CraftIssue(
+                check="beat_contract",
+                severity="block",
+                detail=f"beats 数量={len(beats)}，至少需要 2 条",
+            )
+        )
     from ..planning.contract_fields import BEAT_TYPES
+
     valid_types = set(BEAT_TYPES)
     for i, b in enumerate(beats):
         bt = b.get("beat_type")
         if bt not in valid_types:
-            issues.append(CraftIssue(check="beat_contract", severity="block",
-                                      detail=f"beats[{i}].beat_type={bt!r} 不在合法集合 {valid_types}"))
+            issues.append(
+                CraftIssue(
+                    check="beat_contract",
+                    severity="block",
+                    detail=f"beats[{i}].beat_type={bt!r} 不在合法集合 {valid_types}",
+                )
+            )
     return issues
 
 
@@ -220,21 +273,25 @@ def _check_hook_repeat(conn, chapter: int) -> list[CraftIssue]:
         return []
     try:
         rows = conn.execute(
-            "SELECT chapter, hook_type FROM chapter_cards"
-            " WHERE chapter IN (?, ?)", (chapter - 1, chapter),
+            "SELECT chapter, hook_type FROM chapter_cards WHERE chapter IN (?, ?)",
+            (chapter - 1, chapter),
         ).fetchall()
     except Exception:
-        return []   # 老库无该列 → 跳过
+        return []  # 老库无该列 → 跳过
     by_ch = {r["chapter"]: r["hook_type"] for r in rows}
     cur, prev = by_ch.get(chapter), by_ch.get(chapter - 1)
     if not cur or not prev or "other" in (cur, prev) or cur != prev:
         return []
     from ..craft.hooks import hook_label
-    return [CraftIssue(
-        check="hook_repeat", severity="warn",
-        detail=f"连续两章使用同型章尾钩子（{hook_label(cur)}式，第{chapter-1}→{chapter}章），"
-               f"建议本章换型防读者疲劳",
-    )]
+
+    return [
+        CraftIssue(
+            check="hook_repeat",
+            severity="warn",
+            detail=f"连续两章使用同型章尾钩子（{hook_label(cur)}式，第{chapter - 1}→{chapter}章），"
+            f"建议本章换型防读者疲劳",
+        )
+    ]
 
 
 # ── LLM 软检查 ────────────────────────────────────────────────────────────────
@@ -266,6 +323,7 @@ def _check_flat_character_llm(
         return []
     try:
         from ..control_plane.llm.provider import CacheHint, Message
+
         model_id = ctx.llm.model_for(ModelTier.MID)
         caps = ctx.llm._provider.capabilities(model_id)
         max_out = min(caps.max_tokens_out, 1536)  # 思考型模型推理计入预算，512 会截断 JSON
@@ -275,8 +333,9 @@ def _check_flat_character_llm(
         resp = ctx.llm.generate(
             ModelTier.MID,
             [Message(role="user", content=prefix + draft_text[:2000])],
-            system=(_FLAT_SYSTEM_EN if str(language or "").lower().startswith("en")
-                    else _FLAT_SYSTEM),
+            system=(
+                _FLAT_SYSTEM_EN if str(language or "").lower().startswith("en") else _FLAT_SYSTEM
+            ),
             max_tokens=max_out,
             cache_hint=CacheHint(user_prefix_chars=len(stable)) if stable else None,
         )
@@ -284,11 +343,17 @@ def _check_flat_character_llm(
         if raw.startswith("["):
             # P1#8：证据强制 + 宽容解析（无 evidence 的 finding 整条丢弃）
             from ..craft.findings import normalize_findings
+
             parsed = normalize_findings(json.loads(raw), draft_text, "craft_llm")
             return [
-                CraftIssue(check="flat_character", severity=p["severity"],
-                           detail=p["issue"], span=p["evidence"], fix=p["fix"],
-                           repair_scope=p["repair_scope"])
+                CraftIssue(
+                    check="flat_character",
+                    severity=p["severity"],
+                    detail=p["issue"],
+                    span=p["evidence"],
+                    fix=p["fix"],
+                    repair_scope=p["repair_scope"],
+                )
                 for p in parsed
             ]
     except Exception:
@@ -297,12 +362,20 @@ def _check_flat_character_llm(
 
 
 def _issue_dict(i: CraftIssue) -> dict:
-    return {"check": i.check, "severity": i.severity, "detail": i.detail, "span": i.span,
-            # P1#8 findings 字段（旧字段保留，只增不删）
-            "category": i.category or f"craft.{i.check}",
-            "issue": i.detail, "evidence": i.span,
-            "fix": i.fix, "repair_scope": i.repair_scope, "source": i.source,
-            "advisory": i.advisory}
+    return {
+        "check": i.check,
+        "severity": i.severity,
+        "detail": i.detail,
+        "span": i.span,
+        # P1#8 findings 字段（旧字段保留，只增不删）
+        "category": i.category or f"craft.{i.check}",
+        "issue": i.detail,
+        "evidence": i.span,
+        "fix": i.fix,
+        "repair_scope": i.repair_scope,
+        "source": i.source,
+        "advisory": i.advisory,
+    }
 
 
 def _writing_profile(ctx: SkillContext) -> Mapping[str, Any]:
@@ -312,6 +385,7 @@ def _writing_profile(ctx: SkillContext) -> Mapping[str, Any]:
     if ctx.conn is None:
         return {}
     from ..writing_profiles import get_project_writing_profile
+
     return get_project_writing_profile(ctx.conn, chapter=ctx.target_chapter)
 
 

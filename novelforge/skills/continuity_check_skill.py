@@ -3,19 +3,23 @@
 复用已有确定性 validator（validators/ 包），附加 LLM 软检查。
 输出 workspace["continuity_issues"] = [Issue]
 """
+
 from __future__ import annotations
 
 import json
-from typing import Any, Mapping, Optional
+from collections.abc import Mapping
+from typing import Any
 
-from ..control_plane.skill_base import DoDOutcome, Skill, SkillContext, SkillResult
-from ..control_plane.skill_contract import (
-    DoDCheck, IOSpec, SkillContract, SkillTrigger,
-)
 from ..control_plane.llm.tiers import ModelTier
+from ..control_plane.skill_base import DoDOutcome, SkillContext, SkillResult
+from ..control_plane.skill_contract import (
+    DoDCheck,
+    IOSpec,
+    SkillContract,
+    SkillTrigger,
+)
 from ..text_metrics import language_matches
 from ..validators.types import WorldState
-
 
 _CONTRACT = SkillContract(
     name="continuity_check",
@@ -43,7 +47,7 @@ class ContinuityCheckSkill:
     def run(self, ctx: SkillContext) -> SkillResult:
         proposals: list[dict] = ctx.workspace.get("proposals", [])
         draft_text: str = ctx.workspace.get("draft_text", "")
-        world: Optional[WorldState] = ctx.workspace.get("world_state")
+        world: WorldState | None = ctx.workspace.get("world_state")
 
         all_issues = []
 
@@ -59,8 +63,11 @@ class ContinuityCheckSkill:
         hard_blocks = [i for i in hard_issues if i.get("severity") == "block"]
 
         dod = [
-            DoDOutcome("no_hard_violations", passed=not hard_blocks,
-                       detail=f"block issues={len(hard_blocks)}")
+            DoDOutcome(
+                "no_hard_violations",
+                passed=not hard_blocks,
+                detail=f"block issues={len(hard_blocks)}",
+            )
         ]
 
         return SkillResult(
@@ -73,7 +80,10 @@ class ContinuityCheckSkill:
 
 # ── 确定性检查 ────────────────────────────────────────────────────────────────
 
-def _run_hard_validators(proposals: list[dict], world: Optional[WorldState], ctx: SkillContext) -> list[dict]:
+
+def _run_hard_validators(
+    proposals: list[dict], world: WorldState | None, ctx: SkillContext
+) -> list[dict]:
     """确定性硬校验：power / item / knowledge / presence（P2#12 接通）。
 
     历史 bug（修复于 P2#12）：import 名错（validate_item_conservation 不存在）+
@@ -87,9 +97,12 @@ def _run_hard_validators(proposals: list[dict], world: Optional[WorldState], ctx
     claims_by_id: dict = {}
     try:
         from ..validators import (
-            extract_claims_rule, refine_knowledge_claims,
-            validate_event_visibility, validate_item_inventory,
-            validate_knowledge_edges, validate_power_monotonicity,
+            extract_claims_rule,
+            refine_knowledge_claims,
+            validate_event_visibility,
+            validate_item_inventory,
+            validate_knowledge_edges,
+            validate_power_monotonicity,
         )
 
         draft_text = ctx.workspace.get("draft_text", "")
@@ -99,18 +112,27 @@ def _run_hard_validators(proposals: list[dict], world: Optional[WorldState], ctx
         knowledge = refine_knowledge_claims(raw_claims, ctx.conn)
         power = _bind_power_subjects(
             [c for c in raw_claims if getattr(c.ctype, "value", c.ctype) == "power_level"],
-            draft_text, ctx.conn)
-        others = [c for c in raw_claims
-                  if getattr(c.ctype, "value", c.ctype) not in ("power_level", "knowledge")]
+            draft_text,
+            ctx.conn,
+        )
+        others = [
+            c
+            for c in raw_claims
+            if getattr(c.ctype, "value", c.ctype) not in ("power_level", "knowledge")
+        ]
         claims = knowledge + power + others
         claims_by_id = {c.claim_id: c for c in claims}
 
-        for validate in (validate_power_monotonicity, validate_item_inventory,
-                         validate_knowledge_edges, validate_event_visibility):
+        for validate in (
+            validate_power_monotonicity,
+            validate_item_inventory,
+            validate_knowledge_edges,
+            validate_event_visibility,
+        ):
             try:
                 issues.extend(validate(claims, world, ctx.conn))
             except Exception:
-                continue   # 单个 validator 故障不拖累其余
+                continue  # 单个 validator 故障不拖累其余
     except ImportError:
         return []  # validators 包未找到时降级
 
@@ -126,13 +148,17 @@ def _bind_power_subjects(power_claims: list, draft_text: str, conn) -> list:
     if not power_claims or conn is None:
         return []
     try:
-        names = {r["canonical_name"]: r["id"] for r in conn.execute(
-            "SELECT id, canonical_name FROM entities WHERE entity_type='character'"
-        ).fetchall()}
+        names = {
+            r["canonical_name"]: r["id"]
+            for r in conn.execute(
+                "SELECT id, canonical_name FROM entities WHERE entity_type='character'"
+            ).fetchall()
+        }
         for r in conn.execute(
-                "SELECT a.alias, a.entity_id FROM entity_aliases a"
-                " JOIN entities e ON e.id=a.entity_id"
-                " WHERE e.entity_type='character'").fetchall():
+            "SELECT a.alias, a.entity_id FROM entity_aliases a"
+            " JOIN entities e ON e.id=a.entity_id"
+            " WHERE e.entity_type='character'"
+        ).fetchall():
             names.setdefault(r["alias"], r["entity_id"])
     except Exception:
         return []
@@ -141,11 +167,11 @@ def _bind_power_subjects(power_claims: list, draft_text: str, conn) -> list:
     out = []
     for c in power_claims:
         off = c.span_offset or 0
-        window = draft_text[max(0, off - 30):off]
+        window = draft_text[max(0, off - 30) : off]
         found = [(window.rfind(n), eid) for n, eid in names.items() if n in window]
         if not found:
             continue
-        eid = max(found)[1]   # 离 rank 词最近的角色
+        eid = max(found)[1]  # 离 rank 词最近的角色
         out.append(c.model_copy(update={"subject_entity": eid}))
     return out
 
@@ -232,9 +258,10 @@ def _run_soft_check(draft_text: str, proposals: list[dict], ctx: SkillContext) -
         return []
     try:
         from ..control_plane.llm.provider import CacheHint, Message
+
         model_id = ctx.llm.model_for(ModelTier.MID)
         caps = ctx.llm._provider.capabilities(model_id)
-        max_out = min(caps.max_tokens_out, 2048)   # 软检查只需短列表
+        max_out = min(caps.max_tokens_out, 2048)  # 软检查只需短列表
         profile = _resolve_writing_profile(ctx)
         language = str(profile.get("content_language") or "zh-CN")
         english = language.lower().replace("_", "-").startswith("en")
@@ -252,6 +279,7 @@ def _run_soft_check(draft_text: str, proposals: list[dict], ctx: SkillContext) -
                 f"提案摘要：\n{json.dumps(proposals[:5], ensure_ascii=False)}"
             )
         from ..writing_profiles import compile_system_prompt
+
         system = compile_system_prompt(
             _SOFT_SYSTEM,
             profile,
@@ -267,14 +295,15 @@ def _run_soft_check(draft_text: str, proposals: list[dict], ctx: SkillContext) -
         text = resp.text.strip()
         if text.startswith("["):
             from ..craft.findings import normalize_findings
+
             findings = normalize_findings(json.loads(text), draft_text, "llm_soft")
             if english:
                 findings = [
-                    finding for finding in findings
+                    finding
+                    for finding in findings
                     if language_matches(finding.get("issue", ""), language)
                     and (
-                        not finding.get("fix")
-                        or language_matches(finding.get("fix", ""), language)
+                        not finding.get("fix") or language_matches(finding.get("fix", ""), language)
                     )
                 ]
             return findings
@@ -306,7 +335,8 @@ def _resolve_writing_profile(ctx: SkillContext) -> dict[str, Any]:
         from ..writing_profiles import get_project_writing_profile
 
         return get_project_writing_profile(
-            ctx.conn, chapter=ctx.target_chapter,
+            ctx.conn,
+            chapter=ctx.target_chapter,
         )
     except Exception:
         return {"content_language": "zh-CN", "prompt_rules": {}, "quality_rules": {}}

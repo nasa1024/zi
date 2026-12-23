@@ -9,21 +9,22 @@ Rules per §04 + §10 R11 (knowledge_edges has public_from_chapter, secrecy_leve
 Claim payload: {info_key: str, act: "reveal"/"reference"/"act_on"}
 knowledge_edges columns: knower_entity_id, secret_key, knowledge_state, learned_chapter, public_from_chapter
 """
+
 from __future__ import annotations
+
 import sqlite3
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     from .types import WorldState
 
-from .types import Claim, ClaimType, Issue
-
+from .types import ClaimType, Issue
 
 EXEMPT_TAGS_KNOWLEDGE = {"planted_misdirection", "unreliable_narrator"}
 
 
 def validate_knowledge_edges(
-    claims: list, world: "WorldState", conn: sqlite3.Connection
+    claims: list, world: WorldState, conn: sqlite3.Connection
 ) -> list[Issue]:
     """Check knowledge edge violations per §04.3.2."""
     issues = []
@@ -50,14 +51,21 @@ def validate_knowledge_edges(
 
         # Not known and not public → KNOWLEDGE_LEAK
         known_preview = sorted(known)[:6]
-        issues.append(Issue(
-            code="KNOWLEDGE_LEAK", severity="critical", kind="hard",
-            claim_id=c.claim_id, chapter=c.chapter,
-            message=(f"{ent} 在第{c.chapter}章{act}了信息「{info_key}」，"
-                     f"但其知情集中缺失该边（从未习得）。"
-                     f"已知: {known_preview}…"),
-            evidence_refs=[c.claim_id],
-            suggested_fix=f"若合理，请补一条 knowledge_edges({ent}, {info_key}, ≤{c.chapter})",
-        ))
+        issues.append(
+            Issue(
+                code="KNOWLEDGE_LEAK",
+                severity="critical",
+                kind="hard",
+                claim_id=c.claim_id,
+                chapter=c.chapter,
+                message=(
+                    f"{ent} 在第{c.chapter}章{act}了信息「{info_key}」，"
+                    f"但其知情集中缺失该边（从未习得）。"
+                    f"已知: {known_preview}…"
+                ),
+                evidence_refs=[c.claim_id],
+                suggested_fix=f"若合理，请补一条 knowledge_edges({ent}, {info_key}, ≤{c.chapter})",
+            )
+        )
 
     return issues

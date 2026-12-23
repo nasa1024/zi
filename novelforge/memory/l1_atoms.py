@@ -4,12 +4,13 @@ L1 不是 canon，也不直接注入生成 prompt。它保存“选中正文产�
 提案、证据落在哪些 L0 行、随后进入了哪个 candidate”，用于审计、重放和健康
 检查。正常生成复用 ChapterDraftSkill 已有 proposals，因此不增加 LLM 调用。
 """
+
 from __future__ import annotations
 
 import hashlib
 import json
 import sqlite3
-from typing import Iterable, Optional
+from collections.abc import Iterable
 
 from ..contracts import normalize_proposal_fact_type
 from ..db.l0 import load_draft_text_by_id
@@ -44,7 +45,7 @@ def _evidence_tokens(proposal: dict) -> list[tuple[str, int]]:
     return sorted(weighted.items(), key=lambda item: (item[1], len(item[0])), reverse=True)
 
 
-def find_evidence_span(draft_text: str, proposal: dict) -> tuple[Optional[int], Optional[int], str]:
+def find_evidence_span(draft_text: str, proposal: dict) -> tuple[int | None, int | None, str]:
     """在 L0 中选择命中提案关键 token 最多的一行作为可核验锚点。"""
     lines = (draft_text or "").replace("\r\n", "\n").replace("\r", "\n").split("\n")
     tokens = _evidence_tokens(proposal)
@@ -99,9 +100,19 @@ def persist_proposal_atoms(
             "   source_line_end=excluded.source_line_end, status=excluded.status,"
             "   payload_json=excluded.payload_json, extracted_by=excluded.extracted_by",
             (
-                atom_id, chapter, draft_id, _atom_text(proposal), anchor or None,
-                extracted_by, candidate_id, proposal.get("fact_type"), payload_json,
-                start, end, content_hash, status,
+                atom_id,
+                chapter,
+                draft_id,
+                _atom_text(proposal),
+                anchor or None,
+                extracted_by,
+                candidate_id,
+                proposal.get("fact_type"),
+                payload_json,
+                start,
+                end,
+                content_hash,
+                status,
                 1 if (source_flags[index] if index < len(source_flags) else cold_start) else 0,
             ),
         )
@@ -142,9 +153,7 @@ def rebuild_l1_atoms(conn: sqlite3.Connection, *, force: bool = False) -> dict[s
         if text is None:
             missing_files += 1
             try:
-                conn.execute(
-                    "UPDATE draft_index SET l1_status='failed' WHERE id=?", (draft["id"],)
-                )
+                conn.execute("UPDATE draft_index SET l1_status='failed' WHERE id=?", (draft["id"],))
             except sqlite3.Error:
                 pass
             conn.commit()

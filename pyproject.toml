@@ -16,4 +16,18 @@ dependencies = [
 dev = [
     "httpx>=0.28.1",
     "pytest>=9.1.1",
+    "ruff>=0.17.8",
 ]
+
+[tool.ruff]
+target-version = "py313"
+line-length = 100
+include = ["novelforge/**/*.py", "tests/**/*.py"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "UP035", "UP037", "UP042", "UP045", "DTZ003"]
+ignore = ["E501"]
+
+[tool.ruff.format]
+quote-style = "double"
+indent-style = "space"

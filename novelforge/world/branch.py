@@ -1,13 +1,11 @@
 """Branch ancestry helpers (§9.4 分支隔离 read path)."""
+
 from __future__ import annotations
 
 import sqlite3
-from typing import Optional
 
 
-def build_branch_filter(
-    conn: sqlite3.Connection, branch_id: Optional[str]
-) -> tuple[str, tuple]:
+def build_branch_filter(conn: sqlite3.Connection, branch_id: str | None) -> tuple[str, tuple]:
     """Build SQL AND-clause for branch-scoped source_fact filtering.
 
     Traverses the branch ancestry chain so the returned fragment (appended to a
@@ -34,8 +32,8 @@ def build_branch_filter(
         return "", ()
 
     # Walk ancestry: collect [(id, fork_chapter, base_branch_id)] leaf→root
-    ancestry: list[tuple[str, int, Optional[str]]] = []
-    current: Optional[str] = branch_id
+    ancestry: list[tuple[str, int, str | None]] = []
+    current: str | None = branch_id
     while current is not None:
         row = conn.execute(
             "SELECT id, base_branch_id, fork_chapter FROM branches WHERE id=?",

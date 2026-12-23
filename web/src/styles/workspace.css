@@ -180,8 +180,11 @@
   background: var(--cream-2);
 }
 .workspace-route-state h1 { font-family: var(--font-cn); font-size: 2.2rem; }
-.workspace-route-state p { color: var(--ink-soft); }
-.workspace-route-mark { color: var(--pink); font: 800 5rem/.8 var(--font-disp); }
+.workspace-route-state p { max-width: 520px; color: var(--ink-soft); }
+.workspace-route-mark {
+  color: var(--pink);
+  font: 800 clamp(2.8rem, 6vw, 4.4rem)/1 var(--font-disp);
+}
 
 /* ── Project picker ──────────────────────────────────────────── */
 .picker-health-dot { margin-right: 7px; }

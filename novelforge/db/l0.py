@@ -3,6 +3,7 @@
 F7: temp→fsync→rename 防止崩溃产生孤儿文件或悬空指针。
 F6: pipeline_run 状态机 — 启动期将残留 'running' 行标为 'crashed'。
 """
+
 from __future__ import annotations
 
 import hashlib
@@ -10,7 +11,6 @@ import os
 import sqlite3
 import tempfile
 from pathlib import Path
-from typing import Optional
 
 
 def atomic_write_l0(l0_dir: Path, filename: str, text: str) -> tuple[Path, str]:
@@ -36,9 +36,7 @@ def atomic_write_l0(l0_dir: Path, filename: str, text: str) -> tuple[Path, str]:
     data = text.encode("utf-8")
     sha256_hex = hashlib.sha256(data).hexdigest()
 
-    fd, tmp_name = tempfile.mkstemp(
-        prefix=f".{filename}.", suffix=".tmp", dir=str(l0_dir)
-    )
+    fd, tmp_name = tempfile.mkstemp(prefix=f".{filename}.", suffix=".tmp", dir=str(l0_dir))
     tmp_path = Path(tmp_name)
     try:
         with os.fdopen(fd, "wb") as f:
@@ -54,7 +52,7 @@ def atomic_write_l0(l0_dir: Path, filename: str, text: str) -> tuple[Path, str]:
     return final_path, sha256_hex
 
 
-def database_file(conn: sqlite3.Connection) -> Optional[Path]:
+def database_file(conn: sqlite3.Connection) -> Path | None:
     """返回当前连接 main 数据库的绝对路径；内存库返回 None。"""
     try:
         for row in conn.execute("PRAGMA database_list").fetchall():
@@ -102,12 +100,10 @@ def load_draft_text_by_id(
     draft_id: str,
     *,
     db_path: str | Path | None = None,
-) -> Optional[str]:
+) -> str | None:
     """按 draft_id 读取 L0 正文；文件缺失/不可读时返回 None。"""
     try:
-        row = conn.execute(
-            "SELECT file_path FROM draft_index WHERE id=?", (draft_id,)
-        ).fetchone()
+        row = conn.execute("SELECT file_path FROM draft_index WHERE id=?", (draft_id,)).fetchone()
         if row is None or not row["file_path"]:
             return None
         return resolve_draft_path(conn, row["file_path"], db_path=db_path).read_text(
@@ -122,12 +118,11 @@ def load_latest_draft_text(
     chapter: int,
     *,
     db_path: str | Path | None = None,
-) -> Optional[str]:
+) -> str | None:
     """读取某章最新修订的 L0 正文。"""
     try:
         row = conn.execute(
-            "SELECT id FROM draft_index WHERE chapter=?"
-            " ORDER BY revision_round DESC LIMIT 1",
+            "SELECT id FROM draft_index WHERE chapter=? ORDER BY revision_round DESC LIMIT 1",
             (chapter,),
         ).fetchone()
         if row is None:
@@ -148,9 +143,7 @@ def sweep_orphans(conn: sqlite3.Connection, l0_dir: Path) -> dict:
     """
     orphaned_ids: list[str] = []
     try:
-        rows = conn.execute(
-            "SELECT id, file_path FROM draft_index"
-        ).fetchall()
+        rows = conn.execute("SELECT id, file_path FROM draft_index").fetchall()
         synthetic_db = l0_dir.parent / "novel.db"
         for row in rows:
             try:
@@ -190,9 +183,7 @@ def sweep_crashed_runs(conn: sqlite3.Connection) -> list[str]:
         已标记为 crashed 的 run_id 列表。
     """
     try:
-        rows = conn.execute(
-            "SELECT run_id FROM pipeline_run WHERE status='running'"
-        ).fetchall()
+        rows = conn.execute("SELECT run_id FROM pipeline_run WHERE status='running'").fetchall()
         run_ids = [r["run_id"] for r in rows]
         if run_ids:
             conn.executemany(
@@ -218,9 +209,7 @@ def sweep_stale_batches(conn: sqlite3.Connection) -> list[str]:
         已标记为 failed 的 batch id 列表（老库缺表时为空）。
     """
     try:
-        rows = conn.execute(
-            "SELECT id FROM draft_batches WHERE status='running'"
-        ).fetchall()
+        rows = conn.execute("SELECT id FROM draft_batches WHERE status='running'").fetchall()
         batch_ids = [r[0] for r in rows]
         for batch_id in batch_ids:
             conn.execute(

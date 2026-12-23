@@ -1,36 +1,44 @@
 """数据平面端点：/capture /recall /state /search/facts /bible。"""
+
 from __future__ import annotations
 
 import json
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, Query
 
-from ..deps import ProjectConn, ProjectRegistry, get_registry
+from ...contracts import normalize_proposal_fact_type
+from ...ids import new_id
+from ...memory.bible_render import render_bible
+from ...memory.recall import gather_hard_context
+from ..deps import ProjectRegistry, get_registry
 from ..models import (
     BibleRenderResponse,
-    CaptureRequest, CaptureResponse,
-    MemoryHealthResponse, MemoryRebuildRequest, MemoryRebuildResponse,
-    MemorySettingsPatch, MemorySettingsResponse,
-    RecallItem, RecallRequest, RecallResponse,
-    StateQueryRequest, WorldStateSnapshot,
+    CaptureRequest,
+    CaptureResponse,
+    MemoryHealthResponse,
+    MemoryRebuildRequest,
+    MemoryRebuildResponse,
+    MemorySettingsPatch,
+    MemorySettingsResponse,
+    RecallItem,
+    RecallRequest,
+    RecallResponse,
+    StateQueryRequest,
+    WorldStateSnapshot,
 )
-from ...ids import new_id
-from ...memory.recall import gather_hard_context
-from ...memory.bible_render import render_bible
-from ...contracts import normalize_proposal_fact_type
 
 router = APIRouter(tags=["memory"])
 
 
 def _memory_cfg(project_id: str, registry: ProjectRegistry, conn):
     from ...config import (
-        NovelForgeConfig, apply_project_memory_settings, apply_runtime_env,
+        NovelForgeConfig,
+        apply_project_memory_settings,
+        apply_runtime_env,
     )
 
     pm = registry.get(project_id)
-    cfg = NovelForgeConfig(
-        project_id=project_id, db_path=pm.db_path if pm else "novel.db"
-    )
+    cfg = NovelForgeConfig(project_id=project_id, db_path=pm.db_path if pm else "novel.db")
     apply_project_memory_settings(cfg, conn)
     apply_runtime_env(cfg)
     return cfg
@@ -62,6 +70,7 @@ def _optional_memory_gateway(cfg):
 
 # ── /capture ──────────────────────────────────────────────────────────────────
 
+
 @router.post("/{project_id}/capture", response_model=CaptureResponse, status_code=202)
 def capture(
     project_id: str,
@@ -79,8 +88,7 @@ def capture(
             from ...db.l0 import load_draft_text_by_id
 
             source_draft = conn.execute(
-                "SELECT id FROM draft_index WHERE chapter=?"
-                " ORDER BY revision_round DESC LIMIT 1",
+                "SELECT id FROM draft_index WHERE chapter=? ORDER BY revision_round DESC LIMIT 1",
                 (req.source_chapter,),
             ).fetchone()
             if source_draft is not None:
@@ -95,9 +103,17 @@ def capture(
                 "(candidate_id, op, entity_id, fact_type, proposal_json,"
                 " status, risk_tier, source_chapter, source_draft_id)"
                 " VALUES(?,?,?,?,?,?,?,?,?)",
-                (cid, p.op, eid, prop["fact_type"], prop_json,
-                 "proposed", p.risk_tier or "low", req.source_chapter,
-                 source_draft["id"] if source_draft is not None else None),
+                (
+                    cid,
+                    p.op,
+                    eid,
+                    prop["fact_type"],
+                    prop_json,
+                    "proposed",
+                    p.risk_tier or "low",
+                    req.source_chapter,
+                    source_draft["id"] if source_draft is not None else None,
+                ),
             )
             candidate_ids.append(cid)
         if source_draft is not None and source_draft_text is not None:
@@ -150,16 +166,18 @@ def _sanitize_keyword_query(value: str | None) -> str | None:
 
 
 def _interleave_recall_items(
-    source_items: dict[str, list[RecallItem]], top_k: int,
+    source_items: dict[str, list[RecallItem]],
+    top_k: int,
 ) -> list[RecallItem]:
     """按来源轮转分配名额，避免一个大 canon 集合挤掉 BM25/L2。"""
-    ordered_sources = [
-        source for source in _RECALL_SOURCE_ORDER if source_items.get(source)
-    ]
-    ordered_sources.extend(sorted(
-        source for source, items in source_items.items()
-        if items and source not in _RECALL_SOURCE_ORDER
-    ))
+    ordered_sources = [source for source in _RECALL_SOURCE_ORDER if source_items.get(source)]
+    ordered_sources.extend(
+        sorted(
+            source
+            for source, items in source_items.items()
+            if items and source not in _RECALL_SOURCE_ORDER
+        )
+    )
     cursors = {source: 0 for source in ordered_sources}
     out: list[RecallItem] = []
     while len(out) < top_k:
@@ -200,10 +218,7 @@ def _build_world_state_snapshot(
         if name not in power_ranks:
             power_ranks[name] = row["rank_name"]
     if entity_filter:
-        power_ranks = {
-            name: rank for name, rank in power_ranks.items()
-            if name in entity_filter
-        }
+        power_ranks = {name: rank for name, rank in power_ranks.items() if name in entity_filter}
     return WorldStateSnapshot(
         as_of_chapter=as_of_chapter,
         power_ranks=power_ranks,
@@ -225,9 +240,12 @@ def recall(
         embedder = None
         if cfg.recall.enable_vector and keyword_query:
             from ...memory.embedding import build_embedder
+
             embedder = build_embedder(cfg.memory, dim=cfg.memory.embedding_dim)
         pack = gather_hard_context(
-            entity_ids, req.as_of_chapter, conn,
+            entity_ids,
+            req.as_of_chapter,
+            conn,
             keyword_query=keyword_query,
             max_keywords=req.top_k,
             context_window=5,
@@ -246,49 +264,67 @@ def recall(
             source_items.setdefault(item.source, []).append(item)
 
         for fact_row in pack.canon_facts:
-            add_item(RecallItem(
-                source="structured_sql",
-                fact_id=fact_row.get("id"),
-                content=f"{fact_row.get('predicate','')}: {fact_row.get('object','')}",
-                entity=fact_row.get("subject"),
-                valid_from_chapter=fact_row.get("valid_from_chapter", 0),
-                valid_to_chapter=fact_row.get("valid_to_chapter"),
-            ))
+            add_item(
+                RecallItem(
+                    source="structured_sql",
+                    fact_id=fact_row.get("id"),
+                    content=f"{fact_row.get('predicate', '')}: {fact_row.get('object', '')}",
+                    entity=fact_row.get("subject"),
+                    valid_from_chapter=fact_row.get("valid_from_chapter", 0),
+                    valid_to_chapter=fact_row.get("valid_to_chapter"),
+                )
+            )
         for kw in pack.keyword_hits:
-            add_item(RecallItem(
-                source="bm25",
-                draft_id=kw.get("draft_id"),
-                content=kw.get("snippet") or str(kw),
-                valid_from_chapter=int(kw.get("chapter") or 0),
-                score=kw.get("bm25_score"),
-                line_start=kw.get("line_start"),
-                line_end=kw.get("line_end"),
-            ))
+            add_item(
+                RecallItem(
+                    source="bm25",
+                    draft_id=kw.get("draft_id"),
+                    content=kw.get("snippet") or str(kw),
+                    valid_from_chapter=int(kw.get("chapter") or 0),
+                    score=kw.get("bm25_score"),
+                    line_start=kw.get("line_start"),
+                    line_end=kw.get("line_end"),
+                )
+            )
         if pack.global_synopsis:
-            add_item(RecallItem(
-                source="global_synopsis", content=pack.global_synopsis,
-                valid_from_chapter=0,
-            ))
+            add_item(
+                RecallItem(
+                    source="global_synopsis",
+                    content=pack.global_synopsis,
+                    valid_from_chapter=0,
+                )
+            )
         if pack.volume_summary:
-            add_item(RecallItem(
-                source="volume_summary", content=pack.volume_summary,
-                valid_from_chapter=0,
-            ))
+            add_item(
+                RecallItem(
+                    source="volume_summary",
+                    content=pack.volume_summary,
+                    valid_from_chapter=0,
+                )
+            )
         for summary in pack.chapter_summaries:
-            add_item(RecallItem(
-                source="chapter_summary", content=summary["summary"],
-                valid_from_chapter=summary["chapter"],
-            ))
+            add_item(
+                RecallItem(
+                    source="chapter_summary",
+                    content=summary["summary"],
+                    valid_from_chapter=summary["chapter"],
+                )
+            )
         for scene in pack.similar_scenes:
-            add_item(RecallItem(
-                source="l2_scene", content=scene["summary"],
-                scene_id=scene.get("scene_id"),
-                valid_from_chapter=scene["chapter"], score=scene.get("score"),
-            ))
+            add_item(
+                RecallItem(
+                    source="l2_scene",
+                    content=scene["summary"],
+                    scene_id=scene.get("scene_id"),
+                    valid_from_chapter=scene["chapter"],
+                    score=scene.get("score"),
+                )
+            )
         return RecallResponse(
             items=_interleave_recall_items(source_items, req.top_k),
             world_state_snapshot=_build_world_state_snapshot(
-                req.as_of_chapter, conn,
+                req.as_of_chapter,
+                conn,
             ),
         )
     finally:
@@ -296,6 +332,7 @@ def recall(
 
 
 # ── /memory/settings / health / rebuild ──────────────────────────────────────
+
 
 @router.get("/{project_id}/memory/settings", response_model=MemorySettingsResponse)
 def memory_settings(
@@ -368,6 +405,7 @@ def rebuild_project_memory(
 
 # ── /state ────────────────────────────────────────────────────────────────────
 
+
 @router.post("/{project_id}/state", response_model=WorldStateSnapshot)
 def state(
     project_id: str,
@@ -377,13 +415,16 @@ def state(
     conn = registry.open_conn(project_id)
     try:
         return _build_world_state_snapshot(
-            req.as_of_chapter, conn, req.entity_filter,
+            req.as_of_chapter,
+            conn,
+            req.entity_filter,
         )
     finally:
         conn.close()
 
 
 # ── /bible ────────────────────────────────────────────────────────────────────
+
 
 @router.get("/{project_id}/bible", response_model=BibleRenderResponse)
 def bible(
@@ -405,6 +446,7 @@ def bible(
 
 
 # ── /search/facts ─────────────────────────────────────────────────────────────
+
 
 @router.get("/{project_id}/search/facts")
 def search_facts(
@@ -430,8 +472,11 @@ def search_facts(
             (_fts_escape(keyword_query, language, user_terms=terms), top_k),
         ).fetchall()
         hits = [
-            {"id": r["id"], "snippet": f"{r['predicate']}: {r['object']}",
-             "chapter": r["valid_from_chapter"]}
+            {
+                "id": r["id"],
+                "snippet": f"{r['predicate']}: {r['object']}",
+                "chapter": r["valid_from_chapter"],
+            }
             for r in rows
         ]
         return {"hits": hits, "mode": "bm25"}
@@ -442,6 +487,7 @@ def search_facts(
 
 
 # ── 辅助 ──────────────────────────────────────────────────────────────────────
+
 
 def _resolve_entity(ref: str, conn) -> str | None:
     row = conn.execute(
@@ -461,11 +507,11 @@ def _fts_escape(
 
     tokens: list[str] = []
     for token in tokenize(
-        (q or "")[:500], language, user_terms=user_terms,
+        (q or "")[:500],
+        language,
+        user_terms=user_terms,
     ).split():
-        token = "".join(
-            ch for ch in token.strip() if ch.isalnum() or ch == "_"
-        )[:64]
+        token = "".join(ch for ch in token.strip() if ch.isalnum() or ch == "_")[:64]
         if token and token not in tokens:
             tokens.append(token)
     if not tokens:

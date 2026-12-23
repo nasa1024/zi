@@ -2,6 +2,7 @@
 
 全部使用注入 transport 或打桩 urlopen，无网络。
 """
+
 from __future__ import annotations
 
 import io
@@ -26,7 +27,6 @@ from novelforge.control_plane.llm.runtime import (
     max_planning_horizon,
 )
 from novelforge.control_plane.llm.tiers import ModelTier
-
 
 _ENV_KEYS = (
     "NOVELFORGE_PROVIDER",
@@ -78,10 +78,14 @@ class _Transport:
         self.calls: list[dict] = []
 
     def __call__(self, url, headers, body, timeout):
-        self.calls.append({
-            "url": url, "headers": headers, "body": json.loads(json.dumps(body)),
-            "timeout": timeout,
-        })
+        self.calls.append(
+            {
+                "url": url,
+                "headers": headers,
+                "body": json.loads(json.dumps(body)),
+                "timeout": timeout,
+            }
+        )
         hop = self._hops.pop(0)
         if isinstance(hop, Exception):
             raise hop
@@ -93,6 +97,7 @@ def _provider(transport, **kw) -> GeminiProvider:
 
 
 # ── 请求形态 ───────────────────────────────────────────────────────────────────
+
 
 def test_request_shape_uses_thinking_level_and_omits_sampling():
     t = _Transport([_chunk("正文", finish="STOP")])
@@ -134,7 +139,7 @@ def test_model_without_suffix_uses_server_default_thinking():
     _provider(t).generate([Message("user", "hi")], model="gemini-4-argon", max_tokens=1000)
     cfg = t.calls[0]["body"]["generationConfig"]
     assert "thinkingConfig" not in cfg
-    assert cfg["maxOutputTokens"] == 1000 + 16_384     # 按默认 medium 预留思考余量
+    assert cfg["maxOutputTokens"] == 1000 + 16_384  # 按默认 medium 预留思考余量
 
 
 def test_output_budget_capped_by_model_limit():
@@ -164,7 +169,8 @@ def test_missing_api_key_rejected():
 def test_safety_threshold_applied_to_all_categories():
     t = _Transport([_chunk("ok", finish="STOP")])
     _provider(t, safety_threshold="block_only_high").generate(
-        [Message("user", "hi")], model="gemini-4-argon",
+        [Message("user", "hi")],
+        model="gemini-4-argon",
     )
     settings = t.calls[0]["body"]["safetySettings"]
     assert len(settings) == 4
@@ -175,24 +181,40 @@ def test_safety_threshold_applied_to_all_categories():
 
 # ── long decode 续接 ──────────────────────────────────────────────────────────
 
+
 def test_continuation_hops_are_stitched_and_billed():
     t = _Transport(
         [
             _chunk("第一跳", thought="（思考摘要不进正文）"),
-            _chunk("……", finish="CONTINUATION", token="tok-1", usage={
-                "promptTokenCount": 1000, "cachedContentTokenCount": 0,
-                "candidatesTokenCount": 65_000, "thoughtsTokenCount": 500,
-            }),
+            _chunk(
+                "……",
+                finish="CONTINUATION",
+                token="tok-1",
+                usage={
+                    "promptTokenCount": 1000,
+                    "cachedContentTokenCount": 0,
+                    "candidatesTokenCount": 65_000,
+                    "thoughtsTokenCount": 500,
+                },
+            ),
         ],
         [
-            _chunk("第二跳", finish="STOP", usage={
-                "promptTokenCount": 1000, "cachedContentTokenCount": 950,
-                "candidatesTokenCount": 2000, "thoughtsTokenCount": 0,
-            }),
+            _chunk(
+                "第二跳",
+                finish="STOP",
+                usage={
+                    "promptTokenCount": 1000,
+                    "cachedContentTokenCount": 950,
+                    "candidatesTokenCount": 2000,
+                    "thoughtsTokenCount": 0,
+                },
+            ),
         ],
     )
     resp = _provider(t).generate(
-        [Message("user", "写一整卷")], model="gemini-4-argon@medium", max_tokens=200_000,
+        [Message("user", "写一整卷")],
+        model="gemini-4-argon@medium",
+        max_tokens=200_000,
     )
     assert resp.text == "第一跳……第二跳"
     assert resp.stop_reason == "end_turn"
@@ -213,13 +235,17 @@ def test_thinking_exhausted_budget_is_extended_once():
         [_chunk('{"ok": true}', finish="STOP")],
     )
     resp = _provider(t).generate(
-        [Message("user", "只输出 JSON")], model="gemini-4-argon@low", max_tokens=400,
+        [Message("user", "只输出 JSON")],
+        model="gemini-4-argon@low",
+        max_tokens=400,
     )
     assert resp.text == '{"ok": true}'
     first, second = (c["body"] for c in t.calls)
     assert second["continuationToken"] == "tok-1"
-    assert (second["generationConfig"]["maxOutputTokens"]
-            == 2 * first["generationConfig"]["maxOutputTokens"])
+    assert (
+        second["generationConfig"]["maxOutputTokens"]
+        == 2 * first["generationConfig"]["maxOutputTokens"]
+    )
 
 
 def test_max_tokens_with_visible_text_is_truncation():
@@ -240,9 +266,11 @@ def test_prompt_block_maps_to_refusal():
 
 # ── 工具调用 ──────────────────────────────────────────────────────────────────
 
+
 def test_tools_map_to_function_declarations_and_calls():
-    t = _Transport([_chunk(call={"id": "c1", "name": "lookup", "args": {"q": "宗门"}},
-                           finish="STOP")])
+    t = _Transport(
+        [_chunk(call={"id": "c1", "name": "lookup", "args": {"q": "宗门"}}, finish="STOP")]
+    )
     tool = Tool("lookup", "查设定", {"type": "object", "properties": {"q": {"type": "string"}}})
     resp = _provider(t).generate([Message("user", "查")], model="gemini-4-argon", tools=[tool])
     decl = t.calls[0]["body"]["tools"][0]["functionDeclarations"][0]
@@ -254,6 +282,7 @@ def test_tools_map_to_function_declarations_and_calls():
 
 
 # ── 默认 urllib transport：SSE 解析与错误映射 ─────────────────────────────────
+
 
 class _FakeHTTPResponse(io.BytesIO):
     def __enter__(self):
@@ -276,7 +305,8 @@ def test_default_transport_parses_sse(monkeypatch):
 
     monkeypatch.setattr(gp.urllib.request, "urlopen", fake_urlopen)
     resp = GeminiProvider(api_key="k", base_url="https://proxy.example/").generate(
-        [Message("user", "hi")], model="gemini-4-argon",
+        [Message("user", "hi")],
+        model="gemini-4-argon",
     )
     assert resp.text == "你好"
     assert resp.usage.input == 3
@@ -286,8 +316,9 @@ def test_default_transport_parses_sse(monkeypatch):
 
 
 def test_default_transport_maps_http_error(monkeypatch):
-    body = json.dumps({"error": {"code": 429, "status": "RESOURCE_EXHAUSTED",
-                                 "message": "quota"}}).encode()
+    body = json.dumps(
+        {"error": {"code": 429, "status": "RESOURCE_EXHAUSTED", "message": "quota"}}
+    ).encode()
 
     def fake_urlopen(req, timeout):
         raise urllib.error.HTTPError(req.full_url, 429, "Too Many", {}, io.BytesIO(body))
@@ -305,13 +336,15 @@ def test_gateway_retries_rate_limited_gemini_call(monkeypatch):
         GeminiAPIError(429, "RESOURCE_EXHAUSTED", "slow down"),
         [_chunk("ok", finish="STOP")],
     )
-    gw = LLMGateway(_provider(t), BudgetLedger(max_tokens=10**7, max_usd=100.0),
-                    model_map=dict(GEMINI_MODELS))
+    gw = LLMGateway(
+        _provider(t), BudgetLedger(max_tokens=10**7, max_usd=100.0), model_map=dict(GEMINI_MODELS)
+    )
     assert gw.generate(ModelTier.FAST, [Message("user", "hi")]).text == "ok"
     assert len(t.calls) == 2
 
 
 # ── 能力 / 计费 ────────────────────────────────────────────────────────────────
+
 
 def test_capabilities_report_unified_million_token_window():
     p = GeminiProvider(api_key="k")
@@ -328,7 +361,9 @@ def test_pricing_strips_thinking_suffix_and_discounts_implicit_cache():
     assert _estimate_cost(0, 1_000_000, "gemini-4-argon@low") == pytest.approx(20.0)
     assert _estimate_cost(1_000_000, 0, "gemini-4-argon", cached_in=1_000_000) == pytest.approx(0.2)
     # 未登记缓存价的模型保持旧口径
-    assert _estimate_cost(1_000_000, 0, "claude-sonnet-4-6", cached_in=1_000_000) == pytest.approx(3.0)
+    assert _estimate_cost(1_000_000, 0, "claude-sonnet-4-6", cached_in=1_000_000) == pytest.approx(
+        3.0
+    )
 
     ledger = BudgetLedger(max_tokens=10**7, max_usd=100.0)
     ledger.charge(Usage(input=1_000_000, output=0, cache_read=500_000, model="gemini-4-argon@high"))
@@ -337,6 +372,7 @@ def test_pricing_strips_thinking_suffix_and_discounts_implicit_cache():
 
 
 # ── 工厂 / 运行时接线 ──────────────────────────────────────────────────────────
+
 
 def test_factory_maps_tiers_to_thinking_levels():
     cfg = NovelForgeConfig()
@@ -420,20 +456,24 @@ def test_legacy_explicit_key_keeps_resolved_provider(clean_env):
 
 def test_planning_horizon_follows_long_output_capability(clean_env):
     clean_env.setenv("GEMINI_API_KEY", "gemini-key")
-    assert max_planning_horizon(build_project_config("p", "novel.db")) == LONG_OUTPUT_PLANNING_HORIZON
+    assert (
+        max_planning_horizon(build_project_config("p", "novel.db")) == LONG_OUTPUT_PLANNING_HORIZON
+    )
     clean_env.setenv("NOVELFORGE_PROVIDER", "fake")
     assert max_planning_horizon(build_project_config("p", "novel.db")) == DEFAULT_PLANNING_HORIZON
 
 
 # ── 端到端：卷规划在 Gemini 4 下单次覆盖 30 章 ───────────────────────────────
 
+
 @pytest.fixture
 def gemini_client(tmp_path, clean_env):
     clean_env.setenv("NOVELFORGE_DATA", str(tmp_path))
     clean_env.setenv("NOVELFORGE_PROVIDER", "gemini")
     clean_env.setenv("GEMINI_API_KEY", "gemini-key")
-    import novelforge.app.deps as deps_mod
     from fastapi.testclient import TestClient
+
+    import novelforge.app.deps as deps_mod
     from novelforge.app.main import app
 
     deps_mod._registry = None
@@ -450,31 +490,47 @@ def test_volume_plan_uses_long_window_on_gemini(gemini_client, clean_env):
         prompt = body["contents"][0]["parts"][0]["text"]
         items = []
         if "规划范围" in prompt:
-            items = [{
-                "chapter": ch, "title": f"第{ch}章", "goal": f"第{ch}章目标：主角破局",
-                "hook_text": f"第{ch}章末悬念",
-                "beats": [
-                    {"beat_type": "setup", "summary": "铺垫", "value_axis": "平静→紧张"},
-                    {"beat_type": "turn", "summary": "转折", "value_axis": "紧张→危机"},
-                    {"beat_type": "hook", "summary": "钩子", "value_axis": "危机→悬念"},
-                ],
-            } for ch in range(1, 31)]
+            items = [
+                {
+                    "chapter": ch,
+                    "title": f"第{ch}章",
+                    "goal": f"第{ch}章目标：主角破局",
+                    "hook_text": f"第{ch}章末悬念",
+                    "beats": [
+                        {"beat_type": "setup", "summary": "铺垫", "value_axis": "平静→紧张"},
+                        {"beat_type": "turn", "summary": "转折", "value_axis": "紧张→危机"},
+                        {"beat_type": "hook", "summary": "钩子", "value_axis": "危机→悬念"},
+                    ],
+                }
+                for ch in range(1, 31)
+            ]
         text = "```plans\n" + json.dumps(items, ensure_ascii=False) + "\n```"
         return iter([_chunk(text, finish="STOP")])
 
     clean_env.setattr(gp, "_urllib_transport", fake_transport)
     client = gemini_client
-    project = client.post("/v1/projects", json={"name": "长卷", "genre": "xuanhuan"}).json()["project_id"]
-    assert client.post(f"/v1/{project}/volumes", json={
-        "volume_no": 1, "title": "宗门", "synopsis": "外门到内门",
-        "start_chapter": 1, "end_chapter": 60,
-    }).status_code == 201
+    project = client.post("/v1/projects", json={"name": "长卷", "genre": "xuanhuan"}).json()[
+        "project_id"
+    ]
+    assert (
+        client.post(
+            f"/v1/{project}/volumes",
+            json={
+                "volume_no": 1,
+                "title": "宗门",
+                "synopsis": "外门到内门",
+                "start_chapter": 1,
+                "end_chapter": 60,
+            },
+        ).status_code
+        == 201
+    )
 
     body = client.post(f"/v1/{project}/volumes/1/plan", json={"to_chapter": 60}).json()
     assert body["error"] is None, body
     assert body["to_chapter"] == LONG_OUTPUT_PLANNING_HORIZON
     assert [c["chapter"] for c in body["planned"]] == list(range(1, 31))
-    assert body["planned"][29]["title"] == "第30章"      # 模型产出，而非确定性兜底
+    assert body["planned"][29]["title"] == "第30章"  # 模型产出，而非确定性兜底
     plan_calls = [r for r in requests if "规划范围" in r["contents"][0]["parts"][0]["text"]]
     assert len(plan_calls) == 1
     cfg = plan_calls[0]["generationConfig"]

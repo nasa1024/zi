@@ -30,15 +30,16 @@ FTS 索引（能证明"从未提及"）时才判"新"，否则视为"未知"而�
 名字匹配：短名/别名落在更长的已知名字里不算命中（"老祖"不命中"血魔老祖"）；提案派生名字只取
 人物/道具/事件类提案的主语，地点、世界规则、文风等提案的主语不算"出手者"。
 """
+
 from __future__ import annotations
 
 import json
 import math
 import re
 import sqlite3
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
-from typing import Any, Iterable, Optional
+from typing import Any
 
 from ..contracts import canonical_fact_type
 
@@ -55,15 +56,22 @@ _RESOLVER_TYPES = frozenset({"character", "item", "faction", "concept"})
 # 提案派生名字同理：只有这些 fact_type 的 entity/subject 指向人物、道具、势力；
 # location / world_rule / style / numeric / misc / constraint 提案的主语是地点、规则或设定，
 # 不会"出手"（每卷高潮换一个新秘境/新擂台是常态，不是天降外挂）。
-_RESOLVER_FACT_TYPES = frozenset({
-    "character_trait", "relationship", "event", "item", "power_system", "knowledge",
-})
+_RESOLVER_FACT_TYPES = frozenset(
+    {
+        "character_trait",
+        "relationship",
+        "event",
+        "item",
+        "power_system",
+        "knowledge",
+    }
+)
 _NON_RESOLVER_FACETS = frozenset({"numeric"})
 # 这几类提案的主语本身就是地点/规则/设定：同一批提案里的同名者一并排除。
 _PLACE_OR_RULE_FACT_TYPES = frozenset({"location", "world_rule", "style", "constraint"})
-_PAYOFF_WINDOW_MARGIN = 0.1      # payoff beat 按序号比例估算正文窗口时两侧的余量
-_SPAN_RADIUS = 100               # 证据句向两侧最多延伸的字符数
-_MAX_HISTORY_TEXT_LOOKUPS = 16   # 单次检查最多扫描早前正文的次数（成本上界）
+_PAYOFF_WINDOW_MARGIN = 0.1  # payoff beat 按序号比例估算正文窗口时两侧的余量
+_SPAN_RADIUS = 100  # 证据句向两侧最多延伸的字符数
+_MAX_HISTORY_TEXT_LOOKUPS = 16  # 单次检查最多扫描早前正文的次数（成本上界）
 
 _LATIN_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9 '’\-.]*$")
 _CJK = re.compile(r"[\u3400-\u9fff]")
@@ -72,31 +80,168 @@ _EN_SENTENCE_END = ".!?\n"
 _CLAUSE_SEPARATORS = "，,；;：:"
 
 # ── 无名龙套（d 一律跳过；a 对提案派生的名字也跳过）──────────────────────────
-_ZH_EXTRAS = frozenset({
-    "黑衣人", "蒙面人", "神秘人", "陌生人", "老者", "老人", "老妇", "老妪", "少年", "少女",
-    "青年", "男子", "女子", "男人", "女人", "大汉", "壮汉", "汉子", "侍卫", "守卫", "护卫",
-    "卫兵", "士兵", "兵士", "小厮", "丫鬟", "侍女", "仆人", "店小二", "小二", "掌柜", "伙计",
-    "路人", "众人", "弟子", "长老", "村民", "百姓", "客人", "来人", "刺客", "杀手", "书生",
-    "道士", "和尚", "乞丐", "老板", "孩子", "妇人", "此人", "那人", "对方", "敌人", "某人",
-    "主角", "主人公", "大家", "有人", "他们", "我们", "你们",
-})
-_ZH_EXTRA_PREFIX = re.compile(r"^((一|两|几|数|三|四|五)(个|名|位|群|伙|队|众|批|帮)|某|这|那|此|该)")
-_EN_EXTRAS = frozenset({
-    "guard", "guards", "stranger", "man", "woman", "boy", "girl", "child", "soldier",
-    "soldiers", "merchant", "innkeeper", "servant", "crowd", "old man", "old woman",
-    "someone", "everyone", "somebody", "nobody", "villager", "villagers", "assassin",
-    "priest", "monk", "beggar", "elder", "disciple", "captain", "the guard", "the stranger",
-    "the man", "the woman", "the crowd", "the protagonist", "he", "she", "they", "we", "you",
-})
+_ZH_EXTRAS = frozenset(
+    {
+        "黑衣人",
+        "蒙面人",
+        "神秘人",
+        "陌生人",
+        "老者",
+        "老人",
+        "老妇",
+        "老妪",
+        "少年",
+        "少女",
+        "青年",
+        "男子",
+        "女子",
+        "男人",
+        "女人",
+        "大汉",
+        "壮汉",
+        "汉子",
+        "侍卫",
+        "守卫",
+        "护卫",
+        "卫兵",
+        "士兵",
+        "兵士",
+        "小厮",
+        "丫鬟",
+        "侍女",
+        "仆人",
+        "店小二",
+        "小二",
+        "掌柜",
+        "伙计",
+        "路人",
+        "众人",
+        "弟子",
+        "长老",
+        "村民",
+        "百姓",
+        "客人",
+        "来人",
+        "刺客",
+        "杀手",
+        "书生",
+        "道士",
+        "和尚",
+        "乞丐",
+        "老板",
+        "孩子",
+        "妇人",
+        "此人",
+        "那人",
+        "对方",
+        "敌人",
+        "某人",
+        "主角",
+        "主人公",
+        "大家",
+        "有人",
+        "他们",
+        "我们",
+        "你们",
+    }
+)
+_ZH_EXTRA_PREFIX = re.compile(
+    r"^((一|两|几|数|三|四|五)(个|名|位|群|伙|队|众|批|帮)|某|这|那|此|该)"
+)
+_EN_EXTRAS = frozenset(
+    {
+        "guard",
+        "guards",
+        "stranger",
+        "man",
+        "woman",
+        "boy",
+        "girl",
+        "child",
+        "soldier",
+        "soldiers",
+        "merchant",
+        "innkeeper",
+        "servant",
+        "crowd",
+        "old man",
+        "old woman",
+        "someone",
+        "everyone",
+        "somebody",
+        "nobody",
+        "villager",
+        "villagers",
+        "assassin",
+        "priest",
+        "monk",
+        "beggar",
+        "elder",
+        "disciple",
+        "captain",
+        "the guard",
+        "the stranger",
+        "the man",
+        "the woman",
+        "the crowd",
+        "the protagonist",
+        "he",
+        "she",
+        "they",
+        "we",
+        "you",
+    }
+)
 _EN_ARTICLE = re.compile(r"^(a|an|the|some|this|that)\s", re.IGNORECASE)
 
 # ── 使用动词（c/e 判定"本章用过"；b 区分"高潮段动用"与"仅在高潮段提及"）──────
 _ZH_USE_VERBS = (
-    "施展", "催动", "发动", "使用", "动用", "使出", "激发", "激活", "祭出", "运转", "运起",
-    "爆发", "开启", "释放", "引动", "召唤", "唤出", "斩出", "轰出", "打出", "劈出", "借助",
-    "借用", "凭借", "启动", "调动", "燃烧", "献祭", "加持", "化作",
+    "施展",
+    "催动",
+    "发动",
+    "使用",
+    "动用",
+    "使出",
+    "激发",
+    "激活",
+    "祭出",
+    "运转",
+    "运起",
+    "爆发",
+    "开启",
+    "释放",
+    "引动",
+    "召唤",
+    "唤出",
+    "斩出",
+    "轰出",
+    "打出",
+    "劈出",
+    "借助",
+    "借用",
+    "凭借",
+    "启动",
+    "调动",
+    "燃烧",
+    "献祭",
+    "加持",
+    "化作",
 )
-_ZH_NEGATION = ("没有", "并未", "不曾", "未曾", "无法", "不敢", "不能", "没", "未", "不", "别", "莫", "勿")
+_ZH_NEGATION = (
+    "没有",
+    "并未",
+    "不曾",
+    "未曾",
+    "无法",
+    "不敢",
+    "不能",
+    "没",
+    "未",
+    "不",
+    "别",
+    "莫",
+    "勿",
+)
 # 动词前紧邻的这些词含否定字却不是否定："不得不施展"是被迫动用，"忍不住催动""不断催动"也是用了。
 _ZH_DOUBLE_NEGATION = ("不得不", "不能不", "不可不", "不敢不", "不会不")
 _ZH_PSEUDO_NEGATION = ("别人", "莫名", "不住", "不禁", "不由", "不断", "不停")
@@ -108,7 +253,8 @@ _EN_USE_VERB = re.compile(
     re.IGNORECASE,
 )
 _EN_NEGATION = re.compile(
-    r"(?:\bnot|\bnever|n't|\bwithout|\bno longer|\brefused to)\W+(?:\w+\W+)?$", re.IGNORECASE,
+    r"(?:\bnot|\bnever|n't|\bwithout|\bno longer|\brefused to)\W+(?:\w+\W+)?$",
+    re.IGNORECASE,
 )
 # 否定词与动词之间可隔一个副词（"已无法再施展""从不轻易使用"）。
 _ZH_NEGATED_VERB = re.compile(
@@ -170,18 +316,45 @@ _ZH_SUBJECT_BREAK = re.compile(r"(?:他|她|它|众人|对方)")
 _EN_SUBJECT_BREAK = re.compile(r"^\s*(?:and\s+)?(?:he|she|they|it|everyone)\b", re.IGNORECASE)
 
 # ── 代价关键词（cost_json → 正文里可检索的词）────────────────────────────────
-_COST_SCHEMA_KEYS = frozenset({
-    "type", "kind", "amount", "value", "qty", "quantity", "unit", "units", "desc",
-    "description", "note", "notes", "detail", "details", "cost", "costs", "price", "duration",
-    "cooldown", "per_use", "level", "severity", "target", "name", "label", "text",
-})
+_COST_SCHEMA_KEYS = frozenset(
+    {
+        "type",
+        "kind",
+        "amount",
+        "value",
+        "qty",
+        "quantity",
+        "unit",
+        "units",
+        "desc",
+        "description",
+        "note",
+        "notes",
+        "detail",
+        "details",
+        "cost",
+        "costs",
+        "price",
+        "duration",
+        "cooldown",
+        "per_use",
+        "level",
+        "severity",
+        "target",
+        "name",
+        "label",
+        "text",
+    }
+)
 _ZH_COST_VERB_PREFIX = re.compile(
     r"^(消耗|燃烧|损失|付出|牺牲|折损|献祭|透支|损耗|扣除|减少|降低|失去|丧失|折|耗|损|扣)"
 )
 _ZH_COST_RESULT_SUFFIX = re.compile(
     r"(耗尽|枯竭|透支|受损|大损|衰竭|折损|流失|减半|尽失|消耗|损耗|下降|降低|减少|衰退|不足|大减|减弱)$"
 )
-_ZH_QUANTITY = re.compile(r"[0-9０-９一二三四五六七八九十百千万两半数几]+[年月日天成点倍次滴口层份个缕道条名]?")
+_ZH_QUANTITY = re.compile(
+    r"[0-9０-９一二三四五六七八九十百千万两半数几]+[年月日天成点倍次滴口层份个缕道条名]?"
+)
 # 代价描述里修饰性的前缀（"短暂虚弱""大量精血""三日内无法动用灵力"）：剥掉后剩下名词核心，
 # 正文换个说法（"精神力大量消耗""虚弱得站不稳"）也能认出代价已付。
 _ZH_COST_MODIFIER_PREFIX = re.compile(
@@ -191,34 +364,72 @@ _ZH_COST_MODIFIER_PREFIX = re.compile(
 _ZH_QUANTITY_TAIL = re.compile(r"^(之内|以内|之后|以后|内|后)")
 # 单字也有意义的代价核心（"折寿十年" → 寿：正文"折了十年寿""寿元大减"都算兑现）。
 _ZH_SINGLE_CHAR_COSTS = frozenset({"寿"})
-_EN_STOPWORDS = frozenset({
-    "cost", "costs", "price", "pays", "paid", "with", "from", "that", "this", "each", "every",
-    "uses", "used", "using", "into", "some", "temporary", "temporarily", "after", "before",
-    "user", "their", "them", "they", "until", "unit", "units", "amount", "point", "points",
-    "once", "times", "minutes", "hours", "days", "weeks", "months", "year", "years",
-})
+_EN_STOPWORDS = frozenset(
+    {
+        "cost",
+        "costs",
+        "price",
+        "pays",
+        "paid",
+        "with",
+        "from",
+        "that",
+        "this",
+        "each",
+        "every",
+        "uses",
+        "used",
+        "using",
+        "into",
+        "some",
+        "temporary",
+        "temporarily",
+        "after",
+        "before",
+        "user",
+        "their",
+        "them",
+        "they",
+        "until",
+        "unit",
+        "units",
+        "amount",
+        "point",
+        "points",
+        "once",
+        "times",
+        "minutes",
+        "hours",
+        "days",
+        "weeks",
+        "months",
+        "year",
+        "years",
+    }
+)
 
 
 # ── 数据视图 ────────────────────────────────────────────────────────────────
+
 
 @dataclass
 class _Entity:
     name: str
     names: tuple[str, ...]
-    entity_type: str = ""            # 空 = 由提案派生、类型未知
-    entity_id: Optional[str] = None
-    first_appear_chapter: Optional[int] = None
+    entity_type: str = ""  # 空 = 由提案派生、类型未知
+    entity_id: str | None = None
+    first_appear_chapter: int | None = None
 
 
 @dataclass
 class _Gimmick:
     name: str
     names: tuple[str, ...]
-    gimmick_id: Optional[str] = None
-    valid_from: Optional[int] = None
+    gimmick_id: str | None = None
+    valid_from: int | None = None
     cost: Any = None
     defining_fact_ids: tuple[str, ...] = ()
-    proposed_rule: bool = False      # 本章有 gimmick_rule 提案
+    proposed_rule: bool = False  # 本章有 gimmick_rule 提案
     use_proposals: list[Mapping] = field(default_factory=list)
 
     def new_at(self, chapter: int) -> bool:
@@ -231,14 +442,16 @@ class _Gimmick:
 @dataclass
 class _Use:
     """一条 gimmick_use 提案：是否付了代价、evidence 在正文中的位置（定位不到为 None）。"""
+
     paid_cost: bool
-    span: Optional[tuple[int, int]]
+    span: tuple[int, int] | None
 
 
 Region = tuple[int, int]
 
 
 # ── 入口 ────────────────────────────────────────────────────────────────────
+
 
 def craft_checks(ctx: Any) -> list[dict]:
     """F2 入口（CraftCheckSkill 扩展接缝）：返回 warn 级 issue dict 列表，只读、可重入。"""
@@ -262,7 +475,8 @@ def craft_checks(ctx: Any) -> list[dict]:
     guard = _Guard(conn, chapter, draft, english, cfg, proposals)
     regions = (
         _resolving_regions(len(draft), beats, _tail_ratio(cfg))
-        if _is_resolving(contract, beats) else []
+        if _is_resolving(contract, beats)
+        else []
     )
 
     issues: list[dict] = []
@@ -286,10 +500,11 @@ def craft_checks(ctx: Any) -> list[dict]:
 
 # ── 核心 ────────────────────────────────────────────────────────────────────
 
+
 class _Guard:
     def __init__(
         self,
-        conn: Optional[sqlite3.Connection],
+        conn: sqlite3.Connection | None,
         chapter: int,
         draft: str,
         english: bool,
@@ -333,16 +548,19 @@ class _Guard:
                 ]
                 if covers:
                     found = [
-                        p for p in found
+                        p
+                        for p in found
                         if not any(lo <= p and p + len(name) <= hi for lo, hi in covers)
                     ]
             self._mentions[name] = found
         return self._mentions[name]
 
     def first_mention(
-        self, names: Iterable[str], regions: Optional[list[Region]] = None,
-    ) -> Optional[Region]:
-        best: Optional[Region] = None
+        self,
+        names: Iterable[str],
+        regions: list[Region] | None = None,
+    ) -> Region | None:
+        best: Region | None = None
         for name in names:
             for pos in self.mentions(name):
                 if regions is not None and not _in_regions(pos, regions):
@@ -352,7 +570,7 @@ class _Guard:
                 break
         return best
 
-    def span(self, loc: Optional[Region]) -> str:
+    def span(self, loc: Region | None) -> str:
         if loc is None:
             return ""
         return _sentence(self.draft, loc[0], loc[1], self.english)
@@ -361,13 +579,15 @@ class _Guard:
         out: list[_Use] = []
         for proposal in gimmick.use_proposals:
             new = _proposal_new(proposal)
-            out.append(_Use(
-                paid_cost=_non_empty(_parse_json(new.get("paid_cost_json"))),
-                span=_locate_evidence(self.draft, proposal),
-            ))
+            out.append(
+                _Use(
+                    paid_cost=_non_empty(_parse_json(new.get("paid_cost_json"))),
+                    span=_locate_evidence(self.draft, proposal),
+                )
+            )
         return out
 
-    def usage(self, gimmick: _Gimmick) -> tuple[bool, Optional[Region]]:
+    def usage(self, gimmick: _Gimmick) -> tuple[bool, Region | None]:
         """本章是否"用"了该金手指：gimmick_use 提案，或"名字 + 未被否定的使用动词"同句。"""
         uses = self.uses(gimmick)
         if uses:
@@ -379,7 +599,7 @@ class _Guard:
                     return True, (pos, pos + len(name))
         return False, None
 
-    def climax_use(self, gimmick: _Gimmick, regions: list[Region]) -> tuple[Optional[Region], bool]:
+    def climax_use(self, gimmick: _Gimmick, regions: list[Region]) -> tuple[Region | None, bool]:
         """高潮段里的该金手指：(位置, True)=动用；(位置, False)=仅提及；(None, False)=不在高潮段。
 
         动用：gimmick_use 提案的 evidence 落在高潮段；或高潮段里"名字 + 未被否定的使用动词"
@@ -408,7 +628,7 @@ class _Guard:
 
     # ― 判定 ―
 
-    def entity_new(self, entity: _Entity) -> Optional[bool]:
+    def entity_new(self, entity: _Entity) -> bool | None:
         """True=本章首次出现；False=此前已出现；None=无法判断（静默）。"""
         first = entity.first_appear_chapter
         if first is not None and first < self.chapter:
@@ -418,13 +638,13 @@ class _Guard:
         seen = self.history.text_mentions(entity.names)
         if seen:
             return False
-        if first is not None:              # first_appear_chapter >= N 是正面证据
+        if first is not None:  # first_appear_chapter >= N 是正面证据
             return True
         if seen is None or not self.history.text_available():
             return None
         return True
 
-    def gimmick_undemonstrated(self, gimmick: _Gimmick) -> Optional[bool]:
+    def gimmick_undemonstrated(self, gimmick: _Gimmick) -> bool | None:
         """True=此前从未展示/使用；False=有展示；None=无法判断（静默）。"""
         if gimmick.gimmick_id and self.history.gimmick_used_before(gimmick.gimmick_id):
             return False
@@ -453,8 +673,9 @@ class _Guard:
         for name in entity.names:
             for pos in self.mentions(name):
                 if _in_regions(pos, regions):
-                    roles.append(_mention_role(self.draft, pos, pos + len(name), others,
-                                               self.english))
+                    roles.append(
+                        _mention_role(self.draft, pos, pos + len(name), others, self.english)
+                    )
         if not roles:
             return True
         if "victim" in roles:
@@ -465,8 +686,11 @@ class _Guard:
         hits: list[tuple[int, str, _Entity, Region]] = []
         for entity in self.entities:
             loc = self.first_mention(entity.names, regions)
-            if (loc is not None and self.entity_new(entity) is True
-                    and self.may_be_resolver(entity, regions)):
+            if (
+                loc is not None
+                and self.entity_new(entity) is True
+                and self.may_be_resolver(entity, regions)
+            ):
                 # 本章新登场却在高潮被打败/只是旁观：不是"天降外挂"；卷末时仍由 d) 提示。
                 hits.append((loc[0], entity.name, entity, loc))
         issues = []
@@ -474,10 +698,14 @@ class _Guard:
             flagged.add(entity.name)
             debut = self.first_mention(entity.names)
             debut_in_climax = debut is not None and _in_regions(debut[0], regions)
-            issues.append(_issue(
-                CHECK_NEWCOMER, self.span(loc), "structural",
-                *_newcomer_text(entity, debut_in_climax, self.english),
-            ))
+            issues.append(
+                _issue(
+                    CHECK_NEWCOMER,
+                    self.span(loc),
+                    "structural",
+                    *_newcomer_text(entity, debut_in_climax, self.english),
+                )
+            )
         return issues
 
     # ― b) 未经展示的能力解决冲突 ―
@@ -492,18 +720,26 @@ class _Guard:
         issues = []
         for _, _, gimmick, loc, used in sorted(hits, key=lambda h: h[:2])[:_MAX_ISSUES_PER_CHECK]:
             flagged.update(gimmick.names)
-            issues.append(_issue(
-                CHECK_UNDEMONSTRATED, self.span(loc), "structural",
-                *_undemonstrated_text(
-                    gimmick.name, gimmick.new_at(self.chapter), used, soft, self.english,
-                ),
-            ))
+            issues.append(
+                _issue(
+                    CHECK_UNDEMONSTRATED,
+                    self.span(loc),
+                    "structural",
+                    *_undemonstrated_text(
+                        gimmick.name,
+                        gimmick.new_at(self.chapter),
+                        used,
+                        soft,
+                        self.english,
+                    ),
+                )
+            )
         return issues
 
     # ― c) 代价未付 ―
 
     def check_unpaid_cost(self) -> list[dict]:
-        hits: list[tuple[int, str, Optional[Region], list[str]]] = []
+        hits: list[tuple[int, str, Region | None, list[str]]] = []
         for gimmick in self.gimmicks:
             if not _non_empty(gimmick.cost):
                 continue
@@ -512,25 +748,33 @@ class _Guard:
                 continue
             keywords = _cost_keywords(gimmick.cost)
             if not keywords:
-                continue        # 预提交数据无从判断（cost_json 无可检索的词）→ 宁漏勿误报
+                continue  # 预提交数据无从判断（cost_json 无可检索的词）→ 宁漏勿误报
             if any(_contains_keyword(self.draft, kw) for kw in keywords):
                 continue
             pos = loc[0] if loc is not None else len(self.draft)
             hits.append((pos, gimmick.name, loc, keywords))
         return [
-            _issue(CHECK_UNPAID_COST, self.span(loc), "local",
-                   *_unpaid_text(name, keywords[:3], self.english))
+            _issue(
+                CHECK_UNPAID_COST,
+                self.span(loc),
+                "local",
+                *_unpaid_text(name, keywords[:3], self.english),
+            )
             for _, name, loc, keywords in sorted(hits, key=lambda h: h[:2])[:_MAX_ISSUES_PER_CHECK]
         ]
 
     # ― d) 卷末新人/新设定 ―
 
     def check_late_newcomer(
-        self, progress: float, threshold: float, flagged: set[str],
-        hook_start: Optional[int] = None,
+        self,
+        progress: float,
+        threshold: float,
+        flagged: set[str],
+        hook_start: int | None = None,
     ) -> list[dict]:
         """``hook_start``：章末钩子段起点。首次出现在钩子段里的新人/新设定是给下一卷/下一章
         埋的钩子（"山顶上，一道黑影缓缓现身"），连载正是这样收尾，不报。"""
+
         def in_hook(loc: Region) -> bool:
             return hook_start is not None and loc[0] >= hook_start
 
@@ -545,40 +789,45 @@ class _Guard:
             if gimmick.name in flagged or not gimmick.new_at(self.chapter):
                 continue
             loc = self.first_mention(gimmick.names)
-            if (loc is not None and not in_hook(loc)
-                    and self.gimmick_undemonstrated(gimmick) is True):
+            if (
+                loc is not None
+                and not in_hook(loc)
+                and self.gimmick_undemonstrated(gimmick) is True
+            ):
                 hits.append((loc[0], gimmick.name, loc))
         issues = []
         for _, name, loc in sorted(hits)[:_MAX_ISSUES_PER_CHECK]:
             flagged.add(name)
-            issues.append(_issue(
-                CHECK_LATE_NEWCOMER, self.span(loc), "structural",
-                *_late_text(name, progress, threshold, self.english),
-            ))
+            issues.append(
+                _issue(
+                    CHECK_LATE_NEWCOMER,
+                    self.span(loc),
+                    "structural",
+                    *_late_text(name, progress, threshold, self.english),
+                )
+            )
         return issues
 
     # ― e) 新增能力 vs 旧能力新用法 ―
 
-    def check_ability_ratio(self, span: tuple[int, Optional[int]]) -> list[dict]:
+    def check_ability_ratio(self, span: tuple[int, int | None]) -> list[dict]:
         start = span[0]
-        chapter_new: list[tuple[int, str, Optional[Region]]] = []
+        chapter_new: list[tuple[int, str, Region | None]] = []
         earlier_new = 0
         old: list[_Gimmick] = []
         for gimmick in self.gimmicks:
             if gimmick.new_at(self.chapter):
                 loc = self.first_mention(gimmick.names)
                 if gimmick.proposed_rule or loc is not None:
-                    chapter_new.append(
-                        (loc[0] if loc else len(self.draft), gimmick.name, loc)
-                    )
+                    chapter_new.append((loc[0] if loc else len(self.draft), gimmick.name, loc))
             elif gimmick.valid_from is None:
-                continue        # 只有 use 提案、注册表里没有：既不算新也不算旧
+                continue  # 只有 use 提案、注册表里没有：既不算新也不算旧
             elif gimmick.valid_from >= start:
                 earlier_new += 1
             else:
                 old.append(gimmick)
         if not chapter_new:
-            return []           # 本章没新增能力：提示不可执行，不逐章刷屏
+            return []  # 本章没新增能力：提示不可执行，不逐章刷屏
         new_count = earlier_new + len(chapter_new)
         old_uses = self.history.old_gimmick_uses(start)
         old_uses += sum(1 for g in old if self.usage(g)[0])
@@ -586,10 +835,14 @@ class _Guard:
             return []
         chapter_new.sort(key=lambda h: h[:2])
         names = [name for _, name, _ in chapter_new][:3]
-        return [_issue(
-            CHECK_ABILITY_RATIO, self.span(chapter_new[0][2]), "structural",
-            *_ratio_text(new_count, old_uses, names, self.english),
-        )]
+        return [
+            _issue(
+                CHECK_ABILITY_RATIO,
+                self.span(chapter_new[0][2]),
+                "structural",
+                *_ratio_text(new_count, old_uses, names, self.english),
+            )
+        ]
 
 
 def _build_gimmicks(conn, proposals, entity_rows, alias_rows) -> list[_Gimmick]:
@@ -606,8 +859,9 @@ def _build_gimmicks(conn, proposals, entity_rows, alias_rows) -> list[_Gimmick]:
             continue
         by_name[name] = _Gimmick(
             name=name,
-            names=tuple(n for n in _unique([name, *aliases_by_name.get(name, [])])
-                        if _usable_name(n)),
+            names=tuple(
+                n for n in _unique([name, *aliases_by_name.get(name, [])]) if _usable_name(n)
+            ),
             gimmick_id=gid,
             valid_from=_as_int(valid_from),
             cost=_parse_json(cost_json),
@@ -641,10 +895,15 @@ def _build_entities(entity_rows, alias_rows, proposals, gimmick_names) -> list[_
         known.update(names)
         if not names or entity_type not in _RESOLVER_TYPES or name in gimmick_names:
             continue
-        out.append(_Entity(
-            name=name, names=names, entity_type=str(entity_type),
-            entity_id=entity_id, first_appear_chapter=_as_int(first_appear),
-        ))
+        out.append(
+            _Entity(
+                name=name,
+                names=names,
+                entity_type=str(entity_type),
+                entity_id=entity_id,
+                first_appear_chapter=_as_int(first_appear),
+            )
+        )
     # 本章提案提到、注册表里没有的具名实体：只在早前正文可证"从未出现"时才判新。
     for name in _proposal_entity_names(proposals):
         if name in known or _is_extra(name):
@@ -656,15 +915,16 @@ def _build_entities(entity_rows, alias_rows, proposals, gimmick_names) -> list[_
 
 # ── 历史证据（只读 SQL；任何 sqlite 错误都退化为"无证据/无法判断"）────────────
 
+
 class _History:
-    def __init__(self, conn: Optional[sqlite3.Connection], chapter: int, english: bool) -> None:
+    def __init__(self, conn: sqlite3.Connection | None, chapter: int, english: bool) -> None:
         self.conn = conn
         self.chapter = chapter
         self.english = english
-        self._text_available: Optional[bool] = None
-        self._text_cache: dict[str, Optional[bool]] = {}
+        self._text_available: bool | None = None
+        self._text_cache: dict[str, bool | None] = {}
         self._lookups = 0
-        self._bigram_index: Optional[bool] = None
+        self._bigram_index: bool | None = None
 
     def _exists(self, sql: str, params: tuple) -> bool:
         if self.conn is None:
@@ -681,14 +941,16 @@ class _History:
             if self.conn is not None and self.chapter > 1:
                 try:
                     indexed = {
-                        int(r[0]) for r in self.conn.execute(
+                        int(r[0])
+                        for r in self.conn.execute(
                             "SELECT DISTINCT CAST(chapter_no AS INTEGER) FROM drafts_fts"
                             " WHERE CAST(chapter_no AS INTEGER) BETWEEN 1 AND ?",
                             (self.chapter - 1,),
                         )
                     }
                     drafted = {
-                        int(r[0]) for r in self.conn.execute(
+                        int(r[0])
+                        for r in self.conn.execute(
                             "SELECT DISTINCT chapter FROM draft_index"
                             " WHERE chapter BETWEEN 1 AND ?",
                             (self.chapter - 1,),
@@ -704,6 +966,7 @@ class _History:
         或库里记录的 tokenizer_version 是 fallback-bigram。"""
         if self._bigram_index is None:
             from .. import tokenizer
+
             fallback = not getattr(tokenizer, "_HAS_JIEBA", False)
             if not fallback and self.conn is not None:
                 try:
@@ -716,7 +979,7 @@ class _History:
             self._bigram_index = fallback
         return self._bigram_index
 
-    def text_mentions(self, names: Iterable[str]) -> Optional[bool]:
+    def text_mentions(self, names: Iterable[str]) -> bool | None:
         """早前章节正文是否出现过任一名字：True / False / None（无法判断）。"""
         if self.conn is None or self.chapter <= 1:
             return None
@@ -730,7 +993,7 @@ class _History:
             unknown = unknown or found is None
         return None if unknown else False
 
-    def _scan_text(self, name: str) -> Optional[bool]:
+    def _scan_text(self, name: str) -> bool | None:
         compact = name.replace(" ", "")
         if not self.english and len(compact) > 2 and self.bigram_index():
             # 回退分词把正文存成"单字+bigram"重叠串（玄天老祖 → 玄玄天天天老老老祖祖），
@@ -743,6 +1006,7 @@ class _History:
             # 英文索引是小写词元串（含词形变体）：同一段落里名字的全部词元都在即算提到。
             # 多词名可能因此偏向"已出现"——只会少报，不会误报。
             from ..tokenizer import tokenize
+
             tokens = sorted(set(tokenize(name, "en-US").split()))
             if not tokens:
                 return None
@@ -762,7 +1026,7 @@ class _History:
             return None
         return row is not None
 
-    def entity_seen(self, entity_id: Optional[str], names: tuple[str, ...]) -> bool:
+    def entity_seen(self, entity_id: str | None, names: tuple[str, ...]) -> bool:
         if not names or self.chapter <= 1:
             return False
         ph = ",".join("?" * len(names))
@@ -824,7 +1088,8 @@ def _load_entity_registry(conn) -> tuple[list[tuple], list[tuple]]:
         return [], []
     try:
         entities = [
-            (r[0], r[1], r[2], r[3]) for r in conn.execute(
+            (r[0], r[1], r[2], r[3])
+            for r in conn.execute(
                 "SELECT id, canonical_name, entity_type, first_appear_chapter FROM entities"
                 " ORDER BY canonical_name"
             )
@@ -833,9 +1098,8 @@ def _load_entity_registry(conn) -> tuple[list[tuple], list[tuple]]:
         return [], []
     try:
         aliases = [
-            (r[0], str(r[1] or "").strip()) for r in conn.execute(
-                "SELECT entity_id, alias FROM entity_aliases ORDER BY alias"
-            )
+            (r[0], str(r[1] or "").strip())
+            for r in conn.execute("SELECT entity_id, alias FROM entity_aliases ORDER BY alias")
         ]
     except sqlite3.Error:
         aliases = []
@@ -848,7 +1112,8 @@ def _load_gimmicks(conn) -> list[tuple]:
         return []
     try:
         return [
-            (r[0], r[1], r[2], r[3], r[4], r[5]) for r in conn.execute(
+            (r[0], r[1], r[2], r[3], r[4], r[5])
+            for r in conn.execute(
                 "SELECT gr.id, gr.gimmick_name, gr.valid_from_chapter, gr.cost_json,"
                 " gr.fact_id, gr.source_fact_id"
                 " FROM gimmick_rules gr LEFT JOIN facts f ON f.id = gr.source_fact_id"
@@ -862,7 +1127,8 @@ def _load_gimmicks(conn) -> list[tuple]:
 
 # ── 卷进度（与 Orchestrator._volume_progress 同口径；craft 不导入 orchestrator）──
 
-def _volume_span(conn, chapter: int, plan_context: Any) -> Optional[tuple[int, Optional[int]]]:
+
+def _volume_span(conn, chapter: int, plan_context: Any) -> tuple[int, int | None] | None:
     """本章所属卷的 (start, end)；end=None 表示该卷仍在写（无进度，只做 e）。"""
     if conn is not None:
         try:
@@ -893,7 +1159,7 @@ def _volume_span(conn, chapter: int, plan_context: Any) -> Optional[tuple[int, O
     return None
 
 
-def _volume_progress(span: tuple[int, Optional[int]], chapter: int) -> Optional[float]:
+def _volume_progress(span: tuple[int, int | None], chapter: int) -> float | None:
     start, end = span
     if end is None or end <= start:
         return None
@@ -902,8 +1168,10 @@ def _volume_progress(span: tuple[int, Optional[int]], chapter: int) -> Optional[
 
 # ── 上下文解析 ──────────────────────────────────────────────────────────────
 
+
 def _plausibility_config(workspace: Mapping) -> Any:
     from ..config import PlausibilityConfig
+
     cfg = workspace.get("cfg")
     if isinstance(cfg, PlausibilityConfig):
         return cfg
@@ -927,6 +1195,7 @@ def _is_english(ctx: Any, workspace: Mapping, conn, chapter: int) -> bool:
     if not isinstance(profile, Mapping) and conn is not None:
         try:
             from ..writing_profiles import get_project_writing_profile
+
             profile = get_project_writing_profile(conn, chapter=chapter)
         except Exception:
             profile = None
@@ -944,6 +1213,7 @@ def _plan_context(workspace: Mapping, conn, chapter: int) -> Any:
     # 治理端点只给 draft/beats/proposals：按章号只读地取一次契约与卷信息。
     try:
         from ..planning.context import gather_plan_context
+
         return gather_plan_context(conn, chapter, lookahead_chapters=0)
     except Exception:
         return None
@@ -967,8 +1237,7 @@ def _is_resolving(contract: Mapping, beats: list[Mapping]) -> bool:
     if _non_empty(contract.get("must_resolve")):
         return True
     return any(
-        b.get("beat_type") == "payoff_beat"
-        for b in [*_beats(contract.get("beats")), *beats]
+        b.get("beat_type") == "payoff_beat" for b in [*_beats(contract.get("beats")), *beats]
     )
 
 
@@ -1001,7 +1270,7 @@ def _resolving_regions(length: int, beats: list[Mapping], tail_ratio: float) -> 
     return merged
 
 
-def _hook_start(length: int, beats: list[Mapping], tail_ratio: float) -> Optional[int]:
+def _hook_start(length: int, beats: list[Mapping], tail_ratio: float) -> int | None:
     """最后一个 beat 是 hook 时，章末钩子段的起点（与 _resolving_regions 去掉的段同口径）。"""
     n = len(beats)
     if n < 2 or beats[-1].get("beat_type") != "hook":
@@ -1014,6 +1283,7 @@ def _in_regions(pos: int, regions: list[Region]) -> bool:
 
 
 # ── 提案解析 ────────────────────────────────────────────────────────────────
+
 
 def _proposal_new(proposal: Mapping) -> Mapping:
     new = proposal.get("new")
@@ -1046,7 +1316,7 @@ def _proposal_entity_names(proposals: list[Mapping]) -> list[str]:
     return [name for name in names if name not in non_resolvers]
 
 
-def _locate_evidence(draft: str, proposal: Mapping) -> Optional[Region]:
+def _locate_evidence(draft: str, proposal: Mapping) -> Region | None:
     refs = proposal.get("evidence_refs")
     for ref in refs if isinstance(refs, list) else []:
         quote = str(ref.get("quote") or "").strip() if isinstance(ref, Mapping) else ""
@@ -1058,6 +1328,7 @@ def _locate_evidence(draft: str, proposal: Mapping) -> Optional[Region]:
 
 
 # ── 名字与正文 ──────────────────────────────────────────────────────────────
+
 
 def _usable_name(name: str) -> bool:
     """单字中文名、无字母的英文串噪声太大，不参与匹配。"""
@@ -1122,7 +1393,7 @@ def _sentence(text: str, start: int, end: int, english: bool) -> str:
 def _use_verb_negations(segment: str, english: bool) -> list[bool]:
     """segment 里每个"使用"类动词是否被否定（True=被否定），按词表顺序。"""
     flags = [
-        bool(_EN_NEGATION.search(segment[max(0, m.start() - 24):m.start()]))
+        bool(_EN_NEGATION.search(segment[max(0, m.start() - 24) : m.start()]))
         for m in _EN_USE_VERB.finditer(segment)
     ]
     if english:
@@ -1140,21 +1411,25 @@ def _zh_negated(text: str, pos: int) -> bool:
 
     否定词与动词之间隔一个副词也算（"已无法再施展""从不轻易使用"）。
     """
-    if text[max(0, pos - 3):pos] in _ZH_DOUBLE_NEGATION:
+    if text[max(0, pos - 3) : pos] in _ZH_DOUBLE_NEGATION:
         return False
-    before = text[max(0, pos - 2):pos]
+    before = text[max(0, pos - 2) : pos]
     if before in _ZH_PSEUDO_NEGATION:
         return False
     if any(neg in before for neg in _ZH_NEGATION):
         return True
-    wider = text[max(0, pos - 6):pos]
+    wider = text[max(0, pos - 6) : pos]
     if any(d in wider for d in _ZH_DOUBLE_NEGATION):
         return False
     return bool(_ZH_NEGATED_VERB.search(wider))
 
 
 def _mention_role(
-    text: str, start: int, end: int, others: list[str], english: bool,
+    text: str,
+    start: int,
+    end: int,
+    others: list[str],
+    english: bool,
 ) -> str:
     """一次提及在高潮段里的角色：victim（被打败）/ actor（出手）/ onlooker（旁观）/ other。
 
@@ -1172,21 +1447,24 @@ def _mention_role(
         if 0 <= pos < cut:
             cut = pos
     for match in re.finditer(r"[，,；;：:]", after[:cut]):
-        rest = after[match.end():cut]
-        breaker = (_EN_SUBJECT_BREAK.match(rest) if english
-                   else _ZH_SUBJECT_BREAK.match(rest.lstrip()))
+        rest = after[match.end() : cut]
+        breaker = (
+            _EN_SUBJECT_BREAK.match(rest) if english else _ZH_SUBJECT_BREAK.match(rest.lstrip())
+        )
         if breaker:
             cut = match.end()
             break
     run = after[:cut]
     if english:
-        victim = (_EN_HIT_BEFORE.search(prefix) or _EN_PASSIVE_AFTER.match(run)
-                  or _EN_DEFEAT.search(run))
+        victim = (
+            _EN_HIT_BEFORE.search(prefix) or _EN_PASSIVE_AFTER.match(run) or _EN_DEFEAT.search(run)
+        )
         actor = _EN_ACTION.search(run) or _EN_USE_VERB.search(run)
         onlooker = _EN_ONLOOKER.search(run)
     else:
-        victim = (_ZH_HIT_BEFORE.search(prefix) or _ZH_PASSIVE_AFTER.match(run)
-                  or _ZH_DEFEAT.search(run))
+        victim = (
+            _ZH_HIT_BEFORE.search(prefix) or _ZH_PASSIVE_AFTER.match(run) or _ZH_DEFEAT.search(run)
+        )
         actor = _ZH_ACTION.search(run)
         onlooker = _ZH_ONLOOKER.search(run)
     if victim:
@@ -1234,7 +1512,8 @@ def _cost_keywords(cost: Any) -> list[str]:
     for leaf in leaves:
         if _CJK.search(leaf):
             candidates = [
-                term for segment in re.split(r"[^\u3400-\u9fff]+", leaf)
+                term
+                for segment in re.split(r"[^\u3400-\u9fff]+", leaf)
                 for term in _zh_cost_terms(segment)
             ]
         else:
@@ -1249,7 +1528,7 @@ def _cost_keywords(cost: Any) -> list[str]:
 
 
 def _zh_cost_terms(segment: str) -> list[str]:
-    """"消耗十年寿元" → ["消耗十年寿元", "寿元"]；"灵力耗尽" → ["灵力耗尽", "灵力"]；
+    """ "消耗十年寿元" → ["消耗十年寿元", "寿元"]；"灵力耗尽" → ["灵力耗尽", "灵力"]；
     "精神力消耗" → [.., "精神力"]；"短暂虚弱" → [.., "虚弱"]；"折寿十年" → [.., "寿"]；
     "三日内无法动用灵力" → ["灵力"]（整段超过 8 字不单独作关键词）。"""
     segment = segment.strip()
@@ -1262,7 +1541,7 @@ def _zh_cost_terms(segment: str) -> list[str]:
         stripped = _ZH_COST_RESULT_SUFFIX.sub("", stripped)
         match = _ZH_QUANTITY.match(stripped)
         if match:
-            stripped = _ZH_QUANTITY_TAIL.sub("", stripped[match.end():])
+            stripped = _ZH_QUANTITY_TAIL.sub("", stripped[match.end() :])
         if stripped == core or not stripped:
             break
         core = stripped
@@ -1292,7 +1571,8 @@ def _contains_keyword(text: str, keyword: str) -> bool:
 
 # ── 通用小工具 ──────────────────────────────────────────────────────────────
 
-def _as_int(value: Any) -> Optional[int]:
+
+def _as_int(value: Any) -> int | None:
     if value is None or isinstance(value, bool):
         return None
     try:
@@ -1385,12 +1665,19 @@ def _newcomer_text(entity: _Entity, debut_in_climax: bool, english: bool) -> tup
 
 
 def _undemonstrated_text(
-    name: str, new_now: bool, used: bool, soft: bool, english: bool,
+    name: str,
+    new_now: bool,
+    used: bool,
+    soft: bool,
+    english: bool,
 ) -> tuple[str, str]:
     """used=True：高潮段明确动用（提案 evidence / 使用动词）；False：只在高潮段出现，措辞放软。"""
     if english:
-        reason = ("is first established in this chapter" if new_now
-                  else "has never been shown or used before")
+        reason = (
+            "is first established in this chapter"
+            if new_now
+            else "has never been shown or used before"
+        )
         if soft:
             return (
                 f"Note: {name} {reason} and appears in the climax. Soft magic may stay "

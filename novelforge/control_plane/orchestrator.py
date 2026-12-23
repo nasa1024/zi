@@ -2,12 +2,12 @@
 
 流程：0.init → 1.RECALL+PACING → 2.PLAN → 3.DRAFT → 4.CHECK → 5.REVISE(loop) → 6.DEDUP+CONFLICT+GATE → 7.COMMIT
 """
+
 from __future__ import annotations
 
 import json
 import sqlite3
 from dataclasses import dataclass, field
-from typing import Optional
 
 from ..config import NovelForgeConfig
 from ..contracts import FactCandidate, RunContext, normalize_proposal_fact_type
@@ -15,7 +15,7 @@ from ..craft.extensions import build_draft_briefs, settle_steps
 from ..craft.pacing import PacingController
 from ..dedup.dedup_engine import DeduplicationEngine
 from ..governance.conflict import ConflictSet, classify_risk, detect_conflict
-from ..governance.gate import GateOutcome, Route, apply_gate_routes
+from ..governance.gate import GateOutcome, apply_gate_routes
 from ..governance.promotion_policy import GateDecision, PromotionPolicy
 from ..ids import new_id
 from ..memory.recall import gather_hard_context
@@ -26,16 +26,16 @@ from ..planning.alignment import (
 )
 from ..planning.context import gather_plan_context
 from ..world.replay import get_world_state
-from .budget import BudgetLedger, CircuitTripped
-from .llm.gateway import LLMGateway
-from .llm.tiers import ModelTier
-from .skill_base import SkillContext, SkillResult
-from .skill_registry import SkillRegistry, get_registry
 from ..writing_profiles import (
     compile_system_prompt,
     get_project_writing_profile,
     profile_prompt_block,
 )
+from .budget import CircuitTripped
+from .llm.gateway import LLMGateway
+from .llm.tiers import ModelTier
+from .skill_base import SkillContext
+from .skill_registry import SkillRegistry, get_registry
 
 
 class DraftRevisionConflict(RuntimeError):
@@ -58,16 +58,16 @@ class ChapterOutcome:
     fact_ids_committed: list[str] = field(default_factory=list)
     candidates_queued: list[str] = field(default_factory=list)
     issues: list[dict] = field(default_factory=list)
-    gate: Optional[GateOutcome] = None
-    error: Optional[str] = None
+    gate: GateOutcome | None = None
+    error: str | None = None
     usage_tokens: int = 0
     usage_usd: float = 0.0
     cache_read_tokens: int = 0
-    quality_score: Optional[float] = None
-    quality_dimensions: Optional[dict] = None  # {hook,pacing,character,prose: 0-10}
-    state_degraded: bool = False   # P1#11: 结算块失败但正文已落袋（连载继续，留修复入口）
-    alignment_report: Optional[dict] = None
-    recommended_plan_action: Optional[str] = None
+    quality_score: float | None = None
+    quality_dimensions: dict | None = None  # {hook,pacing,character,prose: 0-10}
+    state_degraded: bool = False  # P1#11: 结算块失败但正文已落袋（连载继续，留修复入口）
+    alignment_report: dict | None = None
+    recommended_plan_action: str | None = None
 
     def summary(self) -> str:
         if not self.ok:
@@ -115,7 +115,8 @@ def _ensure_final_proposals(
         # Retain only proposals whose explicit evidence/value still occurs in
         # the accepted text; removed events must not leak into settlement.
         workspace["proposals"] = [
-            proposal for proposal in previous_proposals
+            proposal
+            for proposal in previous_proposals
             if _proposal_supported_by_text(proposal, draft_text)
         ]
     workspace["proposal_source_text"] = draft_text
@@ -125,10 +126,7 @@ def _ensure_final_proposals(
 
 def _proposal_supported_by_text(proposal: dict, draft_text: str) -> bool:
     refs = proposal.get("evidence_refs") or []
-    quotes = [
-        str(ref.get("quote") or "").strip()
-        for ref in refs if isinstance(ref, dict)
-    ]
+    quotes = [str(ref.get("quote") or "").strip() for ref in refs if isinstance(ref, dict)]
     quotes = [quote for quote in quotes if quote]
     if quotes:
         return any(quote in draft_text for quote in quotes)
@@ -149,8 +147,8 @@ def validate_final_candidate(
     draft_text: str,
     *,
     plan_context=None,
-    proposals: Optional[list[dict]] = None,
-    registry: Optional[SkillRegistry] = None,
+    proposals: list[dict] | None = None,
+    registry: SkillRegistry | None = None,
     score_quality: bool = True,
     judge_tier: str = "mid",
 ) -> dict:
@@ -167,7 +165,8 @@ def validate_final_candidate(
         workspace.get("writing_profile")
         or skill_ctx.extra.get("writing_profile")
         or get_project_writing_profile(
-            skill_ctx.conn, chapter=skill_ctx.target_chapter,
+            skill_ctx.conn,
+            chapter=skill_ctx.target_chapter,
         )
     )
     workspace["writing_profile"] = writing_profile
@@ -178,9 +177,7 @@ def validate_final_candidate(
     if not workspace.get("beats") and context is not None:
         workspace["beats"] = list(context.selected_beats)
     if workspace.get("world_state") is None:
-        workspace["world_state"] = get_world_state(
-            skill_ctx.as_of_chapter, skill_ctx.conn
-        )
+        workspace["world_state"] = get_world_state(skill_ctx.as_of_chapter, skill_ctx.conn)
 
     check_ctx = SkillContext(
         project_id=skill_ctx.project_id,
@@ -204,6 +201,7 @@ def validate_final_candidate(
     continuity_issues = list(workspace.get("continuity_issues") or [])
 
     from ..planning.scoring import evaluate_candidate_against_plan
+
     plan_evaluation = evaluate_candidate_against_plan(
         draft_text,
         chapter_contract=getattr(context, "current_contract", None),
@@ -218,12 +216,10 @@ def validate_final_candidate(
         # detail_json.  Absence is then "unknown", not proof of a broken beat
         # contract; retain all other craft checks.
         raw_craft_issues = [
-            issue for issue in raw_craft_issues
-            if issue.get("check") != "beat_contract"
+            issue for issue in raw_craft_issues if issue.get("check") != "beat_contract"
         ]
     craft_issues = [
-        issue if issue.get("source") else {"source": "craft", **issue}
-        for issue in raw_craft_issues
+        issue if issue.get("source") else {"source": "craft", **issue} for issue in raw_craft_issues
     ]
     issues = continuity_issues + plan_issues + craft_issues
     hard_blocks = [issue for issue in issues if issue.get("severity") == "block"]
@@ -231,6 +227,7 @@ def validate_final_candidate(
     quality = None
     if score_quality and draft_text:
         from ..craft.candidate_judge import score_chapter_detailed
+
         quality = score_chapter_detailed(
             skill_ctx.llm,
             judge_tier,
@@ -257,8 +254,8 @@ class Orchestrator:
     def __init__(
         self,
         gateway: LLMGateway,
-        registry: Optional[SkillRegistry] = None,
-        cfg: Optional[NovelForgeConfig] = None,
+        registry: SkillRegistry | None = None,
+        cfg: NovelForgeConfig | None = None,
     ) -> None:
         self._gw = gateway
         self._reg = registry or get_registry()
@@ -283,13 +280,13 @@ class Orchestrator:
         conn: sqlite3.Connection,
         *,
         chapter_goal: str = "",
-        entity_ids: Optional[list[str]] = None,
-        keyword_query: Optional[str] = None,
-        interaction_mode: Optional[str] = None,
+        entity_ids: list[str] | None = None,
+        keyword_query: str | None = None,
+        interaction_mode: str | None = None,
         progress_cb=None,  # Optional[Callable[[str, str, dict], None]]
-        predrafted_text: Optional[str] = None,
-        predrafted_beats: Optional[list[dict]] = None,
-        batch_id: Optional[str] = None,
+        predrafted_text: str | None = None,
+        predrafted_beats: list[dict] | None = None,
+        batch_id: str | None = None,
     ) -> ChapterOutcome:
         """生成并提交一章。
 
@@ -316,8 +313,12 @@ class Orchestrator:
         except Exception:
             generation_model = None
         _begin_pipeline_run(
-            conn, chapter, cfg.project_id, run_id,
-            writing_profile=writing_profile, model_id=generation_model,
+            conn,
+            chapter,
+            cfg.project_id,
+            run_id,
+            writing_profile=writing_profile,
+            model_id=generation_model,
             batch_id=batch_id,
         )
         workspace: dict = {
@@ -349,7 +350,9 @@ class Orchestrator:
         try:
             # ── 1. RECALL + PACING ────────────────────────────────────────────
             recall_pack = gather_recall_pack(
-                cfg, conn, chapter,
+                cfg,
+                conn,
+                chapter,
                 entity_ids=entity_ids,
                 keyword_query=keyword_query,
                 chapter_goal=chapter_goal,
@@ -382,6 +385,7 @@ class Orchestrator:
             # P1#9：文风锚点 few-shot——按本章细纲目标情绪选段，注入动态段。
             # 无情绪/无匹配锚点 → 空块（fail-fast 不瞎编）；不碰稳定前缀，缓存无损。
             from ..craft.style_anchor import pick_style_anchors, render_anchor_block
+
             try:
                 emo_row = conn.execute(
                     "SELECT target_emotion FROM chapter_cards WHERE chapter=?",
@@ -389,7 +393,7 @@ class Orchestrator:
                 ).fetchone()
                 target_emotion = emo_row["target_emotion"] if emo_row else None
             except sqlite3.OperationalError:
-                target_emotion = None   # 老库无 v13 列
+                target_emotion = None  # 老库无 v13 列
             workspace["style_anchor_block"] = render_anchor_block(
                 pick_style_anchors(
                     conn,
@@ -402,8 +406,8 @@ class Orchestrator:
 
             # PacingController：读取节拍状态，附加建议到 chapter_goal
             pacing_state = pacing.get_state(
-                conn, max_low_streak=getattr(getattr(cfg, "polarity", None),
-                                             "max_low_streak", None),
+                conn,
+                max_low_streak=getattr(getattr(cfg, "polarity", None), "max_low_streak", None),
             )
             workspace["pacing_state"] = pacing_state
             hint = _profile_pacing_hint(writing_profile, pacing, pacing_state)
@@ -412,18 +416,26 @@ class Orchestrator:
 
             # v22：特性扩展的动态提示块（承诺提醒/转机要求/信息差机会…）。
             # 只进动态段（planner 与 draft 均在契约之后渲染），绝不进入稳定前缀。
-            workspace["cfg"] = cfg   # 供 craft 扩展检查读取各特性配置（F2 plausibility）
+            workspace["cfg"] = cfg  # 供 craft 扩展检查读取各特性配置（F2 plausibility）
             workspace["craft_brief"] = build_draft_briefs(
-                conn, chapter, workspace, language=content_language, cfg=cfg,
+                conn,
+                chapter,
+                workspace,
+                language=content_language,
+                cfg=cfg,
             )
 
             if progress_cb:
-                progress_cb("recall", "ok", {
-                    "future_cards": len(plan_context.lookahead),
-                    "active_arcs": len(plan_context.active_arcs),
-                    "due_milestones": len(plan_context.due_milestones),
-                    "locked_contract": plan_context.has_locked_contract,
-                })
+                progress_cb(
+                    "recall",
+                    "ok",
+                    {
+                        "future_cards": len(plan_context.lookahead),
+                        "active_arcs": len(plan_context.active_arcs),
+                        "due_milestones": len(plan_context.due_milestones),
+                        "locked_contract": plan_context.has_locked_contract,
+                    },
+                )
 
             # ── 2. PLAN ───────────────────────────────────────────────────────
             if predrafted_text is not None and predrafted_beats is not None:
@@ -431,33 +443,46 @@ class Orchestrator:
                 workspace["beats"] = [dict(b) for b in predrafted_beats if isinstance(b, dict)]
                 workspace["planner_source"] = "batch"
                 if progress_cb:
-                    progress_cb("plan", "ok", {
-                        "source": "batch",
-                        "beats": len(workspace["beats"]),
-                    })
+                    progress_cb(
+                        "plan",
+                        "ok",
+                        {
+                            "source": "batch",
+                            "beats": len(workspace["beats"]),
+                        },
+                    )
             elif plan_context.has_locked_contract:
                 # 用户/Agent 已选细纲就是本章契约。Planner 不得静默重写。
                 workspace["beats"] = plan_context.selected_beats
                 workspace["planner_source"] = "selected_contract"
                 if progress_cb:
-                    progress_cb("plan", "ok", {
-                        "source": "selected_contract",
-                        "beats": len(plan_context.selected_beats),
-                    })
+                    progress_cb(
+                        "plan",
+                        "ok",
+                        {
+                            "source": "selected_contract",
+                            "beats": len(plan_context.selected_beats),
+                        },
+                    )
             else:
                 plan_result = self._reg.invoke("planner", skill_ctx)
                 workspace["planner_source"] = "generated"
                 if progress_cb:
-                    progress_cb("plan", "ok" if plan_result.ok else "blocked", {
-                        "source": "generated",
-                    })
+                    progress_cb(
+                        "plan",
+                        "ok" if plan_result.ok else "blocked",
+                        {
+                            "source": "generated",
+                        },
+                    )
                 if not plan_result.ok:
                     workspace["beats"] = []
 
             # ── 3. DRAFT（M3-①: n_candidates>1 时多候选 + 三级漏斗择优；
             #             候选间无依赖 → 线程池并行，单章等待时间 ≈ 最慢一稿）──
-            n_cands = max(1, min(3, getattr(getattr(cfg, "candidates", None),
-                                            "n_candidates", 1) or 1))
+            n_cands = max(
+                1, min(3, getattr(getattr(cfg, "candidates", None), "n_candidates", 1) or 1)
+            )
             if predrafted_text is not None:
                 # v22/F6：正文已由多章连写调用产出，跳过起草；其后流程逐字节不变。
                 workspace["draft_text"] = predrafted_text
@@ -470,6 +495,7 @@ class Orchestrator:
                 from concurrent.futures import ThreadPoolExecutor
 
                 from ..craft.candidate_judge import select_best
+
                 spread = getattr(cfg.candidates, "temperature_spread", 0.15)
 
                 def _gen_candidate(i: int) -> dict:
@@ -485,8 +511,7 @@ class Orchestrator:
                         llm=skill_ctx.llm,
                         conn=skill_ctx.conn,
                         workspace=dict(workspace),
-                        extra={**skill_ctx.extra,
-                               "temperature": max(0.1, 1.0 - i * spread)},
+                        extra={**skill_ctx.extra, "temperature": max(0.1, 1.0 - i * spread)},
                     )
                     try:
                         r = self._reg.invoke("chapter_draft", local_ctx)
@@ -501,8 +526,7 @@ class Orchestrator:
                         "ok": ok,
                     }
 
-                with ThreadPoolExecutor(max_workers=n_cands,
-                                        thread_name_prefix="cand") as pool:
+                with ThreadPoolExecutor(max_workers=n_cands, thread_name_prefix="cand") as pool:
                     cand_list: list[dict] = list(pool.map(_gen_candidate, range(n_cands)))
                 report = select_best(
                     cand_list,
@@ -526,27 +550,31 @@ class Orchestrator:
                         for c in cand_list
                     ],
                     "length_unit": (
-                        "words" if writing_profile["content_language"].startswith("en")
+                        "words"
+                        if writing_profile["content_language"].startswith("en")
                         else "characters"
                     ),
                     "beats": list(workspace.get("beats") or []),
                     "selected_by": "auto",
                     # 候选全文 + 提案持久化（M6: human_gate 下前端 3 选 1 换稿的数据源）
                     "candidates": [
-                        {"draft_text": c["draft_text"][:20000],
-                         "proposals": c["proposals"]}
+                        {"draft_text": c["draft_text"][:20000], "proposals": c["proposals"]}
                         for c in cand_list
                     ],
                 }
                 draft_ok = winner["ok"]
                 if progress_cb:
-                    progress_cb("candidates", "ok", {
-                        "n": n_cands,
-                        "winner": report["winner"],
-                        "scores": report["scores"],
-                        "reason": report["reason"],
-                        "judge_disagreement": report.get("judge_disagreement"),
-                    })
+                    progress_cb(
+                        "candidates",
+                        "ok",
+                        {
+                            "n": n_cands,
+                            "winner": report["winner"],
+                            "scores": report["scores"],
+                            "reason": report["reason"],
+                            "judge_disagreement": report.get("judge_disagreement"),
+                        },
+                    )
 
             _draft_length = _content_units(
                 workspace.get("draft_text", ""), writing_profile["content_language"]
@@ -559,23 +587,31 @@ class Orchestrator:
                         and not writing_profile["content_language"].startswith("en")
                     )
                 )
-                progress_cb("draft", "ok" if draft_stage_ok else "blocked",
-                            {
-                                "length": _draft_length,
-                                "unit": "words" if writing_profile["content_language"].startswith("en") else "characters",
-                            })
+                progress_cb(
+                    "draft",
+                    "ok" if draft_stage_ok else "blocked",
+                    {
+                        "length": _draft_length,
+                        "unit": "words"
+                        if writing_profile["content_language"].startswith("en")
+                        else "characters",
+                    },
+                )
             if not draft_ok and not workspace.get("draft_text"):
                 _fail_pipeline_run(
-                    conn, run_id, "draft_empty", {"chapter": chapter},
+                    conn,
+                    run_id,
+                    "draft_empty",
+                    {"chapter": chapter},
                 )
                 return ChapterOutcome(
-                    chapter=chapter, ok=False, run_id=run_id,
+                    chapter=chapter,
+                    ok=False,
+                    run_id=run_id,
                     error="draft 失败: 所有候选均无产出",
                     usage_tokens=ledger.tokens_spent - _tokens0,
                     usage_usd=ledger.usd_spent - _usd0,
-                    cache_read_tokens=(
-                        getattr(ledger, "cache_read_tokens", 0) - _cache0
-                    ),
+                    cache_read_tokens=(getattr(ledger, "cache_read_tokens", 0) - _cache0),
                 )
 
             # English language and hard word floor are locked profile
@@ -583,20 +619,28 @@ class Orchestrator:
             # already retried invalid output; never extract or persist a last
             # invalid response merely because it contains some text.
             profile_blocks = _locked_profile_blocks(
-                workspace.get("draft_text", ""), writing_profile,
+                workspace.get("draft_text", ""),
+                writing_profile,
             )
             if profile_blocks:
                 _fail_pipeline_run(
-                    conn, run_id, "writing_profile_constraints", {
+                    conn,
+                    run_id,
+                    "writing_profile_constraints",
+                    {
                         "chapter": chapter,
                         "issues": profile_blocks,
                     },
                 )
                 if progress_cb:
-                    progress_cb("draft", "blocked", {
-                        "reason": "writing_profile_constraints",
-                        "issues": profile_blocks,
-                    })
+                    progress_cb(
+                        "draft",
+                        "blocked",
+                        {
+                            "reason": "writing_profile_constraints",
+                            "issues": profile_blocks,
+                        },
+                    )
                 return ChapterOutcome(
                     chapter=chapter,
                     ok=False,
@@ -606,9 +650,7 @@ class Orchestrator:
                     error="draft failed locked writing-profile constraints",
                     usage_tokens=ledger.tokens_spent - _tokens0,
                     usage_usd=ledger.usd_spent - _usd0,
-                    cache_read_tokens=(
-                        getattr(ledger, "cache_read_tokens", 0) - _cache0
-                    ),
+                    cache_read_tokens=(getattr(ledger, "cache_read_tokens", 0) - _cache0),
                 )
 
             # Only the selected final candidate gets state-change extraction.
@@ -623,11 +665,12 @@ class Orchestrator:
             continuity_issues: list[dict] = workspace.get("continuity_issues", [])
             craft_issues: list[dict] = workspace.get("craft_issues", [])
             plan_issues = check_plan_alignment(
-                plan_context, workspace.get("draft_text", ""), chapter)
+                plan_context, workspace.get("draft_text", ""), chapter
+            )
             workspace["plan_issues"] = plan_issues
-            all_issues: list[dict] = continuity_issues + [
-                {"source": "craft", **i} for i in craft_issues
-            ] + plan_issues
+            all_issues: list[dict] = (
+                continuity_issues + [{"source": "craft", **i} for i in craft_issues] + plan_issues
+            )
             if progress_cb:
                 progress_cb("check", "ok", {"issues": len(all_issues)})
 
@@ -654,15 +697,18 @@ class Orchestrator:
                 continuity_issues = workspace.get("continuity_issues", [])
                 craft_issues = workspace.get("craft_issues", [])
                 plan_issues = check_plan_alignment(
-                    plan_context, workspace.get("draft_text", ""), chapter)
+                    plan_context, workspace.get("draft_text", ""), chapter
+                )
                 workspace["plan_issues"] = plan_issues
-                all_issues = continuity_issues + [
-                    {"source": "craft", **i} for i in craft_issues
-                ] + plan_issues
+                all_issues = (
+                    continuity_issues
+                    + [{"source": "craft", **i} for i in craft_issues]
+                    + plan_issues
+                )
                 hard_blocks = [i for i in all_issues if i.get("severity") == "block"]
 
             # ── 5b. 质量评分 + 软问题润色（M5-⑦，enabled=False 时零额外调用）──
-            quality_score: Optional[float] = None
+            quality_score: float | None = None
             qcfg = getattr(cfg, "quality", None)
             if qcfg is not None and qcfg.enabled and workspace.get("draft_text"):
                 quality_score = self._quality_pass(
@@ -677,31 +723,42 @@ class Orchestrator:
                 continuity_issues = workspace.get("continuity_issues", [])
                 craft_issues = workspace.get("craft_issues", [])
                 plan_issues = check_plan_alignment(
-                    plan_context, workspace.get("draft_text", ""), chapter)
+                    plan_context, workspace.get("draft_text", ""), chapter
+                )
                 workspace["plan_issues"] = plan_issues
-                all_issues = continuity_issues + [
-                    {"source": "craft", **i} for i in craft_issues
-                ] + plan_issues
+                all_issues = (
+                    continuity_issues
+                    + [{"source": "craft", **i} for i in craft_issues]
+                    + plan_issues
+                )
 
             # A revise/polish pass can replace the accepted text.  Re-evaluate
             # the two locked English constraints immediately before durability
             # so no later mutation can bypass them.
             final_profile_blocks = _locked_profile_blocks(
-                workspace.get("draft_text", ""), writing_profile,
+                workspace.get("draft_text", ""),
+                writing_profile,
             )
             if final_profile_blocks:
                 all_issues = _merge_issues(all_issues, final_profile_blocks)
                 _fail_pipeline_run(
-                    conn, run_id, "writing_profile_constraints", {
+                    conn,
+                    run_id,
+                    "writing_profile_constraints",
+                    {
                         "chapter": chapter,
                         "issues": final_profile_blocks,
                     },
                 )
                 if progress_cb:
-                    progress_cb("check", "blocked", {
-                        "reason": "writing_profile_constraints",
-                        "issues": final_profile_blocks,
-                    })
+                    progress_cb(
+                        "check",
+                        "blocked",
+                        {
+                            "reason": "writing_profile_constraints",
+                            "issues": final_profile_blocks,
+                        },
+                    )
                 return ChapterOutcome(
                     chapter=chapter,
                     ok=False,
@@ -711,9 +768,7 @@ class Orchestrator:
                     error="revised draft failed locked writing-profile constraints",
                     usage_tokens=ledger.tokens_spent - _tokens0,
                     usage_usd=ledger.usd_spent - _usd0,
-                    cache_read_tokens=(
-                        getattr(ledger, "cache_read_tokens", 0) - _cache0
-                    ),
+                    cache_read_tokens=(getattr(ledger, "cache_read_tokens", 0) - _cache0),
                     quality_score=quality_score,
                     quality_dimensions=workspace.get("quality_dimensions"),
                 )
@@ -722,7 +777,11 @@ class Orchestrator:
             draft_text: str = workspace.get("draft_text", "")
             proposals: list[dict] = list(workspace.get("proposals") or [])
             draft_id = _persist_draft(
-                conn, draft_text, chapter, cfg.project_id, cfg.db_path,
+                conn,
+                draft_text,
+                chapter,
+                cfg.project_id,
+                cfg.db_path,
                 writing_profile=writing_profile,
             )
 
@@ -745,11 +804,15 @@ class Orchestrator:
                 workspace["proposals"] = proposals
                 conn.commit()
                 if progress_cb:
-                    progress_cb("plan_alignment", "ok", {
-                        "divergence_score": alignment.report.divergence_score,
-                        "divergence_level": alignment.report.divergence_level,
-                        "recommended_plan_action": alignment.report.decision,
-                    })
+                    progress_cb(
+                        "plan_alignment",
+                        "ok",
+                        {
+                            "divergence_score": alignment.report.divergence_score,
+                            "divergence_level": alignment.report.divergence_level,
+                            "recommended_plan_action": alignment.report.decision,
+                        },
+                    )
             except Exception as exc:
                 try:
                     conn.rollback()
@@ -759,25 +822,26 @@ class Orchestrator:
 
             # ── 7. SETTLE（canon 结算 + 写回类结算；失败降级不阻塞连载）──────
             settle = self._settle_chapter(
-                skill_ctx, conn, chapter, draft_text, proposals, pacing,
+                skill_ctx,
+                conn,
+                chapter,
+                draft_text,
+                proposals,
+                pacing,
                 draft_id=draft_id,
                 progress_cb=progress_cb,
                 interaction_mode=resolved_interaction_mode,
             )
 
             plan_reconcile = settle.get("plan_reconcile") or {}
-            final_alignment_report = (
-                plan_reconcile.get("alignment_report")
-                or (
-                    workspace["alignment_report"].model_dump(mode="json")
-                    if hasattr(workspace.get("alignment_report"), "model_dump")
-                    else workspace.get("alignment_report")
-                )
+            final_alignment_report = plan_reconcile.get("alignment_report") or (
+                workspace["alignment_report"].model_dump(mode="json")
+                if hasattr(workspace.get("alignment_report"), "model_dump")
+                else workspace.get("alignment_report")
             )
-            recommended_plan_action = (
-                plan_reconcile.get("recommended_plan_action")
-                or workspace.get("recommended_plan_action")
-            )
+            recommended_plan_action = plan_reconcile.get(
+                "recommended_plan_action"
+            ) or workspace.get("recommended_plan_action")
 
             run_detail = workspace.get("candidate_report")
             run_detail = {
@@ -795,20 +859,21 @@ class Orchestrator:
             if workspace.get("patch_stats"):
                 run_detail = {**(run_detail or {}), "patch_stats": workspace["patch_stats"]}
             if workspace.get("quality_dimensions"):
-                run_detail = {**(run_detail or {}),
-                              "quality_dimensions": workspace["quality_dimensions"]}
+                run_detail = {
+                    **(run_detail or {}),
+                    "quality_dimensions": workspace["quality_dimensions"],
+                }
             if workspace.get("quality_gate"):
-                run_detail = {**(run_detail or {}),
-                              "quality_gate": workspace["quality_gate"]}
+                run_detail = {**(run_detail or {}), "quality_gate": workspace["quality_gate"]}
             if settle["foreshadow_settle"] is not None:
-                run_detail = {**(run_detail or {}),
-                              "foreshadow_settle": settle["foreshadow_settle"]}
+                run_detail = {
+                    **(run_detail or {}),
+                    "foreshadow_settle": settle["foreshadow_settle"],
+                }
             if settle.get("plan_reconcile") is not None:
-                run_detail = {**(run_detail or {}),
-                              "plan_reconcile": settle["plan_reconcile"]}
+                run_detail = {**(run_detail or {}), "plan_reconcile": settle["plan_reconcile"]}
             if settle.get("extensions"):
-                run_detail = {**(run_detail or {}),
-                              "extensions": settle["extensions"]}
+                run_detail = {**(run_detail or {}), "extensions": settle["extensions"]}
             if final_alignment_report is not None:
                 run_detail = {
                     **(run_detail or {}),
@@ -824,23 +889,34 @@ class Orchestrator:
                     "alignment_error": workspace.get("alignment_error"),
                 }
             if settle["degraded"]:
-                run_detail = {**(run_detail or {}),
-                              "state_degraded": True,
-                              "settle_error": settle["error"],
-                              "failed_steps": settle["failed_steps"],
-                              # 修复入口：未结算 proposals 快照，可经 seed API 重放
-                              "unsettled_proposals": proposals[:50]}
-            _complete_pipeline_run(conn, run_id, draft_id,
-                                   detail=run_detail,
-                                   quality_score=quality_score,
-                                   tokens_spent=ledger.tokens_spent - _tokens0,
-                                   usd_spent=ledger.usd_spent - _usd0)
+                run_detail = {
+                    **(run_detail or {}),
+                    "state_degraded": True,
+                    "settle_error": settle["error"],
+                    "failed_steps": settle["failed_steps"],
+                    # 修复入口：未结算 proposals 快照，可经 seed API 重放
+                    "unsettled_proposals": proposals[:50],
+                }
+            _complete_pipeline_run(
+                conn,
+                run_id,
+                draft_id,
+                detail=run_detail,
+                quality_score=quality_score,
+                tokens_spent=ledger.tokens_spent - _tokens0,
+                usd_spent=ledger.usd_spent - _usd0,
+            )
 
             if progress_cb:
-                progress_cb("gate", "degraded" if settle["degraded"] else "ok",
-                            {"committed": len(settle["committed_ids"]),
-                             "queued": len(settle["queued"]),
-                             "state_degraded": settle["degraded"]})
+                progress_cb(
+                    "gate",
+                    "degraded" if settle["degraded"] else "ok",
+                    {
+                        "committed": len(settle["committed_ids"]),
+                        "queued": len(settle["queued"]),
+                        "state_degraded": settle["degraded"],
+                    },
+                )
             return ChapterOutcome(
                 chapter=chapter,
                 ok=True,
@@ -853,9 +929,7 @@ class Orchestrator:
                 error=settle["error"] if settle["degraded"] else None,
                 usage_tokens=ledger.tokens_spent - _tokens0,
                 usage_usd=ledger.usd_spent - _usd0,
-                cache_read_tokens=(
-                    getattr(ledger, "cache_read_tokens", 0) - _cache0
-                ),
+                cache_read_tokens=(getattr(ledger, "cache_read_tokens", 0) - _cache0),
                 quality_score=quality_score,
                 quality_dimensions=workspace.get("quality_dimensions"),
                 state_degraded=settle["degraded"],
@@ -870,25 +944,37 @@ class Orchestrator:
                 conn.rollback()
             except Exception:
                 pass
-            _fail_pipeline_run(conn, run_id, "exception", {
-                "chapter": chapter,
-                "error_type": type(e).__name__,
-                "error": str(e)[:500],
-            })
+            _fail_pipeline_run(
+                conn,
+                run_id,
+                "exception",
+                {
+                    "chapter": chapter,
+                    "error_type": type(e).__name__,
+                    "error": str(e)[:500],
+                },
+            )
             return ChapterOutcome(
-                chapter=chapter, ok=False, run_id=run_id,
+                chapter=chapter,
+                ok=False,
+                run_id=run_id,
                 error=str(e),
                 usage_tokens=ledger.tokens_spent - _tokens0,
                 usage_usd=ledger.usd_spent - _usd0,
-                cache_read_tokens=(
-                    getattr(ledger, "cache_read_tokens", 0) - _cache0
-                ),
+                cache_read_tokens=(getattr(ledger, "cache_read_tokens", 0) - _cache0),
             )
 
     def _settle_chapter(
-        self, skill_ctx: SkillContext, conn: sqlite3.Connection, chapter: int,
-        draft_text: str, proposals: list[dict], pacing: PacingController,
-        *, draft_id: Optional[str] = None, progress_cb=None,
+        self,
+        skill_ctx: SkillContext,
+        conn: sqlite3.Connection,
+        chapter: int,
+        draft_text: str,
+        proposals: list[dict],
+        pacing: PacingController,
+        *,
+        draft_id: str | None = None,
+        progress_cb=None,
         interaction_mode: str = "guided",
     ) -> dict:
         """P1#11（inkos state-degraded）：结算块降级保护——正文已落袋，结算
@@ -902,18 +988,24 @@ class Orchestrator:
         """
         cfg = self._cfg
         workspace = skill_ctx.workspace
-        out: dict = {"degraded": False, "error": None, "failed_steps": [],
-                     "gate_outcome": None, "committed_ids": [], "queued": [],
-                     "foreshadow_settle": None, "plan_reconcile": None,
-                     "extensions": {}}
+        out: dict = {
+            "degraded": False,
+            "error": None,
+            "failed_steps": [],
+            "gate_outcome": None,
+            "committed_ids": [],
+            "queued": [],
+            "foreshadow_settle": None,
+            "plan_reconcile": None,
+            "extensions": {},
+        }
         successful_candidates: list[FactCandidate] = []
 
         # ── 步骤 A：canon 结算（失败清理后重试一次）──────────────────────────
         for attempt in (1, 2):
             created: list[str] = []
             try:
-                ctx = RunContext(conn=conn, policy_mode=cfg.governance.mode,
-                                 actor="orchestrator")
+                ctx = RunContext(conn=conn, policy_mode=cfg.governance.mode, actor="orchestrator")
                 candidates = _proposals_to_candidates(
                     proposals, chapter, conn, source_draft_id=draft_id
                 )
@@ -921,7 +1013,8 @@ class Orchestrator:
                 created = [c.candidate_id for c in candidates]
                 dedup_gw = self._gw if cfg.dedup.enable_llm_arbiter else None
                 dedup_engine = DeduplicationEngine(
-                    bm25_gap_min=cfg.dedup.bm25_gap_min, llm_gateway=dedup_gw)
+                    bm25_gap_min=cfg.dedup.bm25_gap_min, llm_gateway=dedup_gw
+                )
                 candidates = _apply_dedup(candidates, dedup_engine, conn)
 
                 conflict_map: dict[str, ConflictSet] = {}
@@ -933,16 +1026,19 @@ class Orchestrator:
                         try:
                             conn.execute(
                                 "UPDATE fact_candidates SET risk_tier=? WHERE candidate_id=?",
-                                (cand.risk_tier, cand.candidate_id))
+                                (cand.risk_tier, cand.candidate_id),
+                            )
                         except Exception:
                             pass
                 conn.commit()
 
                 world = workspace.get("world_state")
                 gate_decision: GateDecision = PromotionPolicy.decide_batch(
-                    candidates, world, cfg, conflict_map=conflict_map)
+                    candidates, world, cfg, conflict_map=conflict_map
+                )
                 gate_outcome: GateOutcome = apply_gate_routes(
-                    ctx, gate_decision, {"chapter": chapter})
+                    ctx, gate_decision, {"chapter": chapter}
+                )
                 out["gate_outcome"] = gate_outcome
                 out["committed_ids"] = [fid for _, fid in gate_outcome.committed]
                 out["queued"] = gate_outcome.queued
@@ -953,8 +1049,8 @@ class Orchestrator:
                     if created:
                         ph = ",".join("?" * len(created))
                         conn.execute(
-                            f"DELETE FROM fact_candidates WHERE candidate_id IN ({ph})",
-                            created)
+                            f"DELETE FROM fact_candidates WHERE candidate_id IN ({ph})", created
+                        )
                     conn.commit()
                 except Exception:
                     try:
@@ -992,20 +1088,24 @@ class Orchestrator:
 
         _step("l1_atoms", _write_l1)
         beats = workspace.get("beats", [])
-        _step("pacing", lambda: pacing.update(
-            chapter,
-            beats,
-            _content_units(
-                draft_text,
-                str((workspace.get("writing_profile") or {}).get("content_language") or "zh-CN"),
+        _step(
+            "pacing",
+            lambda: pacing.update(
+                chapter,
+                beats,
+                _content_units(
+                    draft_text,
+                    str(
+                        (workspace.get("writing_profile") or {}).get("content_language") or "zh-CN"
+                    ),
+                ),
+                conn,
+                actuals=workspace.get("chapter_actuals"),
+                contract=getattr(workspace.get("plan_context"), "current_contract", None),
             ),
-            conn,
-            actuals=workspace.get("chapter_actuals"),
-            contract=getattr(workspace.get("plan_context"), "current_contract", None),
-        ))
+        )
         if getattr(cfg.recall, "enable_summaries", True) and draft_text:
-            _step("summary", lambda: _persist_chapter_summary(
-                conn, self._gw, chapter, draft_text))
+            _step("summary", lambda: _persist_chapter_summary(conn, self._gw, chapter, draft_text))
         _step("foreshadow_flip", lambda: _flip_overdue_foreshadow(conn, chapter))
         plan_context = workspace.get("plan_context")
         has_future_plan = bool(
@@ -1018,6 +1118,7 @@ class Orchestrator:
             )
         )
         if has_future_plan and draft_text:
+
             def _reconcile() -> None:
                 out["plan_reconcile"] = reconcile_plan(
                     conn,
@@ -1037,6 +1138,7 @@ class Orchestrator:
                         "recommended_plan_action",
                         workspace.get("recommended_plan_action"),
                     )
+
             _step("plan_reconcile", _reconcile)
             if progress_cb:
                 progress_cb("plan_reconcile", "ok", out["plan_reconcile"] or {})
@@ -1046,38 +1148,56 @@ class Orchestrator:
         if mcfg is not None and mcfg.enable_l2 and draft_text:
             _step("l2_aggregate", lambda: _run_l2(conn, self._gw, cfg, chapter, draft_text))
         if mcfg is not None and mcfg.enable_l3 and draft_text:
-            _step("l3_events", lambda: _run_l3(
-                conn, self._gw, cfg, chapter, draft_text, draft_id=draft_id
-            ))
+            _step(
+                "l3_events",
+                lambda: _run_l3(conn, self._gw, cfg, chapter, draft_text, draft_id=draft_id),
+            )
 
         scfg = getattr(cfg, "settle", None)
         if scfg is not None and scfg.enabled and draft_text:
+
             def _do_settle() -> None:
                 from ..craft.foreshadow_settle import settle_foreshadow
+
                 out["foreshadow_settle"] = settle_foreshadow(
-                    self._gw, scfg.tier, conn, chapter, draft_text,
-                    max_new_hooks=scfg.max_new_hooks)
+                    self._gw, scfg.tier, conn, chapter, draft_text, max_new_hooks=scfg.max_new_hooks
+                )
+
             _step("foreshadow_settle", _do_settle)
             if progress_cb:
-                progress_cb("settle",
-                            "degraded" if "foreshadow_settle" in out["failed_steps"]
-                            else "ok",
-                            out["foreshadow_settle"] or {})
+                progress_cb(
+                    "settle",
+                    "degraded" if "foreshadow_settle" in out["failed_steps"] else "ok",
+                    out["foreshadow_settle"] or {},
+                )
 
         # v22：特性扩展的结算步骤（承诺账本校验 / 实际转向入库 …），各自降级互不阻塞。
         if draft_text:
             for ext_name, ext_settle in settle_steps():
+
                 def _run_extension(ext_name=ext_name, ext_settle=ext_settle) -> None:
-                    out["extensions"][ext_name] = ext_settle(
-                        conn, chapter, workspace, gateway=self._gw, cfg=cfg,
-                    ) or {}
+                    out["extensions"][ext_name] = (
+                        ext_settle(
+                            conn,
+                            chapter,
+                            workspace,
+                            gateway=self._gw,
+                            cfg=cfg,
+                        )
+                        or {}
+                    )
+
                 _step(f"ext_{ext_name}", _run_extension)
         return out
 
     def _quality_pass(
-        self, ctx: SkillContext, cfg, hard_blocks: list[dict],
-        all_issues: list[dict], progress_cb=None,
-    ) -> Optional[float]:
+        self,
+        ctx: SkillContext,
+        cfg,
+        hard_blocks: list[dict],
+        all_issues: list[dict],
+        progress_cb=None,
+    ) -> float | None:
         """M5-⑦：质量评分；未过质量门或 craft warn 堆积时做一轮润色，取更优版本。
 
         v22/F4：是否"低质量"统一由 craft.quality_gate.evaluate_quality 判定（默认
@@ -1104,7 +1224,7 @@ class Orchestrator:
         judge_tier = getattr(cfg.candidates, "judge_tier", "mid")
         chapter_goal = ctx.workspace.get("chapter_goal", "")
 
-        def _score(text: str) -> Optional[dict]:
+        def _score(text: str) -> dict | None:
             return score_chapter_detailed(
                 self._gw,
                 judge_tier,
@@ -1112,12 +1232,13 @@ class Orchestrator:
                 text,
                 ctx.extra.get("writing_profile")
                 or get_project_writing_profile(
-                    ctx.conn, chapter=ctx.target_chapter,
+                    ctx.conn,
+                    chapter=ctx.target_chapter,
                 ),
             )
 
         # 多候选模式下评委已给胜者打过分（总分、无维度）
-        score: Optional[float] = None
+        score: float | None = None
         dims: dict = {}
         report = ctx.workspace.get("candidate_report") or {}
         w = report.get("winner")
@@ -1135,15 +1256,19 @@ class Orchestrator:
             return None
 
         verdict = evaluate_quality(score, dims, qcfg)
-        craft_warns = [i for i in ctx.workspace.get("craft_issues", [])
-                       if i.get("severity") == "warn"]
+        craft_warns = [
+            i for i in ctx.workspace.get("craft_issues", []) if i.get("severity") == "warn"
+        ]
         # v22：扩展检查（承诺账本/天降外挂/极性/爽点反应）的 warn 是情节层提示
         # （advisory），稳态长篇几乎每章都有；它们照常进 outcome.issues，润色触发时
         # 也一并交给润色，但不计入"≥3 warn 才润色"的阈值——否则每章都多一轮 MID
         # 润色+复评，且平分时 STRONG 初稿被 MID 改写稿替换。
         polish_trigger_warns = [i for i in craft_warns if not i.get("advisory")]
-        need_polish = (qcfg.polish_enabled and not hard_blocks and
-                       (verdict.low or len(polish_trigger_warns) >= 3))
+        need_polish = (
+            qcfg.polish_enabled
+            and not hard_blocks
+            and (verdict.low or len(polish_trigger_warns) >= 3)
+        )
         if need_polish:
             old_draft = ctx.workspace.get("draft_text", "")
             old_craft = list(ctx.workspace.get("craft_issues", []))
@@ -1157,10 +1282,14 @@ class Orchestrator:
                     new_detail = _score(polished)
                     new_verdict = (
                         evaluate_quality(new_detail["score"], new_detail["dimensions"], qcfg)
-                        if new_detail is not None else None
+                        if new_detail is not None
+                        else None
                     )
                     if new_verdict is not None and is_improvement(
-                        score, verdict, new_detail["score"], new_verdict,
+                        score,
+                        verdict,
+                        new_detail["score"],
+                        new_verdict,
                     ):
                         score = new_detail["score"]
                         dims = dict(new_detail["dimensions"] or {})
@@ -1182,12 +1311,17 @@ class Orchestrator:
         gate = verdict_detail(verdict, qcfg)
         ctx.workspace["quality_gate"] = gate
         if progress_cb:
-            progress_cb("quality", "ok", {
-                "score": score, "polished": need_polish,
-                "min_score": qcfg.min_score,
-                "dimensions": ctx.workspace.get("quality_dimensions"),
-                "gate": gate,
-            })
+            progress_cb(
+                "quality",
+                "ok",
+                {
+                    "score": score,
+                    "polished": need_polish,
+                    "min_score": qcfg.min_score,
+                    "dimensions": ctx.workspace.get("quality_dimensions"),
+                    "gate": gate,
+                },
+            )
         return score
 
     def _polish(self, ctx: SkillContext, craft_warns: list[dict]) -> str:
@@ -1196,22 +1330,28 @@ class Orchestrator:
         M7：优先锚点补丁（局部润色），失败回退全文润色。
         """
         from ..craft.findings import findings_to_issues_str
+
         draft_text: str = ctx.workspace.get("draft_text", "")
         profile = ctx.workspace.get("writing_profile") or get_project_writing_profile(
-            ctx.conn, chapter=ctx.target_chapter,
+            ctx.conn,
+            chapter=ctx.target_chapter,
         )
         is_english = profile["content_language"].startswith("en")
         warns_str = findings_to_issues_str(craft_warns) or (
             "- Improve pacing, prose clarity, and the continuation hook."
-            if is_english else "- 整体打磨节奏与钩子"
+            if is_english
+            else "- 整体打磨节奏与钩子"
         )
         stable = ctx.workspace.get("stable_context", "")
 
         if getattr(self._cfg, "patch_revise", True):
             from ..craft.patch_revise import apply_patches, generate_patches
+
             patches = generate_patches(
-                self._gw, ModelTier.MID,
-                stable_context=stable, draft_text=draft_text[:8000],
+                self._gw,
+                ModelTier.MID,
+                stable_context=stable,
+                draft_text=draft_text[:8000],
                 issues_str=warns_str,
                 task_label="Polish Patch Task" if is_english else "润色补丁任务",
                 writing_profile=profile,
@@ -1223,6 +1363,7 @@ class Orchestrator:
                     return result.text
 
         from .llm.provider import CacheHint, Message
+
         system = compile_system_prompt(
             "你是 NovelForge 润色助手。在不改变情节走向、人物行为与事实设定的前提下"
             "润色草稿，重点解决列出的工艺问题。只输出润色后的完整草稿，不要其他说明。",
@@ -1239,15 +1380,20 @@ class Orchestrator:
         anchor_block = ctx.workspace.get("style_anchor_block", "")
         resp = ctx.llm.generate(
             ModelTier.MID,
-            [Message(role="user", content=(
-                f"{prefix}"
-                + (f"{anchor_block}\n\n" if anchor_block else "")
-                + (
-                    f"Craft issues:\n{warns_str}\n\nCurrent draft:\n{draft_text[:9000]}"
-                    if is_english else
-                    f"工艺问题：\n{warns_str}\n\n当前草稿：\n{draft_text[:6000]}"
+            [
+                Message(
+                    role="user",
+                    content=(
+                        f"{prefix}"
+                        + (f"{anchor_block}\n\n" if anchor_block else "")
+                        + (
+                            f"Craft issues:\n{warns_str}\n\nCurrent draft:\n{draft_text[:9000]}"
+                            if is_english
+                            else f"工艺问题：\n{warns_str}\n\n当前草稿：\n{draft_text[:6000]}"
+                        )
+                    ),
                 )
-            ))],
+            ],
             system=system,
             max_tokens=8192,
             cache_hint=CacheHint(user_prefix_chars=len(stable)) if stable else None,
@@ -1256,11 +1402,13 @@ class Orchestrator:
 
     def _revise(self, ctx: SkillContext, hard_blocks: list[dict]) -> dict:
         from ..craft.findings import findings_to_issues_str
+
         draft_text: str = ctx.workspace.get("draft_text", "")
         issues_str = findings_to_issues_str(hard_blocks)
         stable = ctx.workspace.get("stable_context", "")
         profile = ctx.workspace.get("writing_profile") or get_project_writing_profile(
-            ctx.conn, chapter=ctx.target_chapter,
+            ctx.conn,
+            chapter=ctx.target_chapter,
         )
         is_english = profile["content_language"].startswith("en")
 
@@ -1270,9 +1418,12 @@ class Orchestrator:
         structural = any(i.get("repair_scope") == "structural" for i in hard_blocks)
         if not structural and getattr(self._cfg, "patch_revise", True):
             from ..craft.patch_revise import apply_patches, generate_patches
+
             patches = generate_patches(
-                self._gw, ModelTier.STRONG,
-                stable_context=stable, draft_text=draft_text[:8000],
+                self._gw,
+                ModelTier.STRONG,
+                stable_context=stable,
+                draft_text=draft_text[:8000],
                 issues_str=issues_str,
                 task_label="Revision Patch Task" if is_english else "修订补丁任务",
                 writing_profile=profile,
@@ -1284,6 +1435,7 @@ class Orchestrator:
                     return {"draft_text": result.text}
 
         from .llm.provider import CacheHint, Message
+
         system = compile_system_prompt(
             "你是 NovelForge 修订助手。根据以下一致性问题修改草稿。只输出修改后的完整草稿，不要其他说明。",
             profile,
@@ -1294,13 +1446,10 @@ class Orchestrator:
             ),
         )
         prefix = f"{stable}\n\n" if stable else ""
-        user_msg = (
-            f"{prefix}"
-            + (
-                f"Issues to correct:\n{issues_str}\n\nCurrent draft:\n{draft_text[:9000]}"
-                if is_english else
-                f"一致性问题：\n{issues_str}\n\n当前草稿：\n{draft_text[:4000]}"
-            )
+        user_msg = f"{prefix}" + (
+            f"Issues to correct:\n{issues_str}\n\nCurrent draft:\n{draft_text[:9000]}"
+            if is_english
+            else f"一致性问题：\n{issues_str}\n\n当前草稿：\n{draft_text[:4000]}"
         )
         resp = ctx.llm.generate(
             ModelTier.STRONG,
@@ -1313,6 +1462,7 @@ class Orchestrator:
 
 
 # ── 辅助函数 ──────────────────────────────────────────────────────────────────
+
 
 def _infer_entity_ids(conn: sqlite3.Connection, chapter: int, limit: int = 10) -> list[str]:
     rows = conn.execute(
@@ -1331,8 +1481,8 @@ def gather_recall_pack(
     conn: sqlite3.Connection,
     chapter: int,
     *,
-    entity_ids: Optional[list[str]] = None,
-    keyword_query: Optional[str] = None,
+    entity_ids: list[str] | None = None,
+    keyword_query: str | None = None,
     chapter_goal: str = "",
 ):
     """as_of(chapter-1) 的召回包。单章流程与多章连写（v22/F6）共用，保证两者
@@ -1343,6 +1493,7 @@ def gather_recall_pack(
     _embedder = None
     if _vec_on:
         from ..memory.embedding import build_embedder
+
         _embedder = build_embedder(mcfg, dim=mcfg.embedding_dim)
     return gather_hard_context(
         entity_ids,
@@ -1366,13 +1517,16 @@ def compose_stable_context(writing_profile: dict, recall_pack) -> str:
     content_language = writing_profile["content_language"]
     _stable = recall_pack.to_stable_context_str(content_language)
     _world_stable = (
-        (f"## Stable world context\n{_stable}" if content_language.startswith("en")
-         else f"## 世界设定（稳定）\n{_stable}")
-        if _stable else ""
+        (
+            f"## Stable world context\n{_stable}"
+            if content_language.startswith("en")
+            else f"## 世界设定（稳定）\n{_stable}"
+        )
+        if _stable
+        else ""
     )
     return "\n\n".join(
-        part for part in (profile_prompt_block(writing_profile), _world_stable)
-        if part
+        part for part in (profile_prompt_block(writing_profile), _world_stable) if part
     )
 
 
@@ -1420,8 +1574,11 @@ def _profile_pacing_hint(profile: dict, pacing: PacingController, state) -> str:
 
 
 def _proposals_to_candidates(
-    proposals: list[dict], chapter: int, conn: sqlite3.Connection,
-    *, source_draft_id: str | None = None,
+    proposals: list[dict],
+    chapter: int,
+    conn: sqlite3.Connection,
+    *,
+    source_draft_id: str | None = None,
 ) -> list[FactCandidate]:
     candidates = []
     for p in proposals:
@@ -1438,19 +1595,30 @@ def _proposals_to_candidates(
             "(candidate_id, op, entity_id, fact_type, proposal_json, status, risk_tier,"
             " source_chapter, source_draft_id)"
             " VALUES(?,?,?,?,?,?,?,?,?)",
-            (cid, op, entity_id, fact_type, proposal_json, "proposed", risk_tier,
-             chapter, source_draft_id),
+            (
+                cid,
+                op,
+                entity_id,
+                fact_type,
+                proposal_json,
+                "proposed",
+                risk_tier,
+                chapter,
+                source_draft_id,
+            ),
         )
         conn.commit()
-        candidates.append(FactCandidate(
-            candidate_id=cid,
-            entity_id=entity_id,
-            fact_type=fact_type,
-            proposal_json=proposal_json,
-            status="proposed",
-            risk_tier=risk_tier,
-            source_chapter=chapter,
-        ))
+        candidates.append(
+            FactCandidate(
+                candidate_id=cid,
+                entity_id=entity_id,
+                fact_type=fact_type,
+                proposal_json=proposal_json,
+                status="proposed",
+                risk_tier=risk_tier,
+                source_chapter=chapter,
+            )
+        )
     return candidates
 
 
@@ -1480,7 +1648,7 @@ def _apply_dedup(
     return keep
 
 
-def _resolve_entity(ref: str, conn: sqlite3.Connection) -> Optional[str]:
+def _resolve_entity(ref: str, conn: sqlite3.Connection) -> str | None:
     row = conn.execute(
         "SELECT id FROM entities WHERE id=? OR canonical_name=? LIMIT 1", (ref, ref)
     ).fetchone()
@@ -1493,9 +1661,9 @@ def _begin_pipeline_run(
     project_id: str,
     run_id: str,
     *,
-    writing_profile: Optional[dict] = None,
-    model_id: Optional[str] = None,
-    batch_id: Optional[str] = None,
+    writing_profile: dict | None = None,
+    model_id: str | None = None,
+    batch_id: str | None = None,
 ) -> None:
     """在 pipeline_run 表插入 'running' 行（F6 状态机开始）。
 
@@ -1510,9 +1678,13 @@ def _begin_pipeline_run(
                 " writing_profile_id, writing_profile_version, prompt_version, model_id)"
                 " VALUES(?, ?, ?, 'running', ?, ?, ?, ?, ?)",
                 (
-                    run_id, chapter, project_id,
-                    profile.get("content_language"), profile.get("writing_profile_id"),
-                    profile.get("writing_profile_version"), profile.get("prompt_version"),
+                    run_id,
+                    chapter,
+                    project_id,
+                    profile.get("content_language"),
+                    profile.get("writing_profile_id"),
+                    profile.get("writing_profile_version"),
+                    profile.get("prompt_version"),
                     model_id,
                 ),
             )
@@ -1525,21 +1697,24 @@ def _begin_pipeline_run(
         if batch_id:
             try:
                 conn.execute(
-                    "UPDATE pipeline_run SET batch_id=? WHERE run_id=?", (batch_id, run_id),
+                    "UPDATE pipeline_run SET batch_id=? WHERE run_id=?",
+                    (batch_id, run_id),
                 )
             except sqlite3.OperationalError:
-                pass   # pre-v22 库
+                pass  # pre-v22 库
         conn.commit()
     except Exception:
         pass
 
 
 def _complete_pipeline_run(
-    conn: sqlite3.Connection, run_id: str, draft_id: Optional[str],
-    detail: Optional[dict] = None,
-    quality_score: Optional[float] = None,
-    tokens_spent: Optional[int] = None,
-    usd_spent: Optional[float] = None,
+    conn: sqlite3.Connection,
+    run_id: str,
+    draft_id: str | None,
+    detail: dict | None = None,
+    quality_score: float | None = None,
+    tokens_spent: int | None = None,
+    usd_spent: float | None = None,
 ) -> None:
     """将 pipeline_run 行更新为 'completed'（F6 状态机结束）。detail=候选择优报告等明细。"""
     try:
@@ -1548,8 +1723,14 @@ def _complete_pipeline_run(
             "UPDATE pipeline_run SET status='completed', draft_id=?, detail_json=?,"
             " quality_score=?, tokens_spent=?, usd_spent=?, finished_at=datetime('now')"
             " WHERE run_id=?",
-            (draft_id, detail_json, quality_score, tokens_spent,
-             round(usd_spent, 6) if usd_spent is not None else None, run_id),
+            (
+                draft_id,
+                detail_json,
+                quality_score,
+                tokens_spent,
+                round(usd_spent, 6) if usd_spent is not None else None,
+                run_id,
+            ),
         )
         conn.commit()
     except Exception:
@@ -1560,7 +1741,7 @@ def _fail_pipeline_run(
     conn: sqlite3.Connection,
     run_id: str,
     reason: str,
-    detail: Optional[dict] = None,
+    detail: dict | None = None,
 ) -> None:
     """Close a run rejected before draft durability using the legacy state enum."""
     try:
@@ -1586,14 +1767,17 @@ def _locked_profile_blocks(text: str, writing_profile: dict) -> list[dict]:
     for finding in check_english_quality(text, writing_profile):
         category = str(finding.get("category") or "")
         if finding.get("severity") != "block" or category not in {
-            "language_match", "word_count_range",
+            "language_match",
+            "word_count_range",
         }:
             continue
-        blocks.append({
-            "source": "craft",
-            "check": category,
-            **finding,
-        })
+        blocks.append(
+            {
+                "source": "craft",
+                "check": category,
+                **finding,
+            }
+        )
     return blocks
 
 
@@ -1635,7 +1819,7 @@ def _record_patch_stats(workspace: dict, kind: str, result, n_patches: int) -> N
     s["failed"] += result.failed
 
 
-def _volume_progress(conn: sqlite3.Connection, chapter: int) -> Optional[float]:
+def _volume_progress(conn: sqlite3.Connection, chapter: int) -> float | None:
     """章节在所属卷中的进度 [0,1]；无卷信息或卷未闭区间时返回 None。"""
     try:
         row = conn.execute(
@@ -1675,7 +1859,9 @@ def _run_l2(conn: sqlite3.Connection, gateway, cfg, chapter: int, draft_text: st
     enable_vector 时同步建场景向量（scene_vec）。失败由调用方 _step 降级。
     """
     from ..memory.l2_aggregate import (
-        aggregate_chapter_scenes, pending_l2_chapters, should_run_l2,
+        aggregate_chapter_scenes,
+        pending_l2_chapters,
+        should_run_l2,
     )
 
     mcfg = cfg.memory
@@ -1685,6 +1871,7 @@ def _run_l2(conn: sqlite3.Connection, gateway, cfg, chapter: int, draft_text: st
     embedder = None
     if getattr(cfg.recall, "enable_vector", False):
         from ..memory.embedding import build_embedder
+
         embedder = build_embedder(mcfg, dim=mcfg.embedding_dim)
 
     kw = dict(max_scenes=mcfg.l2_max_scenes_per_chapter, tier=mcfg.l2_tier, embedder=embedder)
@@ -1716,8 +1903,13 @@ def _run_l2(conn: sqlite3.Connection, gateway, cfg, chapter: int, draft_text: st
 
 
 def _run_l3(
-    conn: sqlite3.Connection, gateway, cfg, chapter: int, draft_text: str,
-    *, draft_id: str | None = None,
+    conn: sqlite3.Connection,
+    gateway,
+    cfg,
+    chapter: int,
+    draft_text: str,
+    *,
+    draft_id: str | None = None,
 ) -> None:
     """§06.2.3 L3 事件驱动 canon 提案。产出的提案进 staging（proposed，人审兜底）。"""
     from ..memory.l3_events import extract_canon_events
@@ -1731,9 +1923,7 @@ def _run_l3(
         writing_profile=get_project_writing_profile(conn, chapter=chapter),
     )
     if proposals:
-        _proposals_to_candidates(
-            proposals, chapter, conn, source_draft_id=draft_id
-        )
+        _proposals_to_candidates(proposals, chapter, conn, source_draft_id=draft_id)
 
 
 def _is_volume_end(conn: sqlite3.Connection, chapter: int) -> bool:
@@ -1746,14 +1936,16 @@ def _is_volume_end(conn: sqlite3.Connection, chapter: int) -> bool:
         return False
 
 
-def _load_chapter_text(conn: sqlite3.Connection, chapter: int) -> Optional[str]:
+def _load_chapter_text(conn: sqlite3.Connection, chapter: int) -> str | None:
     """从 draft_index 最新修订的 L0 文件读回该章正文（读不到返回 None）。"""
     from ..db.l0 import load_latest_draft_text
 
     return load_latest_draft_text(conn, chapter)
 
 
-def _persist_chapter_summary(conn: sqlite3.Connection, gateway, chapter: int, draft_text: str) -> None:
+def _persist_chapter_summary(
+    conn: sqlite3.Connection, gateway, chapter: int, draft_text: str
+) -> None:
     """M2-②：章摘要 + 每 5 章卷级滚动摘要。失败静默，不阻断主流程。"""
     from .llm.provider import Message
     from .llm.tiers import ModelTier
@@ -1763,21 +1955,27 @@ def _persist_chapter_summary(conn: sqlite3.Connection, gateway, chapter: int, dr
         is_english = profile["content_language"].startswith("en")
         resp = gateway.generate(
             ModelTier.FAST,
-            [Message(
-                role="user",
-                content=(
-                    f"Chapter {chapter} text:\n\n{draft_text[:9000]}"
-                    if is_english else f"第 {chapter} 章正文：\n\n{draft_text[:6000]}"
-                ),
-            )],
+            [
+                Message(
+                    role="user",
+                    content=(
+                        f"Chapter {chapter} text:\n\n{draft_text[:9000]}"
+                        if is_english
+                        else f"第 {chapter} 章正文：\n\n{draft_text[:6000]}"
+                    ),
+                )
+            ],
             system=compile_system_prompt(
-                _SUMMARY_SYSTEM, profile, english_system=_SUMMARY_SYSTEM_EN,
+                _SUMMARY_SYSTEM,
+                profile,
+                english_system=_SUMMARY_SYSTEM_EN,
             ),
             max_tokens=400,
         )
         summary = resp.text.strip()
         if is_english:
             from ..text_metrics import count_words, language_matches
+
             if not summary or not language_matches(summary, profile["content_language"]):
                 words = draft_text.split()
                 summary = " ".join(words[: min(180, len(words))])
@@ -1827,8 +2025,7 @@ def _rollup_volume_summary(conn: sqlite3.Connection, gateway, volume_no: int) ->
     from .llm.tiers import ModelTier
 
     rows = conn.execute(
-        "SELECT chapter, summary FROM chapter_summaries"
-        " WHERE volume_no=? ORDER BY chapter",
+        "SELECT chapter, summary FROM chapter_summaries WHERE volume_no=? ORDER BY chapter",
         (volume_no,),
     ).fetchall()
     if not rows:
@@ -1837,16 +2034,25 @@ def _rollup_volume_summary(conn: sqlite3.Connection, gateway, volume_no: int) ->
     profile = get_project_writing_profile(conn, chapter=as_of_chapter)
     is_english = profile["content_language"].startswith("en")
     joined = "\n".join(
-        (f"Chapter {r['chapter']}: {r['summary']}" if is_english
-         else f"第{r['chapter']}章：{r['summary']}")
+        (
+            f"Chapter {r['chapter']}: {r['summary']}"
+            if is_english
+            else f"第{r['chapter']}章：{r['summary']}"
+        )
         for r in rows
     )
     resp = gateway.generate(
         ModelTier.FAST,
-        [Message(role="user", content=(
-            f"Chapter summaries for this volume:\n\n{joined[:10000]}"
-            if is_english else f"以下是本卷各章摘要：\n\n{joined[:8000]}"
-        ))],
+        [
+            Message(
+                role="user",
+                content=(
+                    f"Chapter summaries for this volume:\n\n{joined[:10000]}"
+                    if is_english
+                    else f"以下是本卷各章摘要：\n\n{joined[:8000]}"
+                ),
+            )
+        ],
         system=compile_system_prompt(
             "你是 NovelForge 的卷情节梳理助手。把各章摘要压缩成不超过 300 字的本卷剧情概要，"
             "保留主线推进、关键转折与当前悬而未决的冲突。只输出概要正文。",
@@ -1862,6 +2068,7 @@ def _rollup_volume_summary(conn: sqlite3.Connection, gateway, volume_no: int) ->
     summary = resp.text.strip()
     if is_english:
         from ..text_metrics import language_matches
+
         if not language_matches(summary, profile["content_language"]):
             summary = " ".join(joined.split()[:250])
     if summary:
@@ -1876,12 +2083,12 @@ def _update_global_synopsis(
     conn: sqlite3.Connection,
     gateway,
     *,
-    as_of_chapter: Optional[int] = None,
+    as_of_chapter: int | None = None,
 ) -> None:
     """M2-② 第三层：把各卷滚动摘要 + 近期章摘要压成 ≤400 字全书梗概，存 meta_kv。"""
+    from ..db.connection import set_meta
     from .llm.provider import Message
     from .llm.tiers import ModelTier
-    from ..db.connection import set_meta
 
     vol_rows = conn.execute(
         "SELECT volume_no, title, rolling_summary FROM volumes"
@@ -1895,20 +2102,24 @@ def _update_global_synopsis(
         if chapter_values:
             as_of_chapter = max(chapter_values)
         else:
-            latest = conn.execute(
-                "SELECT COALESCE(MAX(chapter), 1) FROM draft_index"
-            ).fetchone()[0]
+            latest = conn.execute("SELECT COALESCE(MAX(chapter), 1) FROM draft_index").fetchone()[0]
             as_of_chapter = int(latest or 1)
     profile = get_project_writing_profile(conn, chapter=as_of_chapter)
     is_english = profile["content_language"].startswith("en")
     parts = [
-        (f"Volume {r['volume_no']} — {r['title']}: {r['rolling_summary']}"
-         if is_english else f"第{r['volume_no']}卷《{r['title']}》：{r['rolling_summary']}")
+        (
+            f"Volume {r['volume_no']} — {r['title']}: {r['rolling_summary']}"
+            if is_english
+            else f"第{r['volume_no']}卷《{r['title']}》：{r['rolling_summary']}"
+        )
         for r in vol_rows
     ]
     parts += [
-        (f"Chapter {r['chapter']}: {r['summary']}"
-         if is_english else f"第{r['chapter']}章：{r['summary']}")
+        (
+            f"Chapter {r['chapter']}: {r['summary']}"
+            if is_english
+            else f"第{r['chapter']}章：{r['summary']}"
+        )
         for r in reversed(ch_rows)
     ]
     if not parts:
@@ -1933,6 +2144,7 @@ def _update_global_synopsis(
     synopsis = resp.text.strip()
     if is_english:
         from ..text_metrics import language_matches
+
         if not language_matches(synopsis, profile["content_language"]):
             synopsis = " ".join("\n".join(parts).split()[:300])
     if synopsis:
@@ -1947,9 +2159,9 @@ def _persist_draft(
     project_id: str,
     db_path: str = "novel.db",
     *,
-    expected_base_revision_id: Optional[str] = None,
-    writing_profile: Optional[dict] = None,
-) -> Optional[str]:
+    expected_base_revision_id: str | None = None,
+    writing_profile: dict | None = None,
+) -> str | None:
     """原子写入 L0 草稿文件并在 draft_index 登记（F7）。
 
     流程：
@@ -1960,6 +2172,7 @@ def _persist_draft(
         draft_id（draft_index.id），失败时返回 None。
     """
     from pathlib import Path
+
     from ..db.connection import index_draft_fts
     from ..db.l0 import atomic_write_l0, database_file
 
@@ -1984,10 +2197,7 @@ def _persist_draft(
             (chapter,),
         ).fetchone()
         latest_id = latest["id"] if latest is not None else None
-        if (
-            expected_base_revision_id is not None
-            and latest_id != expected_base_revision_id
-        ):
+        if expected_base_revision_id is not None and latest_id != expected_base_revision_id:
             conn.rollback()
             raise DraftRevisionConflict(expected_base_revision_id, latest_id)
 
@@ -2008,7 +2218,8 @@ def _persist_draft(
         # ``word_count`` retains its historical column name, but now stores the
         # language-aware project metric (English words / Chinese characters).
         profile = writing_profile or get_project_writing_profile(
-            conn, chapter=chapter,
+            conn,
+            chapter=chapter,
         )
         word_count = _content_units(text, profile["content_language"])
         try:
@@ -2018,9 +2229,16 @@ def _persist_draft(
                 " content_language, writing_profile_id, writing_profile_version, prompt_version)"
                 " VALUES(?,?,?,?,?,?,'draft',?,?,?,?)",
                 (
-                    draft_id, chapter, revision_round, relative_path, sha256, word_count,
-                    profile["content_language"], profile["writing_profile_id"],
-                    profile["writing_profile_version"], profile["prompt_version"],
+                    draft_id,
+                    chapter,
+                    revision_round,
+                    relative_path,
+                    sha256,
+                    word_count,
+                    profile["content_language"],
+                    profile["writing_profile_id"],
+                    profile["writing_profile_version"],
+                    profile["prompt_version"],
                 ),
             )
         except sqlite3.OperationalError:
