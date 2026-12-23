@@ -321,11 +321,201 @@
 .profile-history li span,
 .profile-history li small { color: var(--ink-soft); }
 
+/* ── Project lifecycle panel (Settings) ─────────────────────── */
+.project-lifecycle-panel {
+  margin-top: 24px;
+  padding: 24px 26px;
+  border: var(--bd);
+  border-radius: 24px;
+  background: var(--cream);
+  box-shadow: var(--shadow);
+}
+.project-lifecycle-panel > .panel-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 20px;
+}
+.project-lifecycle-panel > .panel-head span {
+  color: var(--pink-text);
+  font: 600 0.64rem/1 var(--font-mono);
+  letter-spacing: 0.14em;
+}
+.project-lifecycle-panel > .panel-head h2 {
+  margin: 5px 0;
+  font-size: 1.4rem;
+}
+.project-lifecycle-panel > .panel-head p {
+  max-width: 640px;
+  color: var(--ink-soft);
+  font-size: 0.82rem;
+}
+.project-lifecycle-panel .lifecycle-archive-btn {
+  flex: none;
+  border-style: dashed;
+}
+.project-lifecycle-panel .lifecycle-archive-btn:hover {
+  border-style: solid;
+}
+
+/* ── Workspace archived project notice banner ───────────────── */
+.workspace-archived-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 10px 22px;
+  border-bottom: 2px solid var(--ink);
+  background: color-mix(in srgb, var(--orange) 24%, var(--cream));
+  color: var(--ink);
+  font-size: 0.78rem;
+}
+.workspace-archived-copy {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 10px;
+  min-width: 0;
+}
+.workspace-archived-badge {
+  padding: 3px 8px;
+  border: 1.5px solid var(--ink);
+  border-radius: 999px;
+  background: var(--cream);
+  color: var(--ink);
+  font: 700 0.58rem/1 var(--font-mono);
+  white-space: nowrap;
+}
+.workspace-archived-error {
+  color: var(--pink-text);
+  font-weight: 600;
+}
+.workspace-archived-restore {
+  flex: none;
+  padding: 7px 13px;
+  border: 2px solid var(--ink);
+  border-radius: 999px;
+  background: var(--lime);
+  color: var(--ink);
+  box-shadow: 2px 2px 0 var(--ink);
+  font: 500 0.74rem/1 var(--font-cn);
+  cursor: pointer;
+  white-space: nowrap;
+}
+.workspace-archived-restore:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+/* ── Archive confirmation modal ─────────────────────────────── */
+.archive-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 150;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  background: rgba(24, 22, 36, 0.72);
+  backdrop-filter: blur(4px);
+}
+.archive-modal-dialog {
+  position: relative;
+  width: min(520px, 100%);
+  max-height: calc(100vh - 48px);
+  overflow: auto;
+  padding: 28px;
+  border: var(--bd);
+  border-radius: 24px;
+  background: var(--cream);
+  box-shadow: 10px 10px 0 var(--orange);
+}
+.archive-modal-close {
+  position: absolute;
+  top: 13px;
+  right: 13px;
+  width: 34px;
+  height: 34px;
+  border: 2px solid var(--ink);
+  border-radius: 50%;
+  color: var(--ink);
+  background: var(--cream-2);
+  font-size: 1.15rem;
+  cursor: pointer;
+}
+.archive-modal-kicker {
+  color: var(--blue-text);
+  font: 600 0.61rem/1 var(--font-mono);
+  letter-spacing: 0.13em;
+}
+.archive-modal-dialog h2 {
+  margin: 10px 0;
+  padding-right: 36px;
+  font-family: var(--font-cn);
+  font-size: 1.75rem;
+  font-weight: 400;
+}
+.archive-modal-dialog > p {
+  color: var(--ink-soft);
+  font-size: 0.84rem;
+  line-height: 1.6;
+}
+.archive-modal-warning {
+  margin-top: 16px;
+  padding: 12px 14px;
+  border: 2px solid var(--ink);
+  border-left: 7px solid var(--orange);
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--orange) 24%, var(--cream));
+  font-size: 0.78rem;
+}
+.archive-modal-warning b {
+  display: block;
+  margin-bottom: 4px;
+  color: var(--ink);
+}
+.archive-modal-warning p {
+  color: var(--ink-soft);
+  line-height: 1.5;
+}
+.archive-modal-error {
+  margin-top: 14px;
+  margin-bottom: 0;
+}
+.archive-modal-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 22px;
+}
+.archive-modal-actions button {
+  padding: 10px 16px;
+  border: 2px solid var(--ink);
+  border-radius: 999px;
+  font: 400 0.82rem/1 var(--font-cn);
+  cursor: pointer;
+}
+.archive-modal-cancel {
+  color: var(--ink);
+  background: var(--cream-2);
+}
+.archive-modal-confirm {
+  color: var(--cream);
+  background: var(--ink);
+  box-shadow: 3px 3px 0 var(--orange);
+}
+.archive-modal-actions button:disabled,
+.archive-modal-close:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
 @media (max-width: 880px) {
   .profile-current-card { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 @media (max-width: 620px) {
-  .writing-profile-panel > .panel-head { flex-direction: column; }
+  .writing-profile-panel > .panel-head,
+  .project-lifecycle-panel > .panel-head { flex-direction: column; }
+  .workspace-archived-banner { align-items: flex-start; flex-direction: column; padding: 10px 14px; }
   .profile-current-card,
   .profile-settings-form { grid-template-columns: 1fr; }
   .profile-history li { grid-template-columns: 1fr; }
