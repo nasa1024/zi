@@ -4,21 +4,19 @@ The checks in this module are intentionally conservative.  They catch
 mechanical profile violations and return source-anchored findings; literary
 judgement remains advisory and readability can never block a chapter.
 """
+
 from __future__ import annotations
 
 import math
 import re
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
-from collections.abc import Iterable, Mapping, Sequence
 
 from ..text_metrics import count_words, iter_words, language_matches
 
-
 _SENTENCE_RE = re.compile(r"[^.!?\n]+(?:[.!?]+|$)", re.MULTILINE)
-_DIALOGUE_RE = re.compile(
-    r'"[^"\n]*"|“[^”\n]*”|「[^」\n]*」|『[^』\n]*』|‘[^’\n]*’'
-)
+_DIALOGUE_RE = re.compile(r'"[^"\n]*"|“[^”\n]*”|「[^」\n]*」|『[^』\n]*』|‘[^’\n]*’')
 _SPEAKER_ATTRIBUTION_RE = re.compile(
     r"[\"”]\s*(?:(?P<speaker1>[A-Z][A-Za-z'-]+|he|she|they)\s+"
     r"(?:said|asked|replied|answered|whispered|shouted)|"
@@ -29,29 +27,105 @@ _SPEAKER_ATTRIBUTION_RE = re.compile(
 _FIRST_PERSON_RE = re.compile(r"\b(?:I|me|my|mine|myself|we|us|our|ours|ourselves)\b", re.I)
 
 _PAST_MARKERS = {
-    "was", "were", "had", "did", "went", "came", "said", "saw", "felt",
-    "knew", "thought", "took", "made", "found", "gave", "stood", "sat",
-    "ran", "brought", "became", "left", "heard", "held", "kept", "told",
+    "was",
+    "were",
+    "had",
+    "did",
+    "went",
+    "came",
+    "said",
+    "saw",
+    "felt",
+    "knew",
+    "thought",
+    "took",
+    "made",
+    "found",
+    "gave",
+    "stood",
+    "sat",
+    "ran",
+    "brought",
+    "became",
+    "left",
+    "heard",
+    "held",
+    "kept",
+    "told",
 }
 _PRESENT_MARKERS = {
-    "am", "is", "are", "has", "have", "do", "does", "go", "goes", "come",
-    "comes", "say", "says", "see", "sees", "feel", "feels", "know", "knows",
-    "think", "thinks", "take", "takes", "make", "makes", "find", "finds",
-    "give", "gives", "stand", "stands", "sit", "sits", "run", "runs",
-    "become", "becomes", "leave", "leaves", "hear", "hears", "hold", "holds",
+    "am",
+    "is",
+    "are",
+    "has",
+    "have",
+    "do",
+    "does",
+    "go",
+    "goes",
+    "come",
+    "comes",
+    "say",
+    "says",
+    "see",
+    "sees",
+    "feel",
+    "feels",
+    "know",
+    "knows",
+    "think",
+    "thinks",
+    "take",
+    "takes",
+    "make",
+    "makes",
+    "find",
+    "finds",
+    "give",
+    "gives",
+    "stand",
+    "stands",
+    "sit",
+    "sits",
+    "run",
+    "runs",
+    "become",
+    "becomes",
+    "leave",
+    "leaves",
+    "hear",
+    "hears",
+    "hold",
+    "holds",
 }
 
 # Deliberately small, high-confidence spelling map.  Ambiguous vocabulary is
 # omitted to avoid treating an author's valid lexical choice as an error.
 _US_TO_GB = {
-    "color": "colour", "colors": "colours", "colored": "coloured",
-    "favor": "favour", "favors": "favours", "favorite": "favourite",
-    "honor": "honour", "honors": "honours", "honored": "honoured",
-    "labor": "labour", "neighbor": "neighbour", "behavior": "behaviour",
-    "center": "centre", "centers": "centres", "meter": "metre",
-    "theater": "theatre", "gray": "grey", "traveling": "travelling",
-    "traveled": "travelled", "defense": "defence", "offense": "offence",
-    "license": "licence", "analyze": "analyse", "catalog": "catalogue",
+    "color": "colour",
+    "colors": "colours",
+    "colored": "coloured",
+    "favor": "favour",
+    "favors": "favours",
+    "favorite": "favourite",
+    "honor": "honour",
+    "honors": "honours",
+    "honored": "honoured",
+    "labor": "labour",
+    "neighbor": "neighbour",
+    "behavior": "behaviour",
+    "center": "centre",
+    "centers": "centres",
+    "meter": "metre",
+    "theater": "theatre",
+    "gray": "grey",
+    "traveling": "travelling",
+    "traveled": "travelled",
+    "defense": "defence",
+    "offense": "offence",
+    "license": "licence",
+    "analyze": "analyse",
+    "catalog": "catalogue",
 }
 _GB_TO_US = {gb: us for us, gb in _US_TO_GB.items()}
 
@@ -73,31 +147,82 @@ _STYLE_SIGNAL_PATTERNS: dict[str, re.Pattern[str]] = {
     "training": re.compile(r"\b(?:train(?:ed|ing|s)?|practi[cs](?:e|ed|ing|s)?)\b", re.I),
     "mastery": re.compile(r"\bmaster(?:y|ed|ing|s)?\b", re.I),
     "goal": re.compile(r"\b(?:goal|objective|aim|needed?\s+to|had\s+to|must)\b", re.I),
-    "relationship": re.compile(r"\b(?:relationship|trust|bond|friend(?:ship)?|ally|partner)\b", re.I),
-    "character_growth": re.compile(r"\b(?:realiz(?:e|ed|es)|accept(?:ed|s)?|change(?:d|s)?|grow(?:n|s)?)\b", re.I),
+    "relationship": re.compile(
+        r"\b(?:relationship|trust|bond|friend(?:ship)?|ally|partner)\b", re.I
+    ),
+    "character_growth": re.compile(
+        r"\b(?:realiz(?:e|ed|es)|accept(?:ed|s)?|change(?:d|s)?|grow(?:n|s)?)\b", re.I
+    ),
     "clue": re.compile(r"\b(?:clue|evidence|trace|lead|deduc(?:e|ed|tion))\b", re.I),
     "question": re.compile(r"\?|\b(?:question|mystery|unknown|why|how)\b", re.I),
     "consequence": re.compile(r"\b(?:consequence|cost|price|aftermath|because|therefore)\b", re.I),
 }
 
 _WARNING_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
-    ("graphic_violence", re.compile(
-        r"\b(?:blood\s+(?:sprayed|spurted|gushed)|guts?|gore|decapitat(?:e|ed|ion)|"
-        r"severed\s+(?:head|limb|arm|leg)|skull\s+(?:split|cracked)|intestines?)\b", re.I)),
-    ("profanity", re.compile(
-        r"\b(?:fuck(?:ed|ing|er|ers)?|shit(?:ty|ting)?|bitch(?:es)?|cunt(?:s)?|motherfucker(?:s)?)\b",
-        re.I)),
-    ("sexual_content", re.compile(
-        r"\b(?:explicit\s+sex|sexual\s+intercourse|penetrat(?:e|ed|ion)|orgasm(?:ed|s)?)\b", re.I)),
-    ("self_harm", re.compile(
-        r"\b(?:suicide|suicidal|kill\s+(?:myself|himself|herself|themselves)|"
-        r"cut\s+(?:my|his|her|their)\s+wrists?)\b", re.I)),
+    (
+        "graphic_violence",
+        re.compile(
+            r"\b(?:blood\s+(?:sprayed|spurted|gushed)|guts?|gore|decapitat(?:e|ed|ion)|"
+            r"severed\s+(?:head|limb|arm|leg)|skull\s+(?:split|cracked)|intestines?)\b",
+            re.I,
+        ),
+    ),
+    (
+        "profanity",
+        re.compile(
+            r"\b(?:fuck(?:ed|ing|er|ers)?|shit(?:ty|ting)?|bitch(?:es)?|cunt(?:s)?|motherfucker(?:s)?)\b",
+            re.I,
+        ),
+    ),
+    (
+        "sexual_content",
+        re.compile(
+            r"\b(?:explicit\s+sex|sexual\s+intercourse|penetrat(?:e|ed|ion)|orgasm(?:ed|s)?)\b",
+            re.I,
+        ),
+    ),
+    (
+        "self_harm",
+        re.compile(
+            r"\b(?:suicide|suicidal|kill\s+(?:myself|himself|herself|themselves)|"
+            r"cut\s+(?:my|his|her|their)\s+wrists?)\b",
+            re.I,
+        ),
+    ),
 )
 
 _STOPWORDS = {
-    "a", "an", "and", "as", "at", "but", "by", "for", "from", "he", "her",
-    "his", "i", "in", "is", "it", "of", "on", "or", "she", "that", "the",
-    "their", "they", "this", "to", "was", "we", "were", "with", "you",
+    "a",
+    "an",
+    "and",
+    "as",
+    "at",
+    "but",
+    "by",
+    "for",
+    "from",
+    "he",
+    "her",
+    "his",
+    "i",
+    "in",
+    "is",
+    "it",
+    "of",
+    "on",
+    "or",
+    "she",
+    "that",
+    "the",
+    "their",
+    "they",
+    "this",
+    "to",
+    "was",
+    "we",
+    "were",
+    "with",
+    "you",
 }
 
 
@@ -115,7 +240,11 @@ def english_word_limits(profile: Mapping[str, Any] | None) -> WordLimits:
     quality = _mapping(profile.get("quality_rules"))
     raw_range = quality.get("chapter_word_range") or profile.get("chapter_word_range")
     target_min, target_max = 1500, 2500
-    if isinstance(raw_range, Sequence) and not isinstance(raw_range, (str, bytes)) and len(raw_range) >= 2:
+    if (
+        isinstance(raw_range, Sequence)
+        and not isinstance(raw_range, (str, bytes))
+        and len(raw_range) >= 2
+    ):
         try:
             left, right = int(raw_range[0]), int(raw_range[1])
             if left > 0 and right >= left:
@@ -123,10 +252,21 @@ def english_word_limits(profile: Mapping[str, Any] | None) -> WordLimits:
         except (TypeError, ValueError):
             pass
 
-    hard_raw = next((quality.get(key) for key in (
-        "hard_min_words", "hard_min", "chapter_word_hard_min", "hard_min_word_count",
-        "word_count_hard_min", "min_word_count",
-    ) if quality.get(key) is not None), None)
+    hard_raw = next(
+        (
+            quality.get(key)
+            for key in (
+                "hard_min_words",
+                "hard_min",
+                "chapter_word_hard_min",
+                "hard_min_word_count",
+                "word_count_hard_min",
+                "min_word_count",
+            )
+            if quality.get(key) is not None
+        ),
+        None,
+    )
     try:
         hard_min = int(hard_raw) if hard_raw is not None else max(1, math.floor(target_min * 2 / 3))
     except (TypeError, ValueError):
@@ -157,13 +297,16 @@ def check_english_quality(
 
     if source.strip() and not language_matches(source, language):
         evidence = _script_mismatch_evidence(source)
-        findings.append(_finding(
-            "language_match", "block",
-            f"The chapter's dominant script does not match {language}.",
-            evidence,
-            f"Rewrite the chapter in {language}; keep only established proper nouns in another language.",
-            repair_scope="structural",
-        ))
+        findings.append(
+            _finding(
+                "language_match",
+                "block",
+                f"The chapter's dominant script does not match {language}.",
+                evidence,
+                f"Rewrite the chapter in {language}; keep only established proper nouns in another language.",
+                repair_scope="structural",
+            )
+        )
 
     findings.extend(_check_word_count(source, profile))
     findings.extend(_check_pov(source, prompt, quality))
@@ -207,14 +350,23 @@ def _check_word_count(text: str, profile: Mapping[str, Any]) -> list[dict[str, A
         )
     else:
         severity = "warn"
-        issue = f"Chapter has {words} words; target range is {limits.target_min}-{limits.target_max}."
-    return [_finding(
-        "word_count_range", severity, issue, evidence,
-        f"Revise toward {limits.target_min}-{limits.target_max} words without padding or cutting required beats.",
-    )]
+        issue = (
+            f"Chapter has {words} words; target range is {limits.target_min}-{limits.target_max}."
+        )
+    return [
+        _finding(
+            "word_count_range",
+            severity,
+            issue,
+            evidence,
+            f"Revise toward {limits.target_min}-{limits.target_max} words without padding or cutting required beats.",
+        )
+    ]
 
 
-def _check_pov(text: str, prompt: Mapping[str, Any], quality: Mapping[str, Any]) -> list[dict[str, Any]]:
+def _check_pov(
+    text: str, prompt: Mapping[str, Any], quality: Mapping[str, Any]
+) -> list[dict[str, Any]]:
     expected = str(prompt.get("pov") or quality.get("pov") or "").lower()
     sentences = _narrative_sentences(text)
     if expected in {"third_person_limited", "third-person-limited", "third person limited"}:
@@ -222,27 +374,35 @@ def _check_pov(text: str, prompt: Mapping[str, Any], quality: Mapping[str, Any])
         threshold = 1 if _safe_int(quality.get("max_pov_shifts"), 1) == 0 else 2
         if len(hits) < threshold:
             return []
-        return [_finding(
-            "pov_consistency", "warn",
-            "First-person narration appears in a third-person-limited chapter.",
-            hits[0],
-            "Rewrite the out-of-POV narration through the selected viewpoint character.",
-            repair_scope="structural",
-        )]
+        return [
+            _finding(
+                "pov_consistency",
+                "warn",
+                "First-person narration appears in a third-person-limited chapter.",
+                hits[0],
+                "Rewrite the out-of-POV narration through the selected viewpoint character.",
+                repair_scope="structural",
+            )
+        ]
     if expected in {"first_person", "first-person", "first person"}:
         narrative = " ".join(item[1] for item in sentences)
         if count_words(narrative) >= 20 and not _FIRST_PERSON_RE.search(narrative):
-            return [_finding(
-                "pov_consistency", "warn",
-                "No first-person narrator signal appears in a chapter configured for first person.",
-                sentences[0][0] if sentences else _edge_excerpt(text),
-                "Anchor the narration in the viewpoint character's first-person experience.",
-                repair_scope="structural",
-            )]
+            return [
+                _finding(
+                    "pov_consistency",
+                    "warn",
+                    "No first-person narrator signal appears in a chapter configured for first person.",
+                    sentences[0][0] if sentences else _edge_excerpt(text),
+                    "Anchor the narration in the viewpoint character's first-person experience.",
+                    repair_scope="structural",
+                )
+            ]
     return []
 
 
-def _check_tense(text: str, prompt: Mapping[str, Any], quality: Mapping[str, Any]) -> list[dict[str, Any]]:
+def _check_tense(
+    text: str, prompt: Mapping[str, Any], quality: Mapping[str, Any]
+) -> list[dict[str, Any]]:
     if quality.get("tense_consistency") is False:
         return []
     expected = str(prompt.get("tense") or quality.get("tense") or "").lower()
@@ -253,7 +413,9 @@ def _check_tense(text: str, prompt: Mapping[str, Any], quality: Mapping[str, Any
     evidence = ""
     for original, narrative in _narrative_sentences(text):
         words = [m.group(0).casefold() for m in iter_words(narrative)]
-        past = sum(1 for word in words if word in _PAST_MARKERS or (len(word) > 3 and word.endswith("ed")))
+        past = sum(
+            1 for word in words if word in _PAST_MARKERS or (len(word) > 3 and word.endswith("ed"))
+        )
         present = sum(1 for word in words if word in _PRESENT_MARKERS)
         wanted, unwanted = (past, present) if expected_past else (present, past)
         expected_count += wanted
@@ -264,18 +426,23 @@ def _check_tense(text: str, prompt: Mapping[str, Any], quality: Mapping[str, Any
     if unexpected_count < 2 or (total and unexpected_count / total < 0.25):
         return []
     label = "past" if expected_past else "present"
-    return [_finding(
-        "tense_consistency", "warn",
-        f"Narrative verb tense shifts away from the configured {label} tense.",
-        evidence or _edge_excerpt(text),
-        f"Keep narration in {label} tense except for deliberately framed dialogue or flashback passages.",
-        repair_scope="structural",
-    )]
+    return [
+        _finding(
+            "tense_consistency",
+            "warn",
+            f"Narrative verb tense shifts away from the configured {label} tense.",
+            evidence or _edge_excerpt(text),
+            f"Keep narration in {label} tense except for deliberately framed dialogue or flashback passages.",
+            repair_scope="structural",
+        )
+    ]
 
 
 def _check_spelling(text: str, language: str) -> list[dict[str, Any]]:
     locale = language.lower().replace("_", "-")
-    unwanted = _GB_TO_US if locale.startswith("en-us") else _US_TO_GB if locale.startswith("en-gb") else {}
+    unwanted = (
+        _GB_TO_US if locale.startswith("en-us") else _US_TO_GB if locale.startswith("en-gb") else {}
+    )
     if not unwanted:
         return []
     mismatches: list[tuple[str, str]] = []
@@ -286,13 +453,16 @@ def _check_spelling(text: str, language: str) -> list[dict[str, Any]]:
     if not mismatches:
         return []
     word, replacement = mismatches[0]
-    return [_finding(
-        "spelling_variant", "warn",
-        f"Found {len(mismatches)} spelling choice(s) inconsistent with {language}; "
-        f"'{word}' should use the configured variant.",
-        word,
-        f"Use '{replacement}' and normalize the other flagged spellings to {language}.",
-    )]
+    return [
+        _finding(
+            "spelling_variant",
+            "warn",
+            f"Found {len(mismatches)} spelling choice(s) inconsistent with {language}; "
+            f"'{word}' should use the configured variant.",
+            word,
+            f"Use '{replacement}' and normalize the other flagged spellings to {language}.",
+        )
+    ]
 
 
 def _check_dialogue_format(text: str, language: str) -> list[dict[str, Any]]:
@@ -301,15 +471,21 @@ def _check_dialogue_format(text: str, language: str) -> list[dict[str, Any]]:
     if corner:
         problems.append((corner.group(0), "CJK corner quotes are used in English dialogue."))
     if text.count('"') % 2:
-        problems.append((_line_around(text, text.find('"')), "A straight double quote is unmatched."))
+        problems.append(
+            (_line_around(text, text.find('"')), "A straight double quote is unmatched.")
+        )
     if text.count("“") != text.count("”"):
         idx = min((i for i in (text.find("“"), text.find("”")) if i >= 0), default=0)
         problems.append((_line_around(text, idx), "Curly double quotation marks are unmatched."))
     if language.lower().replace("_", "-").startswith("en-us"):
         single_dialogue = re.search(r"(?m)^\s*(?:‘[^’\n]{3,}’|'[^'\n]{3,}')", text)
         if single_dialogue:
-            problems.append((single_dialogue.group(0).strip(),
-                             "Dialogue uses single quotation marks in an en-US profile."))
+            problems.append(
+                (
+                    single_dialogue.group(0).strip(),
+                    "Dialogue uses single quotation marks in an en-US profile.",
+                )
+            )
     for paragraph in re.split(r"\n\s*\n|\n", text):
         speakers = {
             (match.group("speaker1") or match.group("speaker2") or "").casefold()
@@ -317,25 +493,35 @@ def _check_dialogue_format(text: str, language: str) -> list[dict[str, Any]]:
         }
         speakers.discard("")
         if len(speakers) >= 2:
-            problems.append((
-                paragraph.strip()[:300],
-                "An explicit speaker change occurs without starting a new paragraph.",
-            ))
+            problems.append(
+                (
+                    paragraph.strip()[:300],
+                    "An explicit speaker change occurs without starting a new paragraph.",
+                )
+            )
             break
     if not problems:
         return []
     evidence, issue = problems[0]
-    return [_finding(
-        "dialogue_format", "warn", issue, evidence,
-        "Use balanced English quotation marks and start a new paragraph when the speaker changes.",
-    )]
+    return [
+        _finding(
+            "dialogue_format",
+            "warn",
+            issue,
+            evidence,
+            "Use balanced English quotation marks and start a new paragraph when the speaker changes.",
+        )
+    ]
 
 
-def _check_style(text: str, prompt: Mapping[str, Any], quality: Mapping[str, Any]) -> list[dict[str, Any]]:
+def _check_style(
+    text: str, prompt: Mapping[str, Any], quality: Mapping[str, Any]
+) -> list[dict[str, Any]]:
     problems: list[str] = []
     evidence = ""
     requires_progress = bool(quality.get("requires_progress_event")) or str(
-        prompt.get("progress_feedback") or "").lower() in {"frequent", "required"}
+        prompt.get("progress_feedback") or ""
+    ).lower() in {"frequent", "required"}
     if requires_progress and not _PROGRESS_RE.search(text):
         problems.append("the configured progression feedback is missing")
         evidence = _edge_excerpt(text, from_end=True)
@@ -357,7 +543,9 @@ def _check_style(text: str, prompt: Mapping[str, Any], quality: Mapping[str, Any
 
     required_terms = quality.get("style_required_terms") or prompt.get("style_required_terms") or []
     if isinstance(required_terms, Sequence) and not isinstance(required_terms, (str, bytes)):
-        missing = [str(term) for term in required_terms if str(term).casefold() not in text.casefold()]
+        missing = [
+            str(term) for term in required_terms if str(term).casefold() not in text.casefold()
+        ]
         if missing:
             problems.append("required profile signal(s) are absent: " + ", ".join(missing[:3]))
             evidence = evidence or _edge_excerpt(text, from_end=True)
@@ -371,12 +559,15 @@ def _check_style(text: str, prompt: Mapping[str, Any], quality: Mapping[str, Any
 
     if not problems:
         return []
-    return [_finding(
-        "style_adherence", "warn",
-        "Profile adherence issue: " + "; ".join(problems) + ".",
-        evidence or _edge_excerpt(text),
-        "Revise the cited passage to express the profile rule through story action, not added exposition.",
-    )]
+    return [
+        _finding(
+            "style_adherence",
+            "warn",
+            "Profile adherence issue: " + "; ".join(problems) + ".",
+            evidence or _edge_excerpt(text),
+            "Revise the cited passage to express the profile rule through story action, not added exposition.",
+        )
+    ]
 
 
 def _check_repetition(text: str) -> list[dict[str, Any]]:
@@ -391,27 +582,35 @@ def _check_repetition(text: str) -> list[dict[str, Any]]:
     if repeated:
         key, spans = max(repeated, key=lambda item: len(item[1]))
         phrase = _exact_phrase(text, key) or " ".join(key)
-        return [_finding(
-            "repetition", "warn",
-            f"The sentence opening '{phrase}' repeats {len(spans)} times.",
-            phrase,
-            "Vary sentence openings or combine repeated actions while preserving intentional motifs.",
-        )]
+        return [
+            _finding(
+                "repetition",
+                "warn",
+                f"The sentence opening '{phrase}' repeats {len(spans)} times.",
+                phrase,
+                "Vary sentence openings or combine repeated actions while preserving intentional motifs.",
+            )
+        ]
 
     template_patterns = (
-        r"\bfor a moment\b", r"\bcould(?:n't| not) help but\b",
-        r"\ba shiver ran down\b", r"\blittle did \w+ know\b",
+        r"\bfor a moment\b",
+        r"\bcould(?:n't| not) help but\b",
+        r"\ba shiver ran down\b",
+        r"\blittle did \w+ know\b",
     )
     for raw in template_patterns:
         matches = list(re.finditer(raw, text, re.I))
         if len(matches) >= 3:
             evidence = matches[0].group(0)
-            return [_finding(
-                "repetition", "warn",
-                f"The stock phrase '{evidence}' repeats {len(matches)} times.",
-                evidence,
-                "Keep the strongest occurrence and replace the others with specific action or sensation.",
-            )]
+            return [
+                _finding(
+                    "repetition",
+                    "warn",
+                    f"The stock phrase '{evidence}' repeats {len(matches)} times.",
+                    evidence,
+                    "Keep the strongest occurrence and replace the others with specific action or sensation.",
+                )
+            ]
     return []
 
 
@@ -432,13 +631,16 @@ def _check_readability(
     threshold = {"accessible": 45.0, "descriptive": 30.0, "literary": 10.0}.get(density, 35.0)
     if ease >= threshold:
         return []
-    return [_finding(
-        "readability", "warn",
-        f"Estimated reading ease is {ease:.1f}, below the advisory {threshold:.0f} threshold "
-        f"for {density} prose.",
-        _longest_sentence(text),
-        "Consider shortening the densest sentence or replacing unnecessary abstractions; do not flatten intentional style.",
-    )]
+    return [
+        _finding(
+            "readability",
+            "warn",
+            f"Estimated reading ease is {ease:.1f}, below the advisory {threshold:.0f} threshold "
+            f"for {density} prose.",
+            _longest_sentence(text),
+            "Consider shortening the densest sentence or replacing unnecessary abstractions; do not flatten intentional style.",
+        )
+    ]
 
 
 def _check_content_warnings(
@@ -460,20 +662,26 @@ def _check_content_warnings(
     else:
         declared = set()
     aliases = {
-        "violence": "graphic_violence", "graphic violence": "graphic_violence",
-        "strong_language": "profanity", "strong language": "profanity",
-        "sexual content": "sexual_content", "self harm": "self_harm",
+        "violence": "graphic_violence",
+        "graphic violence": "graphic_violence",
+        "strong_language": "profanity",
+        "strong language": "profanity",
+        "sexual content": "sexual_content",
+        "self harm": "self_harm",
     }
     declared = {aliases.get(item, item) for item in declared}
     for category, pattern in _WARNING_PATTERNS:
         match = pattern.search(text)
         if match and category not in declared:
-            return [_finding(
-                "content_warning_match", "warn",
-                f"The chapter appears to contain {category.replace('_', ' ')}, but that warning is not declared.",
-                match.group(0),
-                f"Review the passage and add '{category}' to the project's content warnings if appropriate.",
-            )]
+            return [
+                _finding(
+                    "content_warning_match",
+                    "warn",
+                    f"The chapter appears to contain {category.replace('_', ' ')}, but that warning is not declared.",
+                    match.group(0),
+                    f"Review the passage and add '{category}' to the project's content warnings if appropriate.",
+                )
+            ]
     return []
 
 

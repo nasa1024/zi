@@ -13,20 +13,29 @@
   PATCH  /{project_id}/branches/{branch_id}     → BranchResponse
   DELETE /{project_id}/branches/{branch_id}     → 204
 """
+
 from __future__ import annotations
 
-import uuid
 import sqlite3
+import uuid
 
 from fastapi import APIRouter, Depends, HTTPException, Response
 
 from ..deps import ProjectRegistry, get_registry
 from ..models import (
-    BranchCreateRequest, BranchResponse, BranchUpdateRequest,
-    ChapterCardModel, ChapterCardUpdateRequest, PlannedBeat,
-    VolumeCreateRequest, VolumePlanRequest, VolumePlanResponse,
-    VolumeResponse, VolumeUpdateRequest,
-    VolumeWizardRequest, VolumeWizardResponse,
+    BranchCreateRequest,
+    BranchResponse,
+    BranchUpdateRequest,
+    ChapterCardModel,
+    ChapterCardUpdateRequest,
+    PlannedBeat,
+    VolumeCreateRequest,
+    VolumePlanRequest,
+    VolumePlanResponse,
+    VolumeResponse,
+    VolumeUpdateRequest,
+    VolumeWizardRequest,
+    VolumeWizardResponse,
 )
 
 router = APIRouter(tags=["volumes"])
@@ -34,11 +43,13 @@ router = APIRouter(tags=["volumes"])
 
 # ── helpers ───────────────────────────────────────────────────────────────────
 
+
 def _parse_kr(raw) -> list[dict]:
     if not raw:
         return []
     try:
         import json
+
         data = json.loads(raw)
         return data if isinstance(data, list) else []
     except (ValueError, TypeError):
@@ -50,6 +61,7 @@ def _parse_json(raw, fallback):
         return fallback
     try:
         import json
+
         return json.loads(raw)
     except (ValueError, TypeError):
         return fallback
@@ -103,6 +115,7 @@ def _branch_row_to_resp(row) -> BranchResponse:
 
 # ── Volumes ───────────────────────────────────────────────────────────────────
 
+
 @router.post("/{project_id}/volumes", status_code=201)
 def create_volume(
     project_id: str,
@@ -113,18 +126,30 @@ def create_volume(
     try:
         vol_id = str(uuid.uuid4())
         import json as _json
+
         from ...craft.volume_kr import normalize_key_results
-        kr_json = (_json.dumps(normalize_key_results(req.key_results),
-                               ensure_ascii=False)
-                   if req.key_results is not None else None)
+
+        kr_json = (
+            _json.dumps(normalize_key_results(req.key_results), ensure_ascii=False)
+            if req.key_results is not None
+            else None
+        )
         try:
             conn.execute(
                 """INSERT INTO volumes(id, volume_no, title, synopsis,
                                        start_chapter, end_chapter,
                                        objective, key_results)
                    VALUES (?,?,?,?,?,?,?,?)""",
-                (vol_id, req.volume_no, req.title, req.synopsis,
-                 req.start_chapter, req.end_chapter, req.objective, kr_json),
+                (
+                    vol_id,
+                    req.volume_no,
+                    req.title,
+                    req.synopsis,
+                    req.start_chapter,
+                    req.end_chapter,
+                    req.objective,
+                    kr_json,
+                ),
             )
             conn.commit()
         except sqlite3.IntegrityError as e:
@@ -142,9 +167,7 @@ def list_volumes(
 ) -> list[VolumeResponse]:
     conn = registry.open_conn(project_id)
     try:
-        rows = conn.execute(
-            "SELECT * FROM volumes ORDER BY volume_no"
-        ).fetchall()
+        rows = conn.execute("SELECT * FROM volumes ORDER BY volume_no").fetchall()
         return [_volume_row_to_resp(r) for r in rows]
     finally:
         conn.close()
@@ -171,11 +194,19 @@ _WIZARD_SYSTEM = """\
 def _load_plot_setting(conn) -> dict:
     """读取建项目时写入 meta_kv 的整套情节设定散件。"""
     from ...db.connection import get_meta
-    keys = ("premise", "world_setting", "power_system", "protagonist",
-            "main_conflict", "opening_hook", "target_audience", "tone")
+
+    keys = (
+        "premise",
+        "world_setting",
+        "power_system",
+        "protagonist",
+        "main_conflict",
+        "opening_hook",
+        "target_audience",
+        "tone",
+    )
     setting = {k: get_meta(conn, k) for k in keys}
-    ranks = conn.execute(
-        "SELECT rank_name FROM power_ranks ORDER BY rank_order").fetchall()
+    ranks = conn.execute("SELECT rank_name FROM power_ranks ORDER BY rank_order").fetchall()
     setting["power_ranks"] = [r["rank_name"] for r in ranks]
     return setting
 
@@ -183,6 +214,7 @@ def _load_plot_setting(conn) -> dict:
 def _parse_wizard_json(text: str):
     import json as _json
     import re as _re
+
     m = _re.search(r"\{.*\}", text, _re.DOTALL)
     if not m:
         return None
@@ -217,10 +249,12 @@ def volume_wizard(
     conn = registry.open_conn(project_id)
     try:
         setting = _load_plot_setting(conn)
-        if not any(setting.get(k) for k in
-                   ("premise", "main_conflict", "world_setting", "protagonist")):
+        if not any(
+            setting.get(k) for k in ("premise", "main_conflict", "world_setting", "protagonist")
+        ):
             raise HTTPException(
-                422, "项目无情节设定（meta_kv 空）——先在建项目时锁定设定，或手动建卷")
+                422, "项目无情节设定（meta_kv 空）——先在建项目时锁定设定，或手动建卷"
+            )
 
         # 卷号与章区间：接在已有卷之后
         row = conn.execute(
@@ -245,8 +279,7 @@ def volume_wizard(
             )
             if gw is None:
                 raise RuntimeError("LLM 网关不可用")
-            lines = [f"- {k}: {v}" for k, v in setting.items()
-                     if v and k != "power_ranks"]
+            lines = [f"- {k}: {v}" for k, v in setting.items() if v and k != "power_ranks"]
             if setting.get("power_ranks"):
                 lines.append(f"- 力量阶梯(弱→强): {'→'.join(setting['power_ranks'])}")
             prev = conn.execute(
@@ -254,17 +287,26 @@ def volume_wizard(
                 " WHERE rolling_summary IS NOT NULL ORDER BY volume_no DESC LIMIT 1"
             ).fetchone()
             user = (
-                "## 情节设定\n" + "\n".join(lines)
-                + (f"\n\n## 上一卷概要\n第{prev['volume_no']}卷《{prev['title']}》："
-                   f"{prev['rolling_summary']}" if prev else "")
+                "## 情节设定\n"
+                + "\n".join(lines)
+                + (
+                    f"\n\n## 上一卷概要\n第{prev['volume_no']}卷《{prev['title']}》："
+                    f"{prev['rolling_summary']}"
+                    if prev
+                    else ""
+                )
                 + f"\n\n## 任务\n为第 {volume_no} 卷"
-                  f"（第 {start_chapter}-{end_chapter} 章）生成卷大纲。"
+                f"（第 {start_chapter}-{end_chapter} 章）生成卷大纲。"
                 + (f"\n方向提示：{req.hints}" if req.hints else "")
             )
             result = gw.generate_validated(
-                ModelTier.MID, [Message(role="user", content=user)],
-                parse=_parse_wizard_json, system=_WIZARD_SYSTEM,
-                max_tokens=1500, max_tier=ModelTier.STRONG)
+                ModelTier.MID,
+                [Message(role="user", content=user)],
+                parse=_parse_wizard_json,
+                system=_WIZARD_SYSTEM,
+                max_tokens=1500,
+                max_tier=ModelTier.STRONG,
+            )
             data = result.value
             tier_used = result.tier_used
         except Exception:
@@ -274,24 +316,39 @@ def volume_wizard(
             data = {
                 "title": (setting.get("premise") or "启程")[:20],
                 "synopsis": "；".join(
-                    v for v in (setting.get("premise"),
-                                setting.get("main_conflict"),
-                                setting.get("opening_hook")) if v) or "（待补充）",
+                    v
+                    for v in (
+                        setting.get("premise"),
+                        setting.get("main_conflict"),
+                        setting.get("opening_hook"),
+                    )
+                    if v
+                )
+                or "（待补充）",
                 "objective": setting.get("main_conflict"),
                 "key_results": [],
             }
 
         vol_id = str(uuid.uuid4())
         kr_json = _json.dumps(
-            normalize_key_results(data.get("key_results") or []), ensure_ascii=False)
+            normalize_key_results(data.get("key_results") or []), ensure_ascii=False
+        )
         try:
             conn.execute(
                 """INSERT INTO volumes(id, volume_no, title, synopsis,
                                        start_chapter, end_chapter,
                                        objective, key_results)
                    VALUES (?,?,?,?,?,?,?,?)""",
-                (vol_id, volume_no, str(data["title"])[:100], data["synopsis"],
-                 start_chapter, end_chapter, data.get("objective"), kr_json),
+                (
+                    vol_id,
+                    volume_no,
+                    str(data["title"])[:100],
+                    data["synopsis"],
+                    start_chapter,
+                    end_chapter,
+                    data.get("objective"),
+                    kr_json,
+                ),
             )
             conn.commit()
         except sqlite3.IntegrityError as e:
@@ -306,16 +363,17 @@ def volume_wizard(
     if not degraded:
         try:
             plan = plan_volume(
-                project_id, volume_no,
+                project_id,
+                volume_no,
                 VolumePlanRequest(
-                    from_chapter=start_chapter,
-                    to_chapter=start_chapter + req.plan_chapters - 1),
-                registry)
+                    from_chapter=start_chapter, to_chapter=start_chapter + req.plan_chapters - 1
+                ),
+                registry,
+            )
         except Exception:
             plan = None
 
-    return VolumeWizardResponse(volume=volume, plan=plan,
-                                tier_used=tier_used, degraded=degraded)
+    return VolumeWizardResponse(volume=volume, plan=plan, tier_used=tier_used, degraded=degraded)
 
 
 @router.get("/{project_id}/volumes/{volume_no}")
@@ -326,9 +384,7 @@ def get_volume(
 ) -> VolumeResponse:
     conn = registry.open_conn(project_id)
     try:
-        row = conn.execute(
-            "SELECT * FROM volumes WHERE volume_no=?", (volume_no,)
-        ).fetchone()
+        row = conn.execute("SELECT * FROM volumes WHERE volume_no=?", (volume_no,)).fetchone()
         if not row:
             raise HTTPException(404, f"volume_no={volume_no} 不存在")
         return _volume_row_to_resp(row)
@@ -345,9 +401,7 @@ def update_volume(
 ) -> VolumeResponse:
     conn = registry.open_conn(project_id)
     try:
-        row = conn.execute(
-            "SELECT * FROM volumes WHERE volume_no=?", (volume_no,)
-        ).fetchone()
+        row = conn.execute("SELECT * FROM volumes WHERE volume_no=?", (volume_no,)).fetchone()
         if not row:
             raise HTTPException(404, f"volume_no={volume_no} 不存在")
 
@@ -358,9 +412,12 @@ def update_volume(
         # P2#13：key_results 列表 → JSON 串入库（归一补全 id/status）
         if "key_results" in updates:
             import json as _json
+
             from ...craft.volume_kr import normalize_key_results
+
             updates["key_results"] = _json.dumps(
-                normalize_key_results(updates["key_results"]), ensure_ascii=False)
+                normalize_key_results(updates["key_results"]), ensure_ascii=False
+            )
 
         set_clause = ", ".join(f"{k}=?" for k in updates)
         conn.execute(
@@ -373,15 +430,14 @@ def update_volume(
         if updates.get("status") == "completed":
             try:
                 from ...craft.volume_kr import settle_volume_kr
+
                 gw = _build_kr_gateway(project_id, registry)
                 if gw is not None:
                     settle_volume_kr(gw, conn, volume_no)
             except Exception:
                 pass
 
-        row = conn.execute(
-            "SELECT * FROM volumes WHERE volume_no=?", (volume_no,)
-        ).fetchone()
+        row = conn.execute("SELECT * FROM volumes WHERE volume_no=?", (volume_no,)).fetchone()
         return _volume_row_to_resp(row)
     finally:
         conn.close()
@@ -400,8 +456,7 @@ def settle_volume_kr_endpoint(
         raise HTTPException(404, f"项目不存在: {project_id}")
     conn = registry.open_conn(project_id)
     try:
-        if conn.execute("SELECT 1 FROM volumes WHERE volume_no=?",
-                        (volume_no,)).fetchone() is None:
+        if conn.execute("SELECT 1 FROM volumes WHERE volume_no=?", (volume_no,)).fetchone() is None:
             raise HTTPException(404, f"volume_no={volume_no} 不存在")
         gw = _build_kr_gateway(project_id, registry)
         if gw is None:
@@ -419,9 +474,7 @@ def delete_volume(
 ):
     conn = registry.open_conn(project_id)
     try:
-        result = conn.execute(
-            "DELETE FROM volumes WHERE volume_no=?", (volume_no,)
-        )
+        result = conn.execute("DELETE FROM volumes WHERE volume_no=?", (volume_no,))
         conn.commit()
         if result.rowcount == 0:
             raise HTTPException(404, f"volume_no={volume_no} 不存在")
@@ -445,8 +498,11 @@ _CHAPTER_CARD_COLUMNS = (
 
 def _build_chapter_card(row, beat_rows) -> ChapterCardModel:
     return ChapterCardModel(
-        chapter=row["chapter"], title=row["title"], goal=row["goal"],
-        hook_text=row["hook_text"], status=row["status"],
+        chapter=row["chapter"],
+        title=row["title"],
+        goal=row["goal"],
+        hook_text=row["hook_text"],
+        status=row["status"],
         target_emotion=row["target_emotion"],
         opening_hook_type=row["opening_hook_type"],
         hook_type=row["hook_type"],
@@ -466,12 +522,18 @@ def _build_chapter_card(row, beat_rows) -> ChapterCardModel:
         forbidden_state_changes=_parse_json(row["forbidden_state_changes_json"], []),
         target_state=_parse_json(row["target_state_json"], {}),
         success_criteria=_parse_json(row["success_criteria_json"], []),
-        beats=[PlannedBeat(seq=b["seq"], beat_type=b["beat_type"],
-                           summary=b["summary"], value_axis=b["value_axis"],
-                           arc_id=b["arc_id"],
-                           constraint_level=b["constraint_level"],
-                           witnesses=_parse_json(b["witnesses_json"], []))
-               for b in beat_rows],
+        beats=[
+            PlannedBeat(
+                seq=b["seq"],
+                beat_type=b["beat_type"],
+                summary=b["summary"],
+                value_axis=b["value_axis"],
+                arc_id=b["arc_id"],
+                constraint_level=b["constraint_level"],
+                witnesses=_parse_json(b["witnesses_json"], []),
+            )
+            for b in beat_rows
+        ],
     )
 
 
@@ -509,7 +571,8 @@ def plan_volume(
         project = registry.get(project_id)
         vol = conn.execute(
             "SELECT volume_no, title, synopsis, start_chapter, end_chapter"
-            " FROM volumes WHERE volume_no=?", (volume_no,),
+            " FROM volumes WHERE volume_no=?",
+            (volume_no,),
         ).fetchone()
         if vol is None:
             raise HTTPException(404, f"volume_no={volume_no} 不存在")
@@ -520,9 +583,13 @@ def plan_volume(
         plan_from = req.from_chapter or max(vol["start_chapter"], next_ch)
         default_to = vol["end_chapter"] if vol["end_chapter"] is not None else plan_from + 9
         # 单次窗口防输出截断：普通模型 ≤10 章；长输出模型（Gemini 4）≤30 章
-        max_window = max_planning_horizon(build_project_config(
-            project_id, project.db_path if project else "novel.db", conn,
-        ))
+        max_window = max_planning_horizon(
+            build_project_config(
+                project_id,
+                project.db_path if project else "novel.db",
+                conn,
+            )
+        )
         plan_to = min(req.to_chapter or default_to, plan_from + max_window - 1)
         if vol["end_chapter"] is not None:
             plan_to = min(plan_to, vol["end_chapter"])
@@ -575,13 +642,18 @@ def plan_volume(
             )
 
         planned = [
-            card for chapter in applied.planned
+            card
+            for chapter in applied.planned
             if (card := _load_chapter_card(conn, chapter)) is not None
         ]
 
         return VolumePlanResponse(
-            volume_no=volume_no, from_chapter=plan_from, to_chapter=plan_to,
-            planned=planned, skipped=applied.skipped, error=None,
+            volume_no=volume_no,
+            from_chapter=plan_from,
+            to_chapter=plan_to,
+            planned=planned,
+            skipped=applied.skipped,
+            error=None,
         )
     finally:
         conn.close()
@@ -613,10 +685,7 @@ def list_chapter_cards(
         beats_by_chapter: dict[int, list] = {}
         for beat in beat_rows:
             beats_by_chapter.setdefault(beat["chapter"], []).append(beat)
-        return [
-            _build_chapter_card(row, beats_by_chapter.get(row["chapter"], ()))
-            for row in rows
-        ]
+        return [_build_chapter_card(row, beats_by_chapter.get(row["chapter"], ())) for row in rows]
     finally:
         conn.close()
 
@@ -712,6 +781,7 @@ def update_chapter_card(
 
 # ── Branches ──────────────────────────────────────────────────────────────────
 
+
 @router.post("/{project_id}/branches", status_code=201)
 def create_branch(
     project_id: str,
@@ -733,8 +803,7 @@ def create_branch(
                 """INSERT INTO branches(id, branch_name, fork_chapter,
                                         base_branch_id, description)
                    VALUES (?,?,?,?,?)""",
-                (br_id, req.branch_name, req.fork_chapter,
-                 req.base_branch_id, req.description),
+                (br_id, req.branch_name, req.fork_chapter, req.base_branch_id, req.description),
             )
             conn.commit()
         except sqlite3.IntegrityError as e:
@@ -752,9 +821,7 @@ def list_branches(
 ) -> list[BranchResponse]:
     conn = registry.open_conn(project_id)
     try:
-        rows = conn.execute(
-            "SELECT * FROM branches ORDER BY created_at"
-        ).fetchall()
+        rows = conn.execute("SELECT * FROM branches ORDER BY created_at").fetchall()
         return [_branch_row_to_resp(r) for r in rows]
     finally:
         conn.close()
@@ -768,9 +835,7 @@ def get_branch(
 ) -> BranchResponse:
     conn = registry.open_conn(project_id)
     try:
-        row = conn.execute(
-            "SELECT * FROM branches WHERE id=?", (branch_id,)
-        ).fetchone()
+        row = conn.execute("SELECT * FROM branches WHERE id=?", (branch_id,)).fetchone()
         if not row:
             raise HTTPException(404, f"branch_id={branch_id} 不存在")
         return _branch_row_to_resp(row)
@@ -787,9 +852,7 @@ def update_branch(
 ) -> BranchResponse:
     conn = registry.open_conn(project_id)
     try:
-        row = conn.execute(
-            "SELECT * FROM branches WHERE id=?", (branch_id,)
-        ).fetchone()
+        row = conn.execute("SELECT * FROM branches WHERE id=?", (branch_id,)).fetchone()
         if not row:
             raise HTTPException(404, f"branch_id={branch_id} 不存在")
 
@@ -803,15 +866,14 @@ def update_branch(
             list(updates.values()) + [branch_id],
         )
         conn.commit()
-        row = conn.execute(
-            "SELECT * FROM branches WHERE id=?", (branch_id,)
-        ).fetchone()
+        row = conn.execute("SELECT * FROM branches WHERE id=?", (branch_id,)).fetchone()
         return _branch_row_to_resp(row)
     finally:
         conn.close()
 
 
 # ── Branch world state / merge（POST-v15 P1#3）────────────────────────────────
+
 
 @router.get("/{project_id}/branches/{branch_id}/world-state")
 def branch_world_state(
@@ -828,8 +890,7 @@ def branch_world_state(
 
     conn = registry.open_conn(project_id)
     try:
-        if conn.execute("SELECT 1 FROM branches WHERE id=?",
-                        (branch_id,)).fetchone() is None:
+        if conn.execute("SELECT 1 FROM branches WHERE id=?", (branch_id,)).fetchone() is None:
             raise HTTPException(404, f"branch_id={branch_id} 不存在")
         return branch_world_snapshot(conn, as_of_chapter, branch_id)
     finally:
@@ -889,9 +950,7 @@ def delete_branch(
 ):
     conn = registry.open_conn(project_id)
     try:
-        result = conn.execute(
-            "DELETE FROM branches WHERE id=?", (branch_id,)
-        )
+        result = conn.execute("DELETE FROM branches WHERE id=?", (branch_id,))
         conn.commit()
         if result.rowcount == 0:
             raise HTTPException(404, f"branch_id={branch_id} 不存在")

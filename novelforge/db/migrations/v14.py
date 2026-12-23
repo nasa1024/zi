@@ -3,9 +3,12 @@
 volumes 表由 v5 创建过（不像 chapter_cards/foreshadow 那样缺表），直接 ALTER；
 仍按既定双路径写缺表兜底，防御未来 schema 重排。
 """
+
 from __future__ import annotations
+
 import sqlite3
-from . import register, column_exists, table_exists
+
+from . import column_exists, register, table_exists
 
 _VOLUMES_V14 = """
 CREATE TABLE IF NOT EXISTS volumes (

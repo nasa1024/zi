@@ -1,8 +1,9 @@
 """记忆层健康检查与可重放维护任务。"""
+
 from __future__ import annotations
 
-from concurrent.futures import ThreadPoolExecutor
 import sqlite3
+from concurrent.futures import ThreadPoolExecutor
 
 from ..config import NovelForgeConfig, effective_memory_settings
 from ..db.connection import rebuild_drafts_fts
@@ -43,10 +44,7 @@ def _embed_scene_batches(
     if callable(ensure_client):
         ensure_client()
 
-    batches = [
-        pending[i : i + batch_size]
-        for i in range(0, len(pending), batch_size)
-    ]
+    batches = [pending[i : i + batch_size] for i in range(0, len(pending), batch_size)]
 
     def _run_batch(batch: list[tuple[str, int, str, str]]) -> list[list[float]]:
         return embedder.embed([item[2] for item in batch])
@@ -69,9 +67,7 @@ def _embed_scene_batches(
     embedded: list[tuple[str, int, str, list[float]]] = []
     for batch, vecs in zip(batches, batch_results):
         if len(vecs) != len(batch):
-            raise ValueError(
-                f"embedding 返回向量数与输入不匹配: {len(vecs)} != {len(batch)}"
-            )
+            raise ValueError(f"embedding 返回向量数与输入不匹配: {len(vecs)} != {len(batch)}")
         for (scene_id, chapter, _text, content_hash), vec in zip(batch, vecs):
             if not vec:
                 raise ValueError("embedding 返回空向量")
@@ -120,13 +116,13 @@ def memory_health(conn: sqlite3.Connection, cfg: NovelForgeConfig) -> dict:
     latest_ph = ",".join("?" * len(latest_ids)) or "NULL"
     present_ph = ",".join("?" * len(present_draft_ids)) or "NULL"
     l1_atoms = _count(
-        conn, f"SELECT COUNT(*) FROM l1_atoms WHERE draft_id IN ({latest_ph})",
+        conn,
+        f"SELECT COUNT(*) FROM l1_atoms WHERE draft_id IN ({latest_ph})",
         tuple(latest_ids),
     )
     l1_chapters = _count(
         conn,
-        f"SELECT COUNT(DISTINCT chapter) FROM l1_atoms"
-        f" WHERE draft_id IN ({latest_ph})",
+        f"SELECT COUNT(DISTINCT chapter) FROM l1_atoms WHERE draft_id IN ({latest_ph})",
         tuple(latest_ids),
     )
     l1_anchored = _count(
@@ -139,9 +135,7 @@ def memory_health(conn: sqlite3.Connection, cfg: NovelForgeConfig) -> dict:
     )
     l1_unanchored = max(0, l1_atoms - l1_anchored)
     l1_total_rows = _count(conn, "SELECT COUNT(*) FROM l1_atoms")
-    l1_superseded = _count(
-        conn, "SELECT COUNT(*) FROM l1_atoms WHERE status='superseded'"
-    )
+    l1_superseded = _count(conn, "SELECT COUNT(*) FROM l1_atoms WHERE status='superseded'")
     l2_scenes = _count(conn, "SELECT COUNT(*) FROM l2_scenes")
     l2_chapters = _count(conn, "SELECT COUNT(DISTINCT chapter) FROM l2_scenes")
     embedder = build_embedder(cfg.memory, dim=cfg.memory.embedding_dim)
@@ -313,9 +307,7 @@ def rebuild_memory(
         try:
             conn.execute("SAVEPOINT rebuild_scene_vectors")
             indexed = store.upsert_precomputed_batch(embedded)
-            conn.execute(
-                "DELETE FROM scene_vec WHERE scene_id NOT IN (SELECT id FROM l2_scenes)"
-            )
+            conn.execute("DELETE FROM scene_vec WHERE scene_id NOT IN (SELECT id FROM l2_scenes)")
             conn.execute("RELEASE SAVEPOINT rebuild_scene_vectors")
             conn.commit()
         except Exception:

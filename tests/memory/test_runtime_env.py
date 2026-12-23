@@ -2,6 +2,7 @@
 
 使 L2/L3/向量开关 + 调参可由环境变量控制（默认全关不变）。
 """
+
 from __future__ import annotations
 
 import pytest
@@ -13,9 +14,14 @@ from novelforge.config import (
 )
 
 _MEM_KEYS = (
-    "NOVELFORGE_ENABLE_L2", "NOVELFORGE_ENABLE_L3", "NOVELFORGE_ENABLE_VECTOR",
-    "NOVELFORGE_L2_EVERY_N", "NOVELFORGE_L2_MAX_SCENES",
-    "NOVELFORGE_VECTOR_TOP_K", "NOVELFORGE_RRF_K", "NOVELFORGE_EMBEDDING_DIM",
+    "NOVELFORGE_ENABLE_L2",
+    "NOVELFORGE_ENABLE_L3",
+    "NOVELFORGE_ENABLE_VECTOR",
+    "NOVELFORGE_L2_EVERY_N",
+    "NOVELFORGE_L2_MAX_SCENES",
+    "NOVELFORGE_VECTOR_TOP_K",
+    "NOVELFORGE_RRF_K",
+    "NOVELFORGE_EMBEDDING_DIM",
 )
 
 
@@ -48,7 +54,7 @@ def test_bool_false_values(monkeypatch):
     monkeypatch.setenv("NOVELFORGE_ENABLE_L2", "false")
     monkeypatch.setenv("NOVELFORGE_ENABLE_VECTOR", "0")
     cfg = NovelForgeConfig()
-    cfg.memory.enable_l2 = True            # 起始为 True，env 应把它关掉
+    cfg.memory.enable_l2 = True  # 起始为 True，env 应把它关掉
     cfg.recall.enable_vector = True
     apply_memory_env(cfg)
     assert cfg.memory.enable_l2 is False
@@ -70,7 +76,7 @@ def test_bad_int_ignored(monkeypatch):
     monkeypatch.setenv("NOVELFORGE_L2_EVERY_N", "not-a-number")
     cfg = NovelForgeConfig()
     apply_memory_env(cfg)
-    assert cfg.memory.l2_every_n_chapters == 4   # 默认未被破坏
+    assert cfg.memory.l2_every_n_chapters == 4  # 默认未被破坏
 
 
 def test_apply_runtime_env_does_both(monkeypatch):
@@ -79,6 +85,6 @@ def test_apply_runtime_env_does_both(monkeypatch):
     monkeypatch.setenv("NOVELFORGE_EMBEDDING_MODEL", "bge-m3")
     cfg = NovelForgeConfig()
     apply_runtime_env(cfg)
-    assert cfg.recall.enable_vector is True              # memory 侧
-    assert cfg.memory.embedding_provider == "openai"     # embedding 侧
+    assert cfg.recall.enable_vector is True  # memory 侧
+    assert cfg.memory.embedding_provider == "openai"  # embedding 侧
     assert cfg.memory.embedding_model == "bge-m3"

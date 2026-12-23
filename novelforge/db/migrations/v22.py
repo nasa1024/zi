@@ -15,16 +15,15 @@ One shared migration for the six v22 features so their schema never diverges:
 Every step is guarded so it is idempotent and tolerates databases that were
 migrated from very old versions (some craft tables never existed there).
 """
+
 from __future__ import annotations
 
 import sqlite3
 
 from . import column_exists, register, table_exists
 
-
 _BEAT_TYPE_CHECK = (
-    "CHECK(beat_type IN ('setup','turn','payoff_beat','tension_point',"
-    "'aftermath','hook'))"
+    "CHECK(beat_type IN ('setup','turn','payoff_beat','tension_point','aftermath','hook'))"
 )
 
 _BEATS_V22 = f"""
@@ -89,8 +88,10 @@ _FORESHADOW_COLUMNS = (
 )
 _PACING_STATE_COLUMNS = (
     ("polarity", "TEXT CHECK(polarity IS NULL OR polarity IN ('+','-','±'))"),
-    ("turning_point",
-     "TEXT CHECK(turning_point IS NULL OR turning_point IN ('action','revelation'))"),
+    (
+        "turning_point",
+        "TEXT CHECK(turning_point IS NULL OR turning_point IN ('action','revelation'))",
+    ),
 )
 _PACING_CURSOR_COLUMNS = (
     ("low_streak", "INTEGER NOT NULL DEFAULT 0"),
@@ -139,7 +140,9 @@ _BATCH_TABLES = (
 
 
 def _add_columns(
-    conn: sqlite3.Connection, table: str, columns: tuple[tuple[str, str], ...],
+    conn: sqlite3.Connection,
+    table: str,
+    columns: tuple[tuple[str, str], ...],
 ) -> None:
     if not table_exists(conn, table):
         return
@@ -164,24 +167,16 @@ def _rebuild_beat_table(
     """Swap ``table`` for the v22 definition, keeping every existing row."""
     if not table_exists(conn, table):
         return
-    if "aftermath" in _table_sql(conn, table) and column_exists(
-        conn, table, "witnesses_json"
-    ):
+    if "aftermath" in _table_sql(conn, table) and column_exists(conn, table, "witnesses_json"):
         return
     temp = f"{table}__v22"
     conn.execute(f"DROP TABLE IF EXISTS {temp}")
     conn.execute(create_sql)
-    old_columns = [
-        row[1] for row in conn.execute(f"PRAGMA table_info({table})").fetchall()
-    ]
-    new_columns = {
-        row[1] for row in conn.execute(f"PRAGMA table_info({temp})").fetchall()
-    }
+    old_columns = [row[1] for row in conn.execute(f"PRAGMA table_info({table})").fetchall()]
+    new_columns = {row[1] for row in conn.execute(f"PRAGMA table_info({temp})").fetchall()}
     shared = [name for name in old_columns if name in new_columns]
     column_list = ", ".join(shared)
-    conn.execute(
-        f"INSERT INTO {temp} ({column_list}) SELECT {column_list} FROM {table}"
-    )
+    conn.execute(f"INSERT INTO {temp} ({column_list}) SELECT {column_list} FROM {table}")
     conn.execute(f"DROP TABLE {table}")
     conn.execute(f"ALTER TABLE {temp} RENAME TO {table}")
     for statement in indexes:
@@ -200,7 +195,9 @@ def migrate_v22(conn: sqlite3.Connection) -> None:
         # F3 + F5: aftermath beat type and witnesses on both beat tables
         _rebuild_beat_table(conn, "beats", _BEATS_V22, _BEAT_INDEXES)
         _rebuild_beat_table(
-            conn, "chapter_plan_version_beats", _VERSION_BEATS_V22,
+            conn,
+            "chapter_plan_version_beats",
+            _VERSION_BEATS_V22,
             _VERSION_BEAT_INDEXES,
         )
 

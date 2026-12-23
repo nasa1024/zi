@@ -414,15 +414,16 @@ test('the shelf and project wizard use Chinese as the primary interface language
   await expectNoInternalCopy(page, ['STUDIO', 'YOUR WRITING DESK', 'MANUSCRIPT', 'NEXT', 'Canon']);
 
   await page.getByRole('button', { name: '＋ 新建一本书' }).click();
-  await expect(page.getByText('新建作品 · 第 1/3 步')).toBeVisible();
-  await expect(page.getByText('基础信息', { exact: true }).first()).toBeVisible();
+  await expect(page.getByText('新建作品', { exact: true })).toBeVisible();
+  await expect(page.getByText('第 1/3 步')).toHaveCount(0);
   await expect(page.locator('#cp-language')).toContainText('简体中文');
-  await page.getByRole('button', { name: '下一步 →' }).click();
+  await expect(page.getByRole('button', { name: '✨ 零输入开始创作' })).toBeVisible();
+  await page.getByRole('button', { name: /自定义风格与设定/ }).click();
   await expect(page.locator('#cp-primary-genre')).toContainText('青少年小说');
   await expect(page.locator('#cp-primary-genre')).toContainText('推想小说');
   await expect(page.locator('#cp-primary-genre')).not.toContainText('Young Adult');
   await expect(page.locator('#cp-primary-genre')).not.toContainText('Speculative Fiction');
-  await expectNoInternalCopy(page, ['NEW PROJECT', 'BASICS', 'CONTENT LANGUAGE']);
+  await expectNoInternalCopy(page, ['NEW PROJECT', 'BASICS', 'CONTENT LANGUAGE', '目录来自版本化配置']);
 });
 
 test('planning and writing translate workflow enums and author-facing terminology', async ({ page }) => {

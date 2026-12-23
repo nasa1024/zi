@@ -32,7 +32,6 @@ export interface CreateProjectModalProps {
   onCreated: (project: ProjectResponse) => void;
 }
 
-type WizardStep = 0 | 1 | 2;
 type Mode = 'manual' | 'generate';
 type TextKey =
   | 'premise'
@@ -59,20 +58,28 @@ interface LanguageDefaults {
   genre: string;
 }
 
-const STEP_LABELS = ['基础信息', '语言 · 市场 · 风格', '情节设定'];
+interface PendingConfirmation {
+  message: string;
+  confirmLabel: string;
+  onConfirm: () => void;
+}
+
 const LANGUAGE_DEFAULTS: Record<ContentLanguage, LanguageDefaults> = {
   'zh-CN': { market: 'cn_web', format: 'web_serial', genre: 'xuanhuan' },
   'en-US': { market: 'global_english', format: 'web_serial', genre: 'fantasy' },
   'en-GB': { market: 'global_english', format: 'web_serial', genre: 'fantasy' },
 };
 
-const MARKET_OPTIONS: Record<string, { value: string; disabled?: boolean }[]> = {
-  'zh-CN': [{ value: 'cn_web' }],
-  'en-US': [
-    { value: 'global_english' },
-    { value: 'us', disabled: true },
-    { value: 'uk', disabled: true },
-  ],
+const ENABLED_MARKET_OPTIONS: Record<ContentLanguage, string[]> = {
+  'zh-CN': ['cn_web'],
+  'en-US': ['global_english'],
+  'en-GB': ['global_english'],
+};
+
+const ENABLED_FORMAT_OPTIONS: Record<ContentLanguage, string[]> = {
+  'zh-CN': ['web_serial'],
+  'en-US': ['web_serial'],
+  'en-GB': ['web_serial'],
 };
 
 const POWER_SYSTEM_OPTIONS: Record<string, string[]> = {
@@ -92,7 +99,6 @@ const powerSystemOptions = (genre: string): string[] => [
 ];
 
 const CORE_FIELDS: FieldDef[] = [
-  { key: 'premise', label: '一句话设定', kind: 'text' },
   { key: 'power_system', label: '力量体系', kind: 'combo', optionsFor: powerSystemOptions },
   { key: 'protagonist', label: '主角设定', kind: 'textarea' },
   {
@@ -194,7 +200,6 @@ export default function CreateProjectModal({
   onCreated,
 }: CreateProjectModalProps): JSX.Element {
   const defaults = LANGUAGE_DEFAULTS['zh-CN'];
-  const [step, setStep] = useState<WizardStep>(0);
   const [name, setName] = useState('');
   const [contentLanguage, setContentLanguage] = useState<ContentLanguage>('zh-CN');
   const [targetMarket, setTargetMarket] = useState(defaults.market);
@@ -207,6 +212,9 @@ export default function CreateProjectModal({
   const [profileId, setProfileId] = useState('');
   const [profileOverrides, setProfileOverrides] = useState<Record<string, unknown>>({});
   const [showProfileAdvanced, setShowProfileAdvanced] = useState(false);
+
+  const [advancedDrawerOpen, setAdvancedDrawerOpen] = useState(false);
+  const [advancedUsed, setAdvancedUsed] = useState(false);
 
   const [profiles, setProfiles] = useState<WritingProfileCatalogItem[]>([]);
   const [genres, setGenres] = useState<GenreCatalogItem[]>([]);
@@ -226,15 +234,10 @@ export default function CreateProjectModal({
   const [rerollKey, setRerollKey] = useState<string | null>(null);
   const [degraded, setDegraded] = useState(false);
   const [genError, setGenError] = useState<string | null>(null);
+  const [pendingConfirm, setPendingConfirm] = useState<PendingConfirmation | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const nameInputRef = useRef<HTMLInputElement | null>(null);
-  const stepHeadingRefs = useRef<Record<WizardStep, HTMLHeadingElement | null>>({
-    0: null,
-    1: null,
-    2: null,
-  });
-  const previousStepRef = useRef<WizardStep>(0);
 
   const selectedProfile = useMemo(
     () => profiles.find((profile) => profile.id === profileId) ?? null,
@@ -244,7 +247,6 @@ export default function CreateProjectModal({
   useEffect(() => {
     if (!open) return;
     const initial = LANGUAGE_DEFAULTS['zh-CN'];
-    setStep(0);
     setName('');
     setContentLanguage('zh-CN');
     setTargetMarket(initial.market);
@@ -257,6 +259,8 @@ export default function CreateProjectModal({
     setProfileId('');
     setProfileOverrides({});
     setShowProfileAdvanced(false);
+    setAdvancedDrawerOpen(false);
+    setAdvancedUsed(false);
     setMode('generate');
     setDraft(emptyDraft(initial.genre));
     setShowAdvanced(false);
@@ -269,6 +273,7 @@ export default function CreateProjectModal({
     setRerollKey(null);
     setDegraded(false);
     setGenError(null);
+    setPendingConfirm(null);
     setSubmitting(false);
     setError(null);
   }, [open]);
@@ -306,27 +311,20 @@ export default function CreateProjectModal({
     return () => { cancelled = true; };
   }, [catalogNonce, contentLanguage, open, publicationFormat, targetMarket]);
 
-  useEffect(() => {
-    if (!open) {
-      previousStepRef.current = 0;
-      return;
-    }
-    if (previousStepRef.current !== step) {
-      previousStepRef.current = step;
-      stepHeadingRefs.current[step]?.focus();
-    }
-  }, [open, step]);
-
   const busy = submitting || generating;
   const trimmedName = name.trim();
-  const catalogReady = !catalogLoading && !catalogError && Boolean(profileId) && Boolean(primaryGenre);
+  const trimmedPremise = (draft.premise ?? '').trim();
+  const hasQuickInput = Boolean(trimmedName || trimmedPremise);
+  const effectiveGenre = primaryGenre || LANGUAGE_DEFAULTS[contentLanguage].genre;
   const showEditor = mode === 'manual' || selectedIdx !== null;
   const showFieldTools = mode === 'generate' && selectedIdx !== null;
   const isEnglish = contentLanguage.startsWith('en');
+  const marketOptions = ENABLED_MARKET_OPTIONS[contentLanguage] ?? ['global_english'];
+  const formatOptions = ENABLED_FORMAT_OPTIONS[contentLanguage] ?? ['web_serial'];
   const profileRules = { ...(selectedProfile?.prompt_rules ?? {}), ...profileOverrides };
   const chapterRange = selectedProfile?.quality_rules.chapter_word_range;
 
-  const clearCandidates = (genre = primaryGenre) => {
+  const clearCandidates = (genre = effectiveGenre) => {
     setCandidates([]);
     setSelectedIdx(null);
     setLockedKeys(new Set());
@@ -336,56 +334,116 @@ export default function CreateProjectModal({
     setDraft(emptyDraft(genre));
   };
 
-  const confirmCandidateReset = (message: string): boolean => (
-    (candidates.length === 0 && !edited) || window.confirm(message)
-  );
+  const requestConfirmOrRun = (
+    needsConfirm: boolean,
+    message: string,
+    confirmLabel: string,
+    action: () => void,
+  ) => {
+    if (!needsConfirm) {
+      setPendingConfirm(null);
+      action();
+      return;
+    }
+    setPendingConfirm({
+      message,
+      confirmLabel,
+      onConfirm: () => {
+        setPendingConfirm(null);
+        action();
+      },
+    });
+  };
+
+  const handleToggleAdvancedDrawer = () => {
+    setAdvancedDrawerOpen((current) => {
+      const next = !current;
+      if (next) setAdvancedUsed(true);
+      return next;
+    });
+  };
 
   const handleLanguageChange = (language: ContentLanguage) => {
     if (language === contentLanguage) return;
-    if (!confirmCandidateReset('语言变更会清空已经生成或填写的设定，并重新加载兼容风格。确定吗？')) return;
-    const next = LANGUAGE_DEFAULTS[language];
-    setContentLanguage(language);
-    setTargetMarket(next.market);
-    setPublicationFormat(next.format);
-    setPrimaryGenre(next.genre);
-    setStoryTags([]);
-    setStoryTagsText('');
-    setAudienceRating('general');
-    setContentWarnings([]);
-    setProfileId('');
-    setProfileOverrides({});
-    clearCandidates(next.genre);
+    const apply = () => {
+      const next = LANGUAGE_DEFAULTS[language];
+      setContentLanguage(language);
+      setTargetMarket(next.market);
+      setPublicationFormat(next.format);
+      setPrimaryGenre(next.genre);
+      setStoryTags([]);
+      setStoryTagsText('');
+      setAudienceRating('general');
+      setContentWarnings([]);
+      setProfileId('');
+      setProfileOverrides({});
+      clearCandidates(next.genre);
+    };
+    requestConfirmOrRun(
+      candidates.length > 0 || edited,
+      `切换为「${contentLanguageLabel(language, true)}」会清空已生成或填写的设定，并重新加载兼容风格。`,
+      '确认切换语言',
+      apply,
+    );
   };
 
   const handleMarketChange = (market: string) => {
-    if (!confirmCandidateReset('市场变更会清空已经生成或填写的设定。确定吗？')) return;
-    setTargetMarket(market);
-    setProfileId('');
-    setPrimaryGenre('');
-    setStoryTags([]);
-    setStoryTagsText('');
-    setProfileOverrides({});
-    clearCandidates('');
+    if (market === targetMarket) return;
+    const apply = () => {
+      setAdvancedUsed(true);
+      setTargetMarket(market);
+      setProfileId('');
+      setPrimaryGenre('');
+      setStoryTags([]);
+      setStoryTagsText('');
+      setProfileOverrides({});
+      clearCandidates('');
+    };
+    requestConfirmOrRun(
+      candidates.length > 0 || edited,
+      `切换目标市场为「${targetMarketLabel(market)}」会清空已生成或填写的设定。`,
+      '确认切换市场',
+      apply,
+    );
   };
 
   const handleGenreChange = (genre: string) => {
-    if (!confirmCandidateReset('题材变更会清空已经生成或填写的设定。确定吗？')) return;
-    setPrimaryGenre(genre);
-    clearCandidates(genre);
+    if (genre === primaryGenre) return;
+    const apply = () => {
+      setAdvancedUsed(true);
+      setPrimaryGenre(genre);
+      clearCandidates(genre);
+    };
+    requestConfirmOrRun(
+      candidates.length > 0 || edited,
+      `切换主类型为「${genreLabel(genre)}」会清空已生成或填写的设定。`,
+      '确认切换题材',
+      apply,
+    );
   };
 
   const handleProfileChange = (id: string) => {
-    if (!confirmCandidateReset('风格变更会清空已经生成或填写的设定。确定吗？')) return;
-    const profile = profiles.find((item) => item.id === id);
-    setProfileId(id);
-    setProfileOverrides({});
-    const nextStoryTags = profile?.default_story_tags ?? profile?.story_tags ?? [];
-    setStoryTags(nextStoryTags);
-    setStoryTagsText(nextStoryTags.map(storyTagLabel).join(', '));
-    clearCandidates(primaryGenre);
+    if (id === profileId) return;
+    const profile = profiles.find((item) => item.id === id) ?? null;
+    const apply = () => {
+      setAdvancedUsed(true);
+      setProfileId(id);
+      setProfileOverrides({});
+      const nextStoryTags = profile?.default_story_tags ?? profile?.story_tags ?? [];
+      setStoryTags(nextStoryTags);
+      setStoryTagsText(nextStoryTags.map(storyTagLabel).join(', '));
+      clearCandidates(effectiveGenre);
+    };
+    requestConfirmOrRun(
+      candidates.length > 0 || edited,
+      `切换写作风格为「${catalogProfileLabel(profile)}」会清空已生成或填写的设定。`,
+      '确认切换风格',
+      apply,
+    );
   };
 
   const setOverride = (key: string, value: string) => {
+    setAdvancedUsed(true);
     setProfileOverrides((current) => {
       const next = { ...current };
       if (value) next[key] = value;
@@ -395,13 +453,15 @@ export default function CreateProjectModal({
   };
 
   const setField = (key: TextKey, value: string) => {
-    setDraft((current) => ({ ...current, genre: primaryGenre, [key]: value }));
+    if (key !== 'premise') setAdvancedUsed(true);
+    setDraft((current) => ({ ...current, genre: effectiveGenre, [key]: value }));
     setEdited(true);
   };
 
   const setRanksText = (value: string) => {
+    setAdvancedUsed(true);
     const ranks = value.split('\n').map((rank) => rank.trim()).filter(Boolean);
-    setDraft((current) => ({ ...current, genre: primaryGenre, power_ranks: ranks }));
+    setDraft((current) => ({ ...current, genre: effectiveGenre, power_ranks: ranks }));
     setEdited(true);
   };
 
@@ -414,32 +474,31 @@ export default function CreateProjectModal({
     });
   };
 
-  const writingConfig = () => ({
-    content_language: contentLanguage,
-    target_market: targetMarket,
-    publication_format: publicationFormat,
-    primary_genre: primaryGenre,
-    story_tags: storyTags,
-    audience_rating: audienceRating,
-    content_warnings: contentWarnings,
-    writing_profile_id: selectedProfile?.id ?? profileId,
-    writing_profile_overrides: profileOverrides,
-  });
+  const writingConfig = () => {
+    const resolvedProfileId = selectedProfile?.id ?? profileId;
+    return {
+      content_language: contentLanguage,
+      target_market: targetMarket,
+      publication_format: publicationFormat,
+      ...(primaryGenre ? { primary_genre: primaryGenre } : {}),
+      story_tags: storyTags,
+      audience_rating: audienceRating,
+      content_warnings: contentWarnings,
+      ...(resolvedProfileId ? { writing_profile_id: resolvedProfileId } : {}),
+      writing_profile_overrides: profileOverrides,
+    };
+  };
 
-  const handleGenerate = async () => {
+  const executeGenerate = async () => {
     if (generating) return;
-    if (
-      candidates.length > 0
-      && edited
-      && !window.confirm('重新生成会替换当前候选，已编辑的内容将丢失。确定吗？')
-    ) return;
+    setAdvancedUsed(true);
     setGenerating(true);
     setGenError(null);
     try {
-      const lockedDraft = { ...draft, genre: primaryGenre };
+      const lockedDraft = { ...draft, genre: effectiveGenre };
       const response = await api.suggestSetting({
         name: trimmedName || null,
-        genre: primaryGenre,
+        genre: effectiveGenre,
         hints: hints.trim() || null,
         n: 3,
         locked: lockedKeys.size > 0 ? lockedDraft : null,
@@ -457,28 +516,43 @@ export default function CreateProjectModal({
     }
   };
 
+  const handleGenerate = () => {
+    if (generating) return;
+    requestConfirmOrRun(
+      candidates.length > 0 && edited,
+      '重新生成会替换当前候选，已编辑的内容将被覆盖。',
+      '确认重新生成',
+      () => { void executeGenerate(); },
+    );
+  };
+
   const handlePick = (index: number) => {
-    if (
-      selectedIdx !== null
-      && edited
-      && !window.confirm('切换候选会丢弃当前编辑的内容。确定吗？')
-    ) return;
-    const candidate = candidates[index];
-    setSelectedIdx(index);
-    setDraft(stripSentinel({ ...candidate, genre: primaryGenre, power_ranks: candidate.power_ranks ?? [] }));
-    setShowAdvanced(true);
-    setEdited(false);
+    const apply = () => {
+      setAdvancedUsed(true);
+      const candidate = candidates[index];
+      setSelectedIdx(index);
+      setDraft(stripSentinel({ ...candidate, genre: effectiveGenre, power_ranks: candidate.power_ranks ?? [] }));
+      setShowAdvanced(true);
+      setEdited(false);
+    };
+    requestConfirmOrRun(
+      selectedIdx !== null && edited,
+      `切换到候选 ${index + 1} 会丢弃当前已编辑的设定内容。`,
+      '确认切换候选',
+      apply,
+    );
   };
 
   const handleReroll = async (key: string) => {
     if (generating || rerollKey) return;
+    setAdvancedUsed(true);
     setRerollKey(key);
     setGenError(null);
     try {
       const currentValue = (draft as unknown as Record<string, unknown>)[key];
       const response = await api.suggestSetting({
-        genre: primaryGenre,
-        locked: { ...draft, genre: primaryGenre },
+        genre: effectiveGenre,
+        locked: { ...draft, genre: effectiveGenre },
         locked_fields: Array.from(lockedKeys),
         field: key,
         avoid: typeof currentValue === 'string' && currentValue ? [currentValue] : [],
@@ -500,17 +574,37 @@ export default function CreateProjectModal({
 
   const handleSubmit = async (event: FormEvent) => {
     event.preventDefault();
-    if (step !== 2 || busy || !catalogReady) return;
+    if (busy) return;
+    setPendingConfirm(null);
     setSubmitting(true);
     setError(null);
-    const cleaned = stripSentinel({ ...draft, genre: primaryGenre });
-    const request: ProjectCreateRequest = {
-      name: trimmedName,
-      genre: primaryGenre,
-      power_system: cleaned.power_system ?? null,
-      setting: cleaned,
-      ...writingConfig(),
-    };
+
+    let request: ProjectCreateRequest;
+    if (!advancedUsed) {
+      request = {
+        name: trimmedName,
+        content_language: contentLanguage,
+        ...(trimmedPremise
+          ? {
+              setting: {
+                genre: LANGUAGE_DEFAULTS[contentLanguage].genre,
+                premise: trimmedPremise,
+                power_ranks: [],
+              },
+            }
+          : {}),
+      };
+    } else {
+      const cleaned = stripSentinel({ ...draft, genre: effectiveGenre });
+      request = {
+        name: trimmedName,
+        genre: effectiveGenre,
+        power_system: cleaned.power_system ?? null,
+        setting: cleaned,
+        ...writingConfig(),
+      };
+    }
+
     try {
       onCreated(await api.createProject(request));
     } catch (createError) {
@@ -523,7 +617,7 @@ export default function CreateProjectModal({
     const locked = lockedKeys.has(key);
     const value = (draft[key] as string | null | undefined) ?? '';
     const englishKind: FieldKind = isEnglish && (kind === 'combo' || kind === 'select') ? 'text' : kind;
-    const values = optionsFor ? optionsFor(primaryGenre) : (options ?? []);
+    const values = optionsFor ? optionsFor(effectiveGenre) : (options ?? []);
     const dataListId = `dl-${key}`;
     return (
       <div className="nf-field full" key={key}>
@@ -613,12 +707,14 @@ export default function CreateProjectModal({
       {!showAdvanced && <button type="button" className="nf-btn-sm" onClick={() => setShowAdvanced(true)} disabled={busy}>＋ 更多设定（选填）</button>}
       {showAdvanced && <>{ADVANCED_FIELDS.map(renderField)}{renderRanks()}<button type="button" className="nf-btn-sm" onClick={() => setShowAdvanced(false)} disabled={busy}>− 收起</button></>}
       {showFieldTools && lockedKeys.size > 0 && (
-        <button type="button" className="nf-btn blue" onClick={() => void handleGenerate()} disabled={busy}>
+        <button type="button" className="nf-btn blue" onClick={handleGenerate} disabled={busy}>
           {generating ? <><span className="nf-spin" /> 生成中…</> : `🔄 重新生成未锁定字段（保留 ${lockedKeys.size} 个锁定）`}
         </button>
       )}
     </>
   );
+
+  const premiseLocked = lockedKeys.has('premise');
 
   return (
     <AccessibleModal
@@ -627,13 +723,13 @@ export default function CreateProjectModal({
       dismissible={!busy}
       closeOnBackdropClick={!busy}
       overlayClassName="modal-overlay"
-      contentClassName="modal-card project-wizard"
+      contentClassName={`modal-card project-wizard${advancedDrawerOpen ? ' expanded' : ''}`}
       initialFocusRef={nameInputRef}
       ariaDescribedBy={null}
     >
       <div className="mc-head">
         <div>
-          <span className="mc-eyebrow">新建作品 · 第 {step + 1}/3 步</span>
+          <span className="mc-eyebrow">新建作品</span>
           <AccessibleModalTitle asChild>
             <h3 className="cn">＋ 开一本新书</h3>
           </AccessibleModalTitle>
@@ -641,215 +737,303 @@ export default function CreateProjectModal({
         <button type="button" className="modal-close" aria-label="关闭" onClick={onClose} disabled={busy}>✕</button>
       </div>
 
-      <ol className="wizard-steps" aria-label="新建项目步骤">
-        {STEP_LABELS.map((label, index) => (
-          <li key={label} className={`${index === step ? 'active' : ''}${index < step ? ' complete' : ''}`} aria-current={index === step ? 'step' : undefined}>
-            <span>{index + 1}</span>{label}
-          </li>
-        ))}
-      </ol>
-
       <form className="nf-form single" onSubmit={(event) => void handleSubmit(event)}>
-        {step === 0 && (
-          <section className="wizard-pane" aria-labelledby="wizard-basics-title">
-            <div className="wizard-pane-head">
-              <span>基础信息</span>
-              <h4 id="wizard-basics-title" tabIndex={-1} ref={(node) => { stepHeadingRefs.current[0] = node; }}>先确定作品语言</h4>
-              <p>界面语言与作品语言彼此独立；这里选择创作助手最终写作的语言。</p>
-            </div>
-            <div className="nf-field full">
+        <section className="quick-start-section" aria-label="快速开书">
+          <p className="quick-start-hint">什么都不填也能立刻开书；书名、风格与设定随时可以在创建后修改。</p>
+          <div className="quick-start-row">
+            <div className="nf-field">
               <label htmlFor="cp-name">书名<span className="setting-optional">（可留空，由系统生成）</span></label>
-              <input ref={nameInputRef} id="cp-name" className="nf-input" type="text" placeholder={isEnglish ? '可留空；例如：The Lost Crown' : '可留空；例如：万古第一剑修'} value={name} onChange={(event) => setName(event.target.value)} disabled={busy} />
+              <input
+                ref={nameInputRef}
+                id="cp-name"
+                className="nf-input"
+                type="text"
+                placeholder={isEnglish ? '可留空；例如：The Lost Crown' : '可留空；例如：万古第一剑修'}
+                value={name}
+                onChange={(event) => setName(event.target.value)}
+                disabled={busy}
+              />
             </div>
-            <div className="nf-field full">
+            <div className="nf-field">
               <label htmlFor="cp-language">作品语言</label>
-              <select id="cp-language" className="nf-select" value={contentLanguage} onChange={(event) => handleLanguageChange(event.target.value as ContentLanguage)} disabled={busy}>
+              <select
+                id="cp-language"
+                className="nf-select"
+                value={contentLanguage}
+                onChange={(event) => handleLanguageChange(event.target.value as ContentLanguage)}
+                disabled={busy}
+              >
                 <option value="zh-CN">{contentLanguageLabel('zh-CN', true)}</option>
                 <option value="en-US">{contentLanguageLabel('en-US', true)}</option>
               </select>
-              <small className="field-help">不会跟随浏览器地区自动写入；创建前由你明确确认。</small>
-            </div>
-          </section>
-        )}
-
-        {step === 1 && (
-          <section className="wizard-pane" aria-labelledby="wizard-style-title">
-            <div className="wizard-pane-head">
-              <span>语言 · 市场 · 风格</span>
-              <h4 id="wizard-style-title" tabIndex={-1} ref={(node) => { stepHeadingRefs.current[1] = node; }}>选择读者与写作风格</h4>
-              <p>目录来自版本化配置，后续设定、规划和正文将共享同一份规则。</p>
-            </div>
-              {catalogError && <div className="nf-msg err full" role="alert"><span>⚠</span><span>{catalogError}</span><button type="button" className="nf-btn-sm" onClick={() => setCatalogNonce((value) => value + 1)}>重试</button></div>}
-              {catalogLoading && <div className="workspace-loading"><span className="nf-spin" /> 正在加载兼容风格…</div>}
-              <div className="wizard-style-grid">
-                <div className="wizard-style-fields">
-                  <div className="nf-field">
-                    <label htmlFor="cp-market">目标市场</label>
-                    <select id="cp-market" className="nf-select" value={targetMarket} onChange={(event) => handleMarketChange(event.target.value)} disabled={busy || catalogLoading}>
-                      {(MARKET_OPTIONS[contentLanguage] ?? MARKET_OPTIONS['en-US']).map((option) => <option key={option.value} value={option.value} disabled={option.disabled}>{targetMarketLabel(option.value)}{option.disabled ? '（暂未开放）' : ''}</option>)}
-                    </select>
-                  </div>
-                  <div className="nf-field">
-                    <label htmlFor="cp-format">发布形态</label>
-                    <select id="cp-format" className="nf-select" value={publicationFormat} onChange={(event) => { setPublicationFormat(event.target.value); setProfileId(''); clearCandidates(primaryGenre); }} disabled={busy || catalogLoading}>
-                      <option value="web_serial">{publicationFormatLabel('web_serial')}</option>
-                      <option value="novel" disabled>{publicationFormatLabel('novel')}（暂未开放）</option>
-                    </select>
-                  </div>
-                  <div className="nf-field">
-                    <label htmlFor="cp-primary-genre">主类型</label>
-                    <select id="cp-primary-genre" className="nf-select" value={primaryGenre} onChange={(event) => handleGenreChange(event.target.value)} disabled={busy || catalogLoading || genres.length === 0}>
-                      {genres.map((genre) => <option key={genre.id} value={genre.id}>{catalogGenreLabel(genre)}</option>)}
-                    </select>
-                  </div>
-                  <div className="nf-field">
-                    <label htmlFor="cp-audience-rating">读者分级</label>
-                    <select id="cp-audience-rating" className="nf-select" value={audienceRating} onChange={(event) => setAudienceRating(event.target.value)} disabled={busy}>
-                      <option value="general">{audienceRatingLabel('general')}</option>
-                      <option value="young_adult">{audienceRatingLabel('young_adult')}</option>
-                      <option value="adult">{audienceRatingLabel('adult')}</option>
-                    </select>
-                  </div>
-                  <div className="nf-field full">
-                    <label htmlFor="cp-story-tags">子类型 / 标签<span className="setting-optional">（逗号分隔）</span></label>
-                    <input
-                      id="cp-story-tags"
-                      className="nf-input"
-                      value={storyTagsText}
-                      onChange={(event) => {
-                        setStoryTagsText(event.target.value);
-                        setStoryTags(parseStoryTags(event.target.value));
-                      }}
-                      placeholder={isEnglish ? '例如：成长奇幻、游戏化冒险、温馨治愈' : '例如：升级流、群像、轻松'}
-                      disabled={busy}
-                    />
-                  </div>
-                </div>
-
-                <aside className="profile-preview" aria-live="polite">
-                  <span>已选写作风格</span>
-                  <h5>{catalogProfileLabel(selectedProfile)}</h5>
-                  <p>{selectedProfile
-                    ? writingProfileDescription(selectedProfile.id, selectedProfile.preview || selectedProfile.description)
-                    : '选择风格后，这里会显示写作规则和效果说明。'}</p>
-                  {selectedProfile && (
-                    <dl>
-                      <div><dt>叙事视角</dt><dd>{writingRuleLabel(profileRules.pov)}</dd></div>
-                      <div><dt>时态</dt><dd>{writingRuleLabel(profileRules.tense)}</dd></div>
-                      <div><dt>节奏</dt><dd>{writingRuleLabel(profileRules.pace)}</dd></div>
-                      <div><dt>章节长度</dt><dd>{chapterRange?.length ? `${chapterRange[0]}–${chapterRange[1]} ${isEnglish ? '词' : '字'}` : '—'}</dd></div>
-                    </dl>
-                  )}
-                </aside>
-              </div>
-
-              {!catalogLoading && profiles.length > 0 && (
-                <div className="profile-cards" role="radiogroup" aria-label="主风格预设">
-                  {profiles.map((profile) => (
-                    <label key={`${profile.id}:${profile.version}`} className={profile.id === profileId ? 'selected' : ''}>
-                      <input type="radio" name="writing-profile" value={profile.id} checked={profile.id === profileId} onChange={() => handleProfileChange(profile.id)} disabled={busy} />
-                      <span><b>{catalogProfileLabel(profile)}</b><small>{writingProfileDescription(profile.id, profile.description)}</small><em>第 {profile.version} 版</em></span>
-                    </label>
-                  ))}
-                </div>
-              )}
-
-              <button type="button" className="nf-btn-sm profile-advanced-toggle" onClick={() => setShowProfileAdvanced((value) => !value)} disabled={busy}>
-                {showProfileAdvanced ? '− 收起高级设置' : '＋ 调整叙事视角、时态与节奏'}
-              </button>
-              {showProfileAdvanced && (
-                <div className="profile-advanced-grid">
-                  {[
-                    ['pov', '叙事人称', ['third_person_limited', 'first_person', 'third_person_omniscient']],
-                    ['tense', '时态', ['past', 'present']],
-                    ['pace', '节奏', ['fast', 'balanced', 'slow_burn']],
-                    ['prose_density', '文笔密度', ['accessible', 'descriptive', 'literary']],
-                    ['dialogue_density', '对话密度', ['low', 'medium', 'high']],
-                  ].map(([key, label, values]) => (
-                    <div className="nf-field" key={key as string}>
-                      <label htmlFor={`cp-profile-${key}`}>{label as string}</label>
-                      <select id={`cp-profile-${key}`} className="nf-select" value={String(profileOverrides[key as string] ?? '')} onChange={(event) => setOverride(key as string, event.target.value)} disabled={busy}>
-                        <option value="">使用预设（{writingRuleLabel(selectedProfile?.prompt_rules[key as string])}）</option>
-                        {(values as string[]).map((value) => <option key={value} value={value}>{writingRuleLabel(value)}</option>)}
-                      </select>
-                    </div>
-                  ))}
-                </div>
-              )}
-
-              <fieldset className="content-warning-fieldset">
-                <legend>内容警告<span>（可选）</span></legend>
-                {CONTENT_WARNING_OPTIONS.map((option) => (
-                  <label key={option} className="nf-check">
-                    <input
-                      type="checkbox"
-                      checked={contentWarnings.includes(option)}
-                      onChange={(event) => setContentWarnings((current) => event.target.checked ? [...current, option] : current.filter((item) => item !== option))}
-                    />
-                    {contentWarningLabel(option)}
-                  </label>
-                ))}
-              </fieldset>
-            </section>
-          )}
-
-          {step === 2 && (
-            <section className="wizard-pane" aria-labelledby="wizard-plot-title">
-              <div className="wizard-pane-head">
-                <span>情节设定</span>
-                <h4 id="wizard-plot-title" tabIndex={-1} ref={(node) => { stepHeadingRefs.current[2] = node; }}>把脑洞变成可选择的开场</h4>
-                <p>{isEnglish ? '候选内容将使用英文，并锁定上一步选择的市场与风格。' : '可以自己填写，也可以让创作助手生成三套候选再逐字段调整。'}</p>
-              </div>
-              <div className="setup-context-summary"><span>{contentLanguageLabel(contentLanguage, true)}</span><span>{targetMarketLabel(targetMarket)}</span><span>{genreLabel(primaryGenre)}</span><span>{catalogProfileLabel(selectedProfile)}</span></div>
-              <Tabs.Root className="wizard-tabs" value={mode} onValueChange={(value) => setMode(value as Mode)}>
-                <div className="nf-field full">
-                  <label>情节设定<span className="setting-optional">（均为选填）</span></label>
-                  <Tabs.List className="setup-mode-seg" aria-label="设定模式">
-                    <Tabs.Trigger value="manual" className={mode === 'manual' ? 'active' : ''} disabled={busy}>✍️ 自己填</Tabs.Trigger>
-                    <Tabs.Trigger value="generate" className={mode === 'generate' ? 'active' : ''} disabled={busy}>✨ 系统生成选项</Tabs.Trigger>
-                  </Tabs.List>
-                </div>
-
-                <Tabs.Content value="manual" className="wizard-tab-panel">
-                  {renderPlotEditor()}
-                </Tabs.Content>
-
-                <Tabs.Content value="generate" className="wizard-tab-panel">
-                  <div className="nf-field full">
-                    <label htmlFor="cp-hints">脑洞 / 要求（可选）</label>
-                    <textarea id="cp-hints" className="nf-textarea" rows={2} placeholder={isEnglish ? '例如：弱者成长路线，魔法每次使用都要付出代价……' : '例如：废柴流，开局获得吞噬天赋，复仇主线…'} value={hints} onChange={(event) => setHints(event.target.value)} disabled={busy} />
-                  </div>
-                  {(candidates.length === 0 || selectedIdx === null) && (
-                    <button type="button" className="nf-btn blue" onClick={() => void handleGenerate()} disabled={busy}>
-                      {generating ? <><span className="nf-spin" /> 生成中…</> : candidates.length > 0 ? '🔄 重新换一批' : '✨ 生成 3 个候选'}
-                    </button>
-                  )}
-                  {genError && <div className="nf-msg err full" role="alert"><span>⚠</span><span>{genError}</span></div>}
-                  {degraded && candidates.length > 0 && <div className="nf-msg full"><span>ℹ️</span><span>当前为示例数据；示例占位不会被保存，可切到「自己填」补充。</span></div>}
-                  {candidates.length > 0 && selectedIdx === null && <SettingOptionCards candidates={candidates} selectedIdx={selectedIdx} onPick={handlePick} />}
-                  {candidates.length > 0 && selectedIdx !== null && (
-                    <div className="setting-picked"><span>✓ 已选候选 {selectedIdx + 1}（下方可编辑）</span><button type="button" className="nf-btn-sm" onClick={() => setSelectedIdx(null)} disabled={busy}>重新挑选</button></div>
-                  )}
-                  {showEditor && renderPlotEditor()}
-                </Tabs.Content>
-              </Tabs.Root>
-            </section>
-          )}
-
-          {error && <div className="nf-msg err full" role="alert"><span>⚠</span><span>{error}</span></div>}
-          <div className="nf-actions wizard-actions">
-            <div className="nf-actions-main">
-              {step > 0 && <button type="button" className="nf-btn ghost" onClick={() => setStep((step - 1) as WizardStep)} disabled={busy}>← 上一步</button>}
-              {step < 2 && <button type="button" className="nf-btn pink" onClick={() => setStep((step + 1) as WizardStep)} disabled={busy || (step === 1 && !catalogReady)}>下一步 →</button>}
-              {step === 2 && (
-                <button type="submit" className="nf-btn pink" disabled={busy || !catalogReady}>
-                  {submitting ? <><span className="nf-spin" /> 创建中…</> : trimmedName ? '⚡ 创建作品' : '✨ 零输入开始创作'}
-                </button>
-              )}
-              <button type="button" className="nf-btn ghost" onClick={onClose} disabled={busy}>取消</button>
             </div>
           </div>
-        </form>
+
+          <div className="nf-field full">
+            <div className="setting-field-head">
+              <label htmlFor="cp-premise">一句话脑洞<span className="setting-optional">（可选）</span></label>
+              {showFieldTools && (
+                <span className="setting-field-tools">
+                  <button
+                    type="button"
+                    className={`nf-btn-sm${premiseLocked ? ' on' : ''}`}
+                    aria-pressed={premiseLocked}
+                    aria-label={`${premiseLocked ? '已锁定' : '锁定'}：一句话设定`}
+                    title={premiseLocked ? '已锁定（重新生成时保持不变）' : '锁定此字段'}
+                    onClick={() => toggleLock('premise')}
+                    disabled={busy}
+                  >
+                    {premiseLocked ? '🔒' : '🔓'}
+                  </button>
+                  <button
+                    type="button"
+                    className="nf-btn-sm"
+                    aria-label="重新生成：一句话设定"
+                    title="重新生成此字段"
+                    onClick={() => void handleReroll('premise')}
+                    disabled={busy || rerollKey !== null}
+                  >
+                    {rerollKey === 'premise' ? <span className="nf-spin" /> : '✨'}
+                  </button>
+                </span>
+              )}
+            </div>
+            <input
+              id="cp-premise"
+              className="nf-input"
+              type="text"
+              placeholder={isEnglish ? '例如：A disgraced blacksmith discovers a living sword that feeds on memories...' : '例如：被逐出宗门的杂役弟子，意外捡到能看见别人命格的残镜…'}
+              value={draft.premise ?? ''}
+              onChange={(event) => setField('premise', event.target.value)}
+              disabled={busy}
+            />
+          </div>
+        </section>
+
+        <div className="advanced-drawer-wrap">
+          <button
+            type="button"
+            className="advanced-drawer-toggle"
+            aria-expanded={advancedDrawerOpen}
+            aria-controls="cp-advanced-drawer"
+            onClick={handleToggleAdvancedDrawer}
+            disabled={busy}
+          >
+            <span>{advancedDrawerOpen ? '▾' : '▸'} 自定义风格与设定（可选）</span>
+            <small>题材、写作风格、内容警告与 AI 候选开场</small>
+          </button>
+
+          {advancedDrawerOpen && (
+            <div id="cp-advanced-drawer" className="advanced-drawer">
+              <section className="wizard-pane" aria-labelledby="drawer-style-title">
+                <div className="wizard-pane-head">
+                  <span>风格与题材</span>
+                  <h4 id="drawer-style-title">选择读者与写作风格</h4>
+                  <p>按需调整题材与写作风格；这些规则在创建后随时可以修改。</p>
+                </div>
+
+                {catalogError && (
+                  <div className="nf-msg err full" role="alert">
+                    <span>⚠</span>
+                    <span>{catalogError}</span>
+                    <button type="button" className="nf-btn-sm" onClick={() => setCatalogNonce((value) => value + 1)}>重试</button>
+                  </div>
+                )}
+                {catalogLoading && <div className="workspace-loading"><span className="nf-spin" /> 正在加载兼容风格…</div>}
+
+                <div className="wizard-style-grid">
+                  <div className="wizard-style-fields">
+                    {marketOptions.length > 1 && (
+                      <div className="nf-field">
+                        <label htmlFor="cp-market">目标市场</label>
+                        <select id="cp-market" className="nf-select" value={targetMarket} onChange={(event) => handleMarketChange(event.target.value)} disabled={busy || catalogLoading}>
+                          {marketOptions.map((option) => <option key={option} value={option}>{targetMarketLabel(option)}</option>)}
+                        </select>
+                      </div>
+                    )}
+                    {formatOptions.length > 1 && (
+                      <div className="nf-field">
+                        <label htmlFor="cp-format">发布形态</label>
+                        <select id="cp-format" className="nf-select" value={publicationFormat} onChange={(event) => { setAdvancedUsed(true); setPublicationFormat(event.target.value); setProfileId(''); clearCandidates(effectiveGenre); }} disabled={busy || catalogLoading}>
+                          {formatOptions.map((option) => <option key={option} value={option}>{publicationFormatLabel(option)}</option>)}
+                        </select>
+                      </div>
+                    )}
+                    <div className="nf-field">
+                      <label htmlFor="cp-primary-genre">主类型</label>
+                      <select id="cp-primary-genre" className="nf-select" value={primaryGenre} onChange={(event) => handleGenreChange(event.target.value)} disabled={busy || catalogLoading || genres.length === 0}>
+                        {genres.map((genre) => <option key={genre.id} value={genre.id}>{catalogGenreLabel(genre)}</option>)}
+                      </select>
+                    </div>
+                    <div className="nf-field">
+                      <label htmlFor="cp-audience-rating">读者分级</label>
+                      <select id="cp-audience-rating" className="nf-select" value={audienceRating} onChange={(event) => { setAdvancedUsed(true); setAudienceRating(event.target.value); }} disabled={busy}>
+                        <option value="general">{audienceRatingLabel('general')}</option>
+                        <option value="young_adult">{audienceRatingLabel('young_adult')}</option>
+                        <option value="adult">{audienceRatingLabel('adult')}</option>
+                      </select>
+                    </div>
+                    <div className="nf-field full">
+                      <label htmlFor="cp-story-tags">子类型 / 标签<span className="setting-optional">（逗号分隔）</span></label>
+                      <input
+                        id="cp-story-tags"
+                        className="nf-input"
+                        value={storyTagsText}
+                        onChange={(event) => {
+                          setAdvancedUsed(true);
+                          setStoryTagsText(event.target.value);
+                          setStoryTags(parseStoryTags(event.target.value));
+                        }}
+                        placeholder={isEnglish ? '例如：成长奇幻、游戏化冒险、温馨治愈' : '例如：升级流、群像、轻松'}
+                        disabled={busy}
+                      />
+                    </div>
+                  </div>
+
+                  <aside className="profile-preview" aria-live="polite">
+                    <span>已选写作风格</span>
+                    <h5>{catalogProfileLabel(selectedProfile)}</h5>
+                    <p>{selectedProfile
+                      ? writingProfileDescription(selectedProfile.id, selectedProfile.preview || selectedProfile.description)
+                      : '选择风格后，这里会显示写作规则和效果说明。'}</p>
+                    {selectedProfile && (
+                      <dl>
+                        <div><dt>叙事视角</dt><dd>{writingRuleLabel(profileRules.pov)}</dd></div>
+                        <div><dt>时态</dt><dd>{writingRuleLabel(profileRules.tense)}</dd></div>
+                        <div><dt>节奏</dt><dd>{writingRuleLabel(profileRules.pace)}</dd></div>
+                        <div><dt>章节长度</dt><dd>{chapterRange?.length ? `${chapterRange[0]}–${chapterRange[1]} ${isEnglish ? '词' : '字'}` : '—'}</dd></div>
+                      </dl>
+                    )}
+                  </aside>
+                </div>
+
+                {!catalogLoading && profiles.length > 0 && (
+                  <div className="profile-cards" role="radiogroup" aria-label="主风格预设">
+                    {profiles.map((profile) => (
+                      <label key={`${profile.id}:${profile.version}`} className={profile.id === profileId ? 'selected' : ''}>
+                        <input type="radio" name="writing-profile" value={profile.id} checked={profile.id === profileId} onChange={() => handleProfileChange(profile.id)} disabled={busy} />
+                        <span><b>{catalogProfileLabel(profile)}</b><small>{writingProfileDescription(profile.id, profile.description)}</small><em>第 {profile.version} 版</em></span>
+                      </label>
+                    ))}
+                  </div>
+                )}
+
+                <button type="button" className="nf-btn-sm profile-advanced-toggle" onClick={() => setShowProfileAdvanced((value) => !value)} disabled={busy}>
+                  {showProfileAdvanced ? '− 收起高级设置' : '＋ 调整叙事视角、时态与节奏'}
+                </button>
+                {showProfileAdvanced && (
+                  <div className="profile-advanced-grid">
+                    {[
+                      ['pov', '叙事人称', ['third_person_limited', 'first_person', 'third_person_omniscient']],
+                      ['tense', '时态', ['past', 'present']],
+                      ['pace', '节奏', ['fast', 'balanced', 'slow_burn']],
+                      ['prose_density', '文笔密度', ['accessible', 'descriptive', 'literary']],
+                      ['dialogue_density', '对话密度', ['low', 'medium', 'high']],
+                    ].map(([key, label, values]) => (
+                      <div className="nf-field" key={key as string}>
+                        <label htmlFor={`cp-profile-${key}`}>{label as string}</label>
+                        <select id={`cp-profile-${key}`} className="nf-select" value={String(profileOverrides[key as string] ?? '')} onChange={(event) => setOverride(key as string, event.target.value)} disabled={busy}>
+                          <option value="">使用预设（{writingRuleLabel(selectedProfile?.prompt_rules[key as string])}）</option>
+                          {(values as string[]).map((value) => <option key={value} value={value}>{writingRuleLabel(value)}</option>)}
+                        </select>
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                <fieldset className="content-warning-fieldset">
+                  <legend>内容警告<span>（可选）</span></legend>
+                  {CONTENT_WARNING_OPTIONS.map((option) => (
+                    <label key={option} className="nf-check">
+                      <input
+                        type="checkbox"
+                        checked={contentWarnings.includes(option)}
+                        onChange={(event) => {
+                          setAdvancedUsed(true);
+                          setContentWarnings((current) => event.target.checked ? [...current, option] : current.filter((item) => item !== option));
+                        }}
+                      />
+                      {contentWarningLabel(option)}
+                    </label>
+                  ))}
+                </fieldset>
+              </section>
+
+              <section className="wizard-pane" aria-labelledby="drawer-plot-title">
+                <div className="wizard-pane-head">
+                  <span>情节设定</span>
+                  <h4 id="drawer-plot-title">把脑洞变成可选择的开场</h4>
+                  <p>{isEnglish ? '候选内容将使用英文，并跟随上方所选风格。' : '可以自己填写，也可以让创作助手生成三套候选再逐字段调整。'}</p>
+                </div>
+                <div className="setup-context-summary">
+                  <span>{contentLanguageLabel(contentLanguage, true)}</span>
+                  <span>{genreLabel(effectiveGenre)}</span>
+                  <span>{catalogProfileLabel(selectedProfile)}</span>
+                </div>
+                <Tabs.Root className="wizard-tabs" value={mode} onValueChange={(value) => { setAdvancedUsed(true); setMode(value as Mode); }}>
+                  <div className="nf-field full">
+                    <label>情节设定<span className="setting-optional">（均为选填）</span></label>
+                    <Tabs.List className="setup-mode-seg" aria-label="设定模式">
+                      <Tabs.Trigger value="manual" className={mode === 'manual' ? 'active' : ''} disabled={busy}>✍️ 自己填</Tabs.Trigger>
+                      <Tabs.Trigger value="generate" className={mode === 'generate' ? 'active' : ''} disabled={busy}>✨ 系统生成选项</Tabs.Trigger>
+                    </Tabs.List>
+                  </div>
+
+                  <Tabs.Content value="manual" className="wizard-tab-panel">
+                    {renderPlotEditor()}
+                  </Tabs.Content>
+
+                  <Tabs.Content value="generate" className="wizard-tab-panel">
+                    <div className="nf-field full">
+                      <label htmlFor="cp-hints">脑洞 / 要求（可选）</label>
+                      <textarea id="cp-hints" className="nf-textarea" rows={2} placeholder={isEnglish ? '例如：弱者成长路线，魔法每次使用都要付出代价……' : '例如：废柴流，开局获得吞噬天赋，复仇主线…'} value={hints} onChange={(event) => { setAdvancedUsed(true); setHints(event.target.value); }} disabled={busy} />
+                    </div>
+                    {(candidates.length === 0 || selectedIdx === null) && (
+                      <button type="button" className="nf-btn blue" onClick={handleGenerate} disabled={busy}>
+                        {generating ? <><span className="nf-spin" /> 生成中…</> : candidates.length > 0 ? '🔄 重新换一批' : '✨ 生成 3 个候选'}
+                      </button>
+                    )}
+                    {genError && <div className="nf-msg err full" role="alert"><span>⚠</span><span>{genError}</span></div>}
+                    {degraded && candidates.length > 0 && <div className="nf-msg full"><span>ℹ️</span><span>当前为示例数据；示例占位不会被保存，可切到「自己填」补充。</span></div>}
+                    {candidates.length > 0 && selectedIdx === null && <SettingOptionCards candidates={candidates} selectedIdx={selectedIdx} onPick={handlePick} />}
+                    {candidates.length > 0 && selectedIdx !== null && (
+                      <div className="setting-picked"><span>✓ 已选候选 {selectedIdx + 1}（下方可编辑）</span><button type="button" className="nf-btn-sm" onClick={() => setSelectedIdx(null)} disabled={busy}>重新挑选</button></div>
+                    )}
+                    {showEditor && renderPlotEditor()}
+                  </Tabs.Content>
+                </Tabs.Root>
+              </section>
+            </div>
+          )}
+        </div>
+
+        {pendingConfirm && (
+          <div className="nf-msg info full inline-confirm-banner" role="alert">
+            <div className="inline-confirm-copy">
+              <span>⚠️</span>
+              <span>{pendingConfirm.message}</span>
+            </div>
+            <div className="inline-confirm-actions">
+              <button type="button" className="nf-btn-sm inline-confirm-accept" onClick={pendingConfirm.onConfirm} disabled={busy}>
+                {pendingConfirm.confirmLabel}
+              </button>
+              <button type="button" className="nf-btn-sm" onClick={() => setPendingConfirm(null)} disabled={busy}>
+                取消
+              </button>
+            </div>
+          </div>
+        )}
+
+        {error && <div className="nf-msg err full" role="alert"><span>⚠</span><span>{error}</span></div>}
+        <div className="nf-actions wizard-actions">
+          <div className="nf-actions-main">
+            <button type="submit" className="nf-btn pink" disabled={busy}>
+              {submitting ? <><span className="nf-spin" /> 创建中…</> : hasQuickInput ? '⚡ 创建作品' : '✨ 零输入开始创作'}
+            </button>
+            <button type="button" className="nf-btn ghost" onClick={onClose} disabled={busy}>取消</button>
+          </div>
+        </div>
+      </form>
     </AccessibleModal>
   );
 }

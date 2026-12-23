@@ -1,6 +1,9 @@
 """Migration v3 → v4: Add pacing_cursor table, beats.value_axis/arc_id, tool_call_log (§10 R12/B2/B4, §12.5)."""
+
 from __future__ import annotations
+
 import sqlite3
+
 from . import register
 
 

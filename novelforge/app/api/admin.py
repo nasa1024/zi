@@ -3,14 +3,14 @@
 F3: 备份单元 = db + l0/ + config（原来只有 novel.db）
 F5: jieba 词典变更后触发增量 add_word + 可按需全量重建 FTS5
 """
+
 from __future__ import annotations
 
 import json
 import shutil
 import sqlite3
-from datetime import datetime, UTC
+from datetime import UTC, datetime
 from pathlib import Path
-from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
@@ -21,6 +21,7 @@ router = APIRouter(tags=["admin"])
 
 
 # ── 数据模型 ──────────────────────────────────────────────────────────────────
+
 
 class BackupResponse(BaseModel):
     backup_id: str
@@ -40,6 +41,7 @@ class RebuildFtsResponse(BaseModel):
 
 
 # ── 备份端点 ──────────────────────────────────────────────────────────────────
+
 
 @router.post("/{project_id}/admin/backup", response_model=BackupResponse)
 def create_backup(
@@ -93,6 +95,7 @@ def create_backup(
 
 # ── FTS 重建 + jieba 词典更新端点 ──────────────────────────────────────────────
 
+
 @router.post("/{project_id}/admin/rebuild_fts", response_model=RebuildFtsResponse)
 def rebuild_fts(
     project_id: str,
@@ -133,6 +136,7 @@ def rebuild_fts(
 
 # ── 增量 jieba 词典热更新（轻量版）─────────────────────────────────────────────
 
+
 class AddTermsRequest(BaseModel):
     terms: list[str]
 
@@ -171,12 +175,14 @@ def add_user_terms(
             existing = []
         if not isinstance(existing, list):
             existing = []
-        merged = list(dict.fromkeys(
-            str(term).strip() for term in [*existing, *req.terms]
-            if str(term).strip()
-        ))
+        merged = list(
+            dict.fromkeys(
+                str(term).strip() for term in [*existing, *req.terms] if str(term).strip()
+            )
+        )
         set_meta(
-            conn, "tokenizer_user_terms_json",
+            conn,
+            "tokenizer_user_terms_json",
             json.dumps(merged, ensure_ascii=False),
         )
         language = project_content_language(conn)
@@ -186,7 +192,8 @@ def add_user_terms(
         # The stored tokenizer_version continues to describe the current FTS
         # index; this response reports the desired version until rebuild_fts.
         return AddTermsResponse(
-            added=len(req.terms), tokenizer_version=desired_version,
+            added=len(req.terms),
+            tokenizer_version=desired_version,
         )
     finally:
         conn.close()

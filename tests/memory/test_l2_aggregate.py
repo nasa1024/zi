@@ -3,6 +3,7 @@
 split_scenes 确定性切分；aggregate_chapter_scenes 写 l2_scenes 幂等 + 可选向量索引；
 run_l2_window 回填窗口内缺 L2 的章。全程 FakeProvider，无网络。
 """
+
 from __future__ import annotations
 
 import pytest
@@ -45,6 +46,7 @@ def _seed_draft(conn, chapter: int):
 
 # ── split_scenes ───────────────────────────────────────────────────────────────
 
+
 class TestSplitScenes:
     def test_empty(self):
         assert split_scenes("") == []
@@ -55,7 +57,9 @@ class TestSplitScenes:
         assert out == ["叶凡走进荒古禁地，四下寂静无声。"]
 
     def test_split_on_markers(self):
-        text = "第一幕的内容写在这里，足够长来当一个场景。\n***\n第二幕在分隔线之后，同样写得足够长。"
+        text = (
+            "第一幕的内容写在这里，足够长来当一个场景。\n***\n第二幕在分隔线之后，同样写得足够长。"
+        )
         out = split_scenes(text, max_scenes=6)
         assert len(out) == 2
         assert "第一幕" in out[0] and "第二幕" in out[1]
@@ -86,6 +90,7 @@ class TestSplitScenes:
 
 # ── aggregate_chapter_scenes ─────────────────────────────────────────────────
 
+
 class TestAggregate:
     def test_writes_scenes(self, conn):
         text = "开场写得足够长足够长足够长。\n***\n转折写得足够长足够长足够长。"
@@ -96,32 +101,37 @@ class TestAggregate:
             " WHERE chapter=1 ORDER BY scene_seq"
         ).fetchall()
         assert [r["scene_seq"] for r in rows] == [0, 1]
-        assert all(r["summary"] for r in rows)        # 摘要非空
+        assert all(r["summary"] for r in rows)  # 摘要非空
 
     def test_idempotent(self, conn):
         text = "甲场景足够长足够长。\n***\n乙场景足够长足够长。"
         aggregate_chapter_scenes(conn, _gw(), 3, text, max_scenes=6)
         aggregate_chapter_scenes(conn, _gw(), 3, text, max_scenes=6)
         n = conn.execute("SELECT COUNT(*) AS c FROM l2_scenes WHERE chapter=3").fetchone()["c"]
-        assert n == 2        # 不重复
+        assert n == 2  # 不重复
 
     def test_revision_removes_stale_tail_and_vectors(self, conn):
         emb = HashEmbedder(dim=64)
         aggregate_chapter_scenes(
-            conn, _gw(), 4,
+            conn,
+            _gw(),
+            4,
             "旧稿第一场足够长足够长。\n***\n旧稿第二场足够长足够长。",
             embedder=emb,
         )
         aggregate_chapter_scenes(
-            conn, _gw(), 4, "新稿只剩一个场景但内容足够长足够长。",
+            conn,
+            _gw(),
+            4,
+            "新稿只剩一个场景但内容足够长足够长。",
             embedder=None,
         )
-        assert conn.execute(
-            "SELECT COUNT(*) AS c FROM l2_scenes WHERE chapter=4"
-        ).fetchone()["c"] == 1
-        assert conn.execute(
-            "SELECT COUNT(*) AS c FROM scene_vec WHERE chapter=4"
-        ).fetchone()["c"] == 0
+        assert (
+            conn.execute("SELECT COUNT(*) AS c FROM l2_scenes WHERE chapter=4").fetchone()["c"] == 1
+        )
+        assert (
+            conn.execute("SELECT COUNT(*) AS c FROM scene_vec WHERE chapter=4").fetchone()["c"] == 0
+        )
         row = conn.execute(
             "SELECT embedding_model, indexed_at FROM l2_scenes WHERE chapter=4"
         ).fetchone()
@@ -133,22 +143,16 @@ class TestAggregate:
         n = aggregate_chapter_scenes(conn, None, 5, text, max_scenes=6)
         assert n == 1
         row = conn.execute("SELECT summary FROM l2_scenes WHERE chapter=5").fetchone()
-        assert row["summary"]      # 非空（截断原文）
+        assert row["summary"]  # 非空（截断原文）
 
     def test_maintenance_without_gateway_preserves_existing_summary(self, conn):
         text = "这一段正文保持不变，但已有摘要来自高质量模型。"
         aggregate_chapter_scenes(conn, None, 6, text)
-        conn.execute(
-            "UPDATE l2_scenes SET summary='高质量场景摘要' WHERE chapter=6"
-        )
+        conn.execute("UPDATE l2_scenes SET summary='高质量场景摘要' WHERE chapter=6")
         conn.commit()
 
-        aggregate_chapter_scenes(
-            conn, None, 6, text, preserve_existing_summaries=True
-        )
-        row = conn.execute(
-            "SELECT summary FROM l2_scenes WHERE chapter=6"
-        ).fetchone()
+        aggregate_chapter_scenes(conn, None, 6, text, preserve_existing_summaries=True)
+        row = conn.execute("SELECT summary FROM l2_scenes WHERE chapter=6").fetchone()
         assert row["summary"] == "高质量场景摘要"
 
     def test_with_embedder_indexes_vectors(self, conn):
@@ -169,15 +173,19 @@ class TestAggregate:
 
         with pytest.raises(RuntimeError, match="embedding unavailable"):
             aggregate_chapter_scenes(
-                conn, _gw(), 7, "第一场足够长足够长。\n***\n第二场足够长足够长。",
-                max_scenes=6, embedder=BrokenEmbedder(),
+                conn,
+                _gw(),
+                7,
+                "第一场足够长足够长。\n***\n第二场足够长足够长。",
+                max_scenes=6,
+                embedder=BrokenEmbedder(),
             )
-        assert conn.execute(
-            "SELECT COUNT(*) AS c FROM l2_scenes WHERE chapter=7"
-        ).fetchone()["c"] == 0
-        assert conn.execute(
-            "SELECT COUNT(*) AS c FROM scene_vec WHERE chapter=7"
-        ).fetchone()["c"] == 0
+        assert (
+            conn.execute("SELECT COUNT(*) AS c FROM l2_scenes WHERE chapter=7").fetchone()["c"] == 0
+        )
+        assert (
+            conn.execute("SELECT COUNT(*) AS c FROM scene_vec WHERE chapter=7").fetchone()["c"] == 0
+        )
 
     def test_empty_text_no_rows(self, conn):
         assert aggregate_chapter_scenes(conn, _gw(), 9, "", max_scenes=6) == 0
@@ -186,6 +194,7 @@ class TestAggregate:
 
 
 # ── run_l2_window + 触发判定 ──────────────────────────────────────────────────
+
 
 class TestWindow:
     def test_should_run_l2(self):
@@ -199,7 +208,7 @@ class TestWindow:
             _seed_draft(conn, ch)
         aggregate_chapter_scenes(conn, _gw(), 2, "已聚合的一章正文足够长足够长。", max_scenes=6)
         pending = pending_l2_chapters(conn, up_to_chapter=3)
-        assert pending == [1, 3]      # 2 已聚合被排除，顺序升序
+        assert pending == [1, 3]  # 2 已聚合被排除，顺序升序
 
     def test_pending_status_replays_even_when_legacy_scene_exists(self, conn):
         _seed_draft(conn, 4)
@@ -210,17 +219,16 @@ class TestWindow:
         conn.commit()
         assert pending_l2_chapters(conn, 4) == [4]
 
-        out = run_l2_window(
-            conn, None, 4, lambda _: "迁移后应从最新 L0 重放的新场景正文。"
-        )
+        out = run_l2_window(conn, None, 4, lambda _: "迁移后应从最新 L0 重放的新场景正文。")
         assert out["processed"] == 1
-        row = conn.execute(
-            "SELECT l2_status FROM draft_index WHERE chapter=4"
-        ).fetchone()
+        row = conn.execute("SELECT l2_status FROM draft_index WHERE chapter=4").fetchone()
         assert row["l2_status"] == "completed"
-        assert "迁移后" in conn.execute(
-            "SELECT scene_text FROM l2_scenes WHERE chapter=4"
-        ).fetchone()["scene_text"]
+        assert (
+            "迁移后"
+            in conn.execute("SELECT scene_text FROM l2_scenes WHERE chapter=4").fetchone()[
+                "scene_text"
+            ]
+        )
 
     def test_only_latest_revision_controls_pending_state(self, conn):
         _seed_draft(conn, 5)
@@ -237,9 +245,7 @@ class TestWindow:
 
     def test_completed_without_scene_is_repairable(self, conn):
         _seed_draft(conn, 6)
-        conn.execute(
-            "UPDATE draft_index SET l2_status='completed' WHERE chapter=6"
-        )
+        conn.execute("UPDATE draft_index SET l2_status='completed' WHERE chapter=6")
         conn.commit()
         assert pending_l2_chapters(conn, 6) == [6]
 
@@ -247,8 +253,9 @@ class TestWindow:
         for ch in (1, 2):
             _seed_draft(conn, ch)
         texts = {1: "第一章正文足够长足够长足够长。", 2: "第二章正文足够长足够长足够长。"}
-        out = run_l2_window(conn, _gw(), up_to_chapter=2,
-                            draft_loader=lambda c: texts.get(c), max_scenes=6)
+        out = run_l2_window(
+            conn, _gw(), up_to_chapter=2, draft_loader=lambda c: texts.get(c), max_scenes=6
+        )
         assert out["processed"] == 2
         assert out["scenes"] >= 2
         n = conn.execute("SELECT COUNT(DISTINCT chapter) AS c FROM l2_scenes").fetchone()["c"]
@@ -258,7 +265,11 @@ class TestWindow:
         """draft_loader 返回 None 的章跳过，不报错。"""
         for ch in (1, 2):
             _seed_draft(conn, ch)
-        out = run_l2_window(conn, _gw(), up_to_chapter=2,
-                            draft_loader=lambda c: "正文足够长足够长足够长。" if c == 1 else None,
-                            max_scenes=6)
+        out = run_l2_window(
+            conn,
+            _gw(),
+            up_to_chapter=2,
+            draft_loader=lambda c: "正文足够长足够长足够长。" if c == 1 else None,
+            max_scenes=6,
+        )
         assert out["processed"] == 1

@@ -11,6 +11,7 @@
 
 落库由 API 层负责（只覆盖 status='planned' 的章，保护既成事实）。
 """
+
 from __future__ import annotations
 
 import json
@@ -19,7 +20,10 @@ import re
 from ..control_plane.llm.tiers import ModelTier
 from ..control_plane.skill_base import DoDOutcome, SkillContext, SkillResult
 from ..control_plane.skill_contract import (
-    DoDCheck, IOSpec, SkillContract, SkillTrigger,
+    DoDCheck,
+    IOSpec,
+    SkillContract,
+    SkillTrigger,
 )
 from ..craft.hooks import hook_menu
 from ..planning.contract_fields import (
@@ -40,8 +44,9 @@ _CONTRACT = SkillContract(
     version="1.0",
     trigger=SkillTrigger.MANUAL,
     model_tier=ModelTier.STRONG,
-    inputs=IOSpec(["volume_brief", "plan_from", "plan_to", "foreshadow_due"],
-                  "卷概要 + 规划范围 + 到期伏笔"),
+    inputs=IOSpec(
+        ["volume_brief", "plan_from", "plan_to", "foreshadow_due"], "卷概要 + 规划范围 + 到期伏笔"
+    ),
     outputs=IOSpec(["chapter_plans"], "逐章章节卡（title/goal/hook + planned beats）"),
     dod=[
         DoDCheck("has_plans", "至少产出 1 章规划"),
@@ -158,8 +163,8 @@ class VolumePlanSkill:
         if not isinstance(profile, dict):
             profile = (
                 get_project_writing_profile(ctx.conn, chapter=ctx.target_chapter)
-                if ctx.conn is not None else
-                normalize_writing_selection({"content_language": "zh-CN"})
+                if ctx.conn is not None
+                else normalize_writing_selection({"content_language": "zh-CN"})
             )
         ctx.workspace["writing_profile"] = profile
         is_english = str(profile.get("content_language") or "").startswith("en")
@@ -180,7 +185,8 @@ class VolumePlanSkill:
         if brief.get("rolling_summary"):
             parts.append(
                 f"## Volume So Far\n{brief['rolling_summary']}"
-                if is_english else f"## 本卷至今\n{brief['rolling_summary']}"
+                if is_english
+                else f"## 本卷至今\n{brief['rolling_summary']}"
             )
         if foreshadow_due:
             if is_english:
@@ -191,8 +197,7 @@ class VolumePlanSkill:
                 parts.append(f"## Foreshadowing Due\n{fs}")
             else:
                 fs = "、".join(
-                    f"{f.get('label')}（第{f.get('due_chapter')}章到期）"
-                    for f in foreshadow_due
+                    f"{f.get('label')}（第{f.get('due_chapter')}章到期）" for f in foreshadow_due
                 )
                 parts.append(f"## 待回收伏笔\n{fs}")
         future = ctx.workspace.get("future_plan_context", "")
@@ -200,18 +205,16 @@ class VolumePlanSkill:
             parts.append(future)
         hints = ctx.workspace.get("planning_hints", "")
         if hints:
-            parts.append(
-                f"## Author Guidance\n{hints}"
-                if is_english else f"## 作者提示\n{hints}"
-            )
+            parts.append(f"## Author Guidance\n{hints}" if is_english else f"## 作者提示\n{hints}")
         parts.append(
             f"## Planning Range\nChapters {plan_from}-{plan_to} ({plan_to - plan_from + 1} chapters)"
-            if is_english else
-            f"## 规划范围\n第 {plan_from} 章 至 第 {plan_to} 章（共 {plan_to - plan_from + 1} 章）"
+            if is_english
+            else f"## 规划范围\n第 {plan_from} 章 至 第 {plan_to} 章（共 {plan_to - plan_from + 1} 章）"
         )
         user_msg = "\n\n".join(parts)
 
         from ..control_plane.llm.provider import Message
+
         # ≤10 章沿用 8192（旧行为）；长输出模型的大窗口按每章约 1K token 线性放大
         n_chapters = plan_to - plan_from + 1
         max_out = 8192 if n_chapters <= 10 else n_chapters * 1024
@@ -257,9 +260,11 @@ class VolumePlanSkill:
 
         dod = [
             DoDOutcome("has_plans", passed=bool(plans), detail=f"plans={len(plans)}"),
-            DoDOutcome("hooks_present",
-                       passed=bool(plans) and all(p.get("hook_text") for p in plans),
-                       detail="逐章 hook_text 校验"),
+            DoDOutcome(
+                "hooks_present",
+                passed=bool(plans) and all(p.get("hook_text") for p in plans),
+                detail="逐章 hook_text 校验",
+            ),
         ]
         return SkillResult(
             skill_name="volume_plan",
@@ -274,7 +279,11 @@ _VALID_BEAT_TYPES = set(BEAT_TYPES)
 
 
 def _parse_plans(
-    text: str, plan_from: int, plan_to: int, *, content_language: str = "zh-CN",
+    text: str,
+    plan_from: int,
+    plan_to: int,
+    *,
+    content_language: str = "zh-CN",
 ) -> list[dict]:
     """提取 ```plans 块并解析；截断时逐步补 ] 抢救；过滤越界章节。"""
     parsed = _decode_plan_items(text)
@@ -295,6 +304,7 @@ def _parse_plans(
             continue
         if content_language.startswith("en"):
             from ..text_metrics import language_matches
+
             visible = " ".join(
                 str(p.get(key) or "") for key in ("title", "goal", "hook_text", "target_emotion")
             )
@@ -307,19 +317,21 @@ def _parse_plans(
             bt = b.get("beat_type")
             if bt not in _VALID_BEAT_TYPES:
                 continue
-            beats.append({
-                "seq": i + 1,
-                "beat_type": bt,
-                "summary": str(b.get("summary", ""))[:500],
-                "value_axis": str(b.get("value_axis", ""))[:100] or None,
-                "arc_id": str(b.get("arc_id"))[:100] if b.get("arc_id") else None,
-                "constraint_level": (
-                    b.get("constraint_level")
-                    if b.get("constraint_level") in {"soft", "hard"}
-                    else ("hard" if i == 0 or bt == "hook" else "soft")
-                ),
-                "witnesses": normalize_witnesses(b.get("witnesses")),
-            })
+            beats.append(
+                {
+                    "seq": i + 1,
+                    "beat_type": bt,
+                    "summary": str(b.get("summary", ""))[:500],
+                    "value_axis": str(b.get("value_axis", ""))[:100] or None,
+                    "arc_id": str(b.get("arc_id"))[:100] if b.get("arc_id") else None,
+                    "constraint_level": (
+                        b.get("constraint_level")
+                        if b.get("constraint_level") in {"soft", "hard"}
+                        else ("hard" if i == 0 or bt == "hook" else "soft")
+                    ),
+                    "witnesses": normalize_witnesses(b.get("witnesses")),
+                }
+            )
         if beats and not any(b["constraint_level"] == "hard" for b in beats):
             beats[0]["constraint_level"] = "hard"
         exp = p.get("expectation_score")
@@ -329,43 +341,46 @@ def _parse_plans(
             exp = None
         default_advance = (
             "Advance the chapter's stated objective."
-            if content_language.startswith("en") else "推进本章目标"
+            if content_language.startswith("en")
+            else "推进本章目标"
         )
         default_success = (
             "The prose completes the stated goal and ends with a reason to continue."
-            if content_language.startswith("en") else
-            "完成本章 goal 并以章末钩子形成后续行动动力"
+            if content_language.startswith("en")
+            else "完成本章 goal 并以章末钩子形成后续行动动力"
         )
-        plans.append({
-            "chapter": ch,
-            "title": str(p.get("title", ""))[:100],
-            "goal": str(p.get("goal", ""))[:1000],
-            "arc_targets": _string_list(p.get("arc_targets")),
-            "volume_kr_targets": _string_list(p.get("volume_kr_targets")),
-            "milestone_targets": _string_list(p.get("milestone_targets")),
-            "must_advance": _string_list(p.get("must_advance")) or [
-                str(p.get("goal") or default_advance)[:500]
-            ],
-            "must_resolve": _string_list(p.get("must_resolve")),
-            "must_include_entities": _string_list(p.get("must_include_entities")),
-            "must_not_reveal": _string_list(p.get("must_not_reveal")),
-            "must_not_resolve": _string_list(p.get("must_not_resolve")),
-            "forbidden_state_changes": _string_list(p.get("forbidden_state_changes")),
-            "target_state": p.get("target_state") if isinstance(p.get("target_state"), dict) else {},
-            "success_criteria": _string_list(p.get("success_criteria")) or [
-                default_success
-            ],
-            "hook_text": str(p.get("hook_text", ""))[:300],
-            "target_emotion": (str(p.get("target_emotion"))[:50]
-                               if p.get("target_emotion") else None),
-            "opening_hook_type": normalize_hook_type(p.get("opening_hook_type"), "opening"),
-            "hook_type": normalize_hook_type(p.get("hook_type"), "ending"),
-            "expectation_score": exp,
-            "polarity": normalize_polarity(p.get("polarity")),
-            "turning_point": normalize_turning_point(p.get("turning_point")),
-            "promise_actions": normalize_promise_actions(p.get("promise_actions")),
-            "beats": beats,
-        })
+        plans.append(
+            {
+                "chapter": ch,
+                "title": str(p.get("title", ""))[:100],
+                "goal": str(p.get("goal", ""))[:1000],
+                "arc_targets": _string_list(p.get("arc_targets")),
+                "volume_kr_targets": _string_list(p.get("volume_kr_targets")),
+                "milestone_targets": _string_list(p.get("milestone_targets")),
+                "must_advance": _string_list(p.get("must_advance"))
+                or [str(p.get("goal") or default_advance)[:500]],
+                "must_resolve": _string_list(p.get("must_resolve")),
+                "must_include_entities": _string_list(p.get("must_include_entities")),
+                "must_not_reveal": _string_list(p.get("must_not_reveal")),
+                "must_not_resolve": _string_list(p.get("must_not_resolve")),
+                "forbidden_state_changes": _string_list(p.get("forbidden_state_changes")),
+                "target_state": p.get("target_state")
+                if isinstance(p.get("target_state"), dict)
+                else {},
+                "success_criteria": _string_list(p.get("success_criteria")) or [default_success],
+                "hook_text": str(p.get("hook_text", ""))[:300],
+                "target_emotion": (
+                    str(p.get("target_emotion"))[:50] if p.get("target_emotion") else None
+                ),
+                "opening_hook_type": normalize_hook_type(p.get("opening_hook_type"), "opening"),
+                "hook_type": normalize_hook_type(p.get("hook_type"), "ending"),
+                "expectation_score": exp,
+                "polarity": normalize_polarity(p.get("polarity")),
+                "turning_point": normalize_turning_point(p.get("turning_point")),
+                "promise_actions": normalize_promise_actions(p.get("promise_actions")),
+                "beats": beats,
+            }
+        )
     plans.sort(key=lambda x: x["chapter"])
     return plans
 
@@ -441,15 +456,23 @@ def _parse_plans_validated(
         return None
 
     plans = _parse_plans(
-        text, plan_from, plan_to, content_language=content_language,
+        text,
+        plan_from,
+        plan_to,
+        content_language=content_language,
     )
     if [plan.get("chapter") for plan in plans] != expected:
         return None
 
     for plan in plans:
-        if not all(str(plan.get(field) or "").strip() for field in (
-            "title", "goal", "hook_text",
-        )):
+        if not all(
+            str(plan.get(field) or "").strip()
+            for field in (
+                "title",
+                "goal",
+                "hook_text",
+            )
+        ):
             return None
         if not plan.get("must_advance") or not plan.get("success_criteria"):
             return None
@@ -463,7 +486,8 @@ def _parse_plans_validated(
         if not all(str(beat.get("summary") or "").strip() for beat in beats):
             return None
         if str(content_language).startswith("en") and not _english_plan_values_match(
-            plan, content_language,
+            plan,
+            content_language,
         ):
             return None
     return plans
@@ -478,7 +502,8 @@ def _english_plan_values_match(plan: dict, content_language: str) -> bool:
             if not value.strip() or not any(char.isalpha() for char in value):
                 return True
             return not _CJK_VISIBLE_RE.search(value) and language_matches(
-                value, content_language,
+                value,
+                content_language,
             )
         if isinstance(value, dict):
             values = list(value.values())
@@ -517,9 +542,7 @@ def _fallback_plans(
                 f"Chapter {chapter} forces a concrete choice that advances the "
                 "volume and changes the characters' available options."
             )
-            must_advance = [
-                "Advance the volume through one observable decision or consequence."
-            ]
+            must_advance = ["Advance the volume through one observable decision or consequence."]
             target_state = {
                 "chapter progress": "The chapter ends with a concrete change in the story state."
             }
@@ -529,14 +552,30 @@ def _fallback_plans(
             hook_text = "A new consequence demands action before the next opportunity closes."
             emotion = "mounting tension"
             beat_values = (
-                ("setup", "Establish the immediate obstacle and what is at stake.",
-                 "uncertainty to pressure", "hard"),
-                ("tension_point", "Make inaction visibly more costly.",
-                 "pressure to urgency", "soft"),
-                ("turn", "A deliberate choice changes the available options.",
-                 "urgency to consequence", "soft"),
-                ("hook", "Reveal the consequence that drives the next chapter.",
-                 "consequence to anticipation", "hard"),
+                (
+                    "setup",
+                    "Establish the immediate obstacle and what is at stake.",
+                    "uncertainty to pressure",
+                    "hard",
+                ),
+                (
+                    "tension_point",
+                    "Make inaction visibly more costly.",
+                    "pressure to urgency",
+                    "soft",
+                ),
+                (
+                    "turn",
+                    "A deliberate choice changes the available options.",
+                    "urgency to consequence",
+                    "soft",
+                ),
+                (
+                    "hook",
+                    "Reveal the consequence that drives the next chapter.",
+                    "consequence to anticipation",
+                    "hard",
+                ),
             )
         else:
             title = f"第{chapter}章：后果初现"
@@ -552,39 +591,42 @@ def _fallback_plans(
                 ("turn", "一次主动选择改变可用方案。", "紧迫→后果", "soft"),
                 ("hook", "揭示推动下一章的新后果。", "后果→期待", "hard"),
             )
-        plans.append({
-            "chapter": chapter,
-            "title": title,
-            "goal": goal,
-            "arc_targets": [],
-            "volume_kr_targets": [],
-            "milestone_targets": [],
-            "must_advance": must_advance,
-            "must_resolve": [],
-            "must_include_entities": [],
-            "must_not_reveal": [],
-            "must_not_resolve": [],
-            "forbidden_state_changes": [],
-            "target_state": target_state,
-            "success_criteria": success,
-            "hook_text": hook_text,
-            "target_emotion": emotion,
-            "opening_hook_type": opening_types[offset % len(opening_types)],
-            "hook_type": ending_types[offset % len(ending_types)],
-            "expectation_score": 3,
-            "beats": [
-                {
-                    "seq": seq,
-                    "beat_type": beat_type,
-                    "summary": summary,
-                    "value_axis": value_axis,
-                    "arc_id": None,
-                    "constraint_level": constraint_level,
-                }
-                for seq, (beat_type, summary, value_axis, constraint_level)
-                in enumerate(beat_values, start=1)
-            ],
-        })
+        plans.append(
+            {
+                "chapter": chapter,
+                "title": title,
+                "goal": goal,
+                "arc_targets": [],
+                "volume_kr_targets": [],
+                "milestone_targets": [],
+                "must_advance": must_advance,
+                "must_resolve": [],
+                "must_include_entities": [],
+                "must_not_reveal": [],
+                "must_not_resolve": [],
+                "forbidden_state_changes": [],
+                "target_state": target_state,
+                "success_criteria": success,
+                "hook_text": hook_text,
+                "target_emotion": emotion,
+                "opening_hook_type": opening_types[offset % len(opening_types)],
+                "hook_type": ending_types[offset % len(ending_types)],
+                "expectation_score": 3,
+                "beats": [
+                    {
+                        "seq": seq,
+                        "beat_type": beat_type,
+                        "summary": summary,
+                        "value_axis": value_axis,
+                        "arc_id": None,
+                        "constraint_level": constraint_level,
+                    }
+                    for seq, (beat_type, summary, value_axis, constraint_level) in enumerate(
+                        beat_values, start=1
+                    )
+                ],
+            }
+        )
     return plans
 
 

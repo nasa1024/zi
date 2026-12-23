@@ -5,8 +5,11 @@
 embedding 以 JSON 数组存储，召回时做暴力余弦（场景量有界，足够）。
 sqlite-vec 可作未来快路替换，不改本表契约。
 """
+
 from __future__ import annotations
+
 import sqlite3
+
 from . import register, table_exists
 
 _SCENE_VEC_DDL = """

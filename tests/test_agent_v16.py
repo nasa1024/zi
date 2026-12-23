@@ -1,4 +1,5 @@
 """v16 choice-driven Agent plus v17 durable-replay regression tests."""
+
 from __future__ import annotations
 
 import pytest
@@ -141,8 +142,7 @@ class TestAgentDecisions:
                 (first_decision_id,),
             ).fetchone()
             plan = conn.execute(
-                "SELECT source_decision_id, status FROM story_plans"
-                " WHERE status='active'"
+                "SELECT source_decision_id, status FROM story_plans WHERE status='active'"
             ).fetchone()
             selected = conn.execute(
                 "SELECT selected FROM decision_options WHERE id=?", (selected_id,)
@@ -155,7 +155,10 @@ class TestAgentDecisions:
         assert plan["source_decision_id"] == first_decision_id
 
     def test_ai_decide_uses_structured_judge_and_audits_reason(
-        self, client, project, monkeypatch,
+        self,
+        client,
+        project,
+        monkeypatch,
     ):
         session = _start(client, project)
         decision = session["decision"]
@@ -225,14 +228,16 @@ class TestAgentDecisions:
         from novelforge.app.deps import get_registry
 
         meta = get_registry().get(project)
-        updates = runtime_mod._apply_node({
-            "project_id": project,
-            "db_path": meta.db_path,
-            "session_id": session["session_id"],
-            "stage": "story_plan",
-            "pending_decision_id": decision["decision_id"],
-            "choice": {"action": "auto", "option_id": None},
-        })
+        updates = runtime_mod._apply_node(
+            {
+                "project_id": project,
+                "db_path": meta.db_path,
+                "session_id": session["session_id"],
+                "stage": "story_plan",
+                "pending_decision_id": decision["decision_id"],
+                "choice": {"action": "auto", "option_id": None},
+            }
+        )
         assert updates["stage"] == "volume_plan"
 
         conn = _open_conn(project)
@@ -263,16 +268,20 @@ class TestAgentDecisions:
             assert session["last_decision"]["stage"] == resolved_stage
 
     def test_option_judge_parses_model_choice(self, monkeypatch):
+        import novelforge.planning.generation as generation
         from novelforge.control_plane.budget import BudgetLedger
         from novelforge.control_plane.llm.fake_provider import FakeProvider
         from novelforge.control_plane.llm.gateway import LLMGateway
-        import novelforge.planning.generation as generation
 
         monkeypatch.delenv("NOVELFORGE_PROVIDER", raising=False)
         # v22/F4：评委正序、逆序各判一次；逆序 [2,1,0] 中原 #2 位于下标 0。
         gateway = LLMGateway(
-            FakeProvider(responses=['{"option_index":2,"reason":"终局铺垫更完整"}',
-                                    '{"option_index":0,"reason":"终局铺垫更完整"}']),
+            FakeProvider(
+                responses=[
+                    '{"option_index":2,"reason":"终局铺垫更完整"}',
+                    '{"option_index":0,"reason":"终局铺垫更完整"}',
+                ]
+            ),
             BudgetLedger(max_tokens=10_000, max_usd=1.0),
         )
         monkeypatch.setattr(generation, "_gateway", lambda *args, **kwargs: gateway)
@@ -282,14 +291,23 @@ class TestAgentDecisions:
             "recommended_option_id": "opt0",
             "context": {},
             "options": [
-                {"id": f"opt{i}", "option_index": i, "title": f"方案{i}",
-                 "summary": "摘要", "payload": {}, "impact": {}, "score": 8 - i}
+                {
+                    "id": f"opt{i}",
+                    "option_index": i,
+                    "title": f"方案{i}",
+                    "summary": "摘要",
+                    "payload": {},
+                    "impact": {},
+                    "score": 8 - i,
+                }
                 for i in range(3)
             ],
         }
 
         option_id, meta = generation.recommend_decision_option(
-            decision, project_id="p", db_path=":memory:",
+            decision,
+            project_id="p",
+            db_path=":memory:",
         )
         assert option_id == "opt2"
         assert meta["source"] == "llm_judge"
@@ -470,7 +488,10 @@ class TestStoryPlanContext:
         assert "未来剧情护栏" in context.render_guardrails_for_draft()
 
     def test_replan_route_reads_recent_history_and_future_plan(
-        self, client, project, monkeypatch,
+        self,
+        client,
+        project,
+        monkeypatch,
     ):
         session = _advance_to_chapter_action(client, project)
         session = _choose(client, project, session)  # generate chapter 1
@@ -491,9 +512,8 @@ class TestStoryPlanContext:
             )
             from novelforge.memory.embedding import HashEmbedder
             from novelforge.memory.vector_store import SceneVectorStore
-            SceneVectorStore(conn, HashEmbedder(dim=256)).upsert(
-                "l2_history", 1, "山门冲突场景。"
-            )
+
+            SceneVectorStore(conn, HashEmbedder(dim=256)).upsert("l2_history", 1, "山门冲突场景。")
             conn.commit()
         finally:
             conn.close()
@@ -578,7 +598,8 @@ class TestAgentChapterFlow:
         run_id = session["state"]["last_run_id"]
 
         winner_index = next(
-            index for index, option in enumerate(session["decision"]["options"])
+            index
+            for index, option in enumerate(session["decision"]["options"])
             if option["impact"].get("is_current_winner")
         )
         session = _choose(client, project, session, winner_index)
@@ -617,7 +638,9 @@ class TestAgentChapterFlow:
         assert session["state"]["chapters_generated"] == 1
 
     def test_autonomous_mode_pauses_for_severe_divergence_before_limit(
-        self, client, project,
+        self,
+        client,
+        project,
     ):
         session = _start(
             client,
@@ -631,7 +654,9 @@ class TestAgentChapterFlow:
         assert session["decision"]["status"] == "awaiting_choice"
 
     def test_alternate_draft_with_premature_reveal_is_rejected_before_resolution(
-        self, client, project,
+        self,
+        client,
+        project,
     ):
         import json
 
@@ -663,7 +688,8 @@ class TestAgentChapterFlow:
             conn.close()
 
         option = next(
-            item for item in session["decision"]["options"]
+            item
+            for item in session["decision"]["options"]
             if item["payload"]["candidate_index"] == alternate
         )
         response = client.post(
@@ -796,7 +822,8 @@ class TestMigrationV17:
             assert get_meta(conn, "schema_version") == SCHEMA_VERSION
             assert column_exists(conn, "volumes", "source_decision_id")
             indexes = {
-                row["name"] for row in conn.execute(
+                row["name"]
+                for row in conn.execute(
                     "SELECT name FROM sqlite_master WHERE type='index'"
                 ).fetchall()
             }

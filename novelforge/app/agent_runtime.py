@@ -3,11 +3,11 @@
 LangGraph owns durable control-flow checkpoints.  NovelForge's own SQLite tables
 remain authoritative for plans, decisions, drafts, canon, and audit history.
 """
+
 from __future__ import annotations
 
 import json
 import sqlite3
-from pathlib import Path
 from typing import Any, Literal, TypedDict
 
 from langgraph.checkpoint.sqlite import SqliteSaver
@@ -15,14 +15,12 @@ from langgraph.graph import END, START, StateGraph
 from langgraph.types import Command, interrupt
 
 from ..ids import new_id
-from ..planning.context import gather_plan_context
 from ..planning.generation import (
     generate_chapter_route_options,
     generate_story_options,
     generate_volume_options,
     recommend_decision_option,
 )
-from ..planning.service import PlanningService
 from ..planning.models import DecisionOptionDraft
 from ..planning.repository import (
     apply_chapter_route,
@@ -36,6 +34,7 @@ from ..planning.repository import (
     story_map,
     supersede_decision,
 )
+from ..planning.service import PlanningService
 from ..writing_profiles import get_project_writing_profile
 from .deps import ProjectRegistry
 
@@ -73,15 +72,19 @@ def _connect(path: str) -> sqlite3.Connection:
 
 def _next_unwritten_chapter(conn: sqlite3.Connection, project_id: str) -> int:
     from .chapter_suggest import next_chapter_no
+
     return next_chapter_no(conn, project_id)[0]
 
 
 def _has_volume(conn: sqlite3.Connection, chapter: int) -> bool:
-    return conn.execute(
-        "SELECT 1 FROM volumes WHERE start_chapter IS NOT NULL AND start_chapter<=?"
-        " AND (end_chapter IS NULL OR end_chapter>=?) LIMIT 1",
-        (chapter, chapter),
-    ).fetchone() is not None
+    return (
+        conn.execute(
+            "SELECT 1 FROM volumes WHERE start_chapter IS NOT NULL AND start_chapter<=?"
+            " AND (end_chapter IS NULL OR end_chapter>=?) LIMIT 1",
+            (chapter, chapter),
+        ).fetchone()
+        is not None
+    )
 
 
 def _has_locked_contract(conn: sqlite3.Connection, chapter: int) -> bool:
@@ -91,19 +94,20 @@ def _has_locked_contract(conn: sqlite3.Connection, chapter: int) -> bool:
     ).fetchone()
     if row is None or not bool(row["locked"]):
         return False
-    return conn.execute(
-        "SELECT 1 FROM beats WHERE chapter=? AND status='planned' LIMIT 1",
-        (chapter,),
-    ).fetchone() is not None
+    return (
+        conn.execute(
+            "SELECT 1 FROM beats WHERE chapter=? AND status='planned' LIMIT 1",
+            (chapter,),
+        ).fetchone()
+        is not None
+    )
 
 
 def _infer_stage(conn: sqlite3.Connection, state: AgentState) -> str:
     explicit = state.get("stage")
     if explicit and explicit not in ("bootstrap", ""):
         return explicit
-    if conn.execute(
-        "SELECT 1 FROM story_plans WHERE status='active' LIMIT 1"
-    ).fetchone() is None:
+    if conn.execute("SELECT 1 FROM story_plans WHERE status='active' LIMIT 1").fetchone() is None:
         return "story_plan"
     chapter = _next_unwritten_chapter(conn, state["project_id"])
     if not _has_volume(conn, chapter):
@@ -179,12 +183,14 @@ def _fixed_action_options(
         if english:
             divergence_note = (
                 f" Current divergence: {float(divergence) * 100:.0f}%."
-                if isinstance(divergence, (int, float)) else ""
+                if isinstance(divergence, (int, float))
+                else ""
             )
             return [
                 DecisionOptionDraft(
                     title="Continue to the next chapter",
-                    summary="Keep the current route and use the latest world state." + divergence_note,
+                    summary="Keep the current route and use the latest world state."
+                    + divergence_note,
                     payload={"action": "continue"},
                     score=9.2 if state.get("recommended_plan_action") == "keep" else 7.0,
                 ),
@@ -193,8 +199,9 @@ def _fixed_action_options(
                     summary="Keep this chapter and replan future chapters from its actual outcome.",
                     payload={"action": "replan"},
                     impact={"canon_changed": False, "future_plan_changed": True},
-                    score=(9.2 if state.get("recommended_plan_action") in {"patch", "replan"}
-                           else 7.8),
+                    score=(
+                        9.2 if state.get("recommended_plan_action") in {"patch", "replan"} else 7.8
+                    ),
                 ),
                 DecisionOptionDraft(
                     title="End this writing session",
@@ -205,7 +212,8 @@ def _fixed_action_options(
             ]
         divergence_note = (
             f" 当前偏航 {float(divergence) * 100:.0f}%。"
-            if isinstance(divergence, (int, float)) else ""
+            if isinstance(divergence, (int, float))
+            else ""
         )
         return [
             DecisionOptionDraft(
@@ -219,8 +227,7 @@ def _fixed_action_options(
                 summary="保留本章正文，根据实际落点重新规划未来章节窗口。",
                 payload={"action": "replan"},
                 impact={"canon_changed": False, "future_plan_changed": True},
-                score=(9.2 if state.get("recommended_plan_action") in {"patch", "replan"}
-                       else 7.8),
+                score=(9.2 if state.get("recommended_plan_action") in {"patch", "replan"} else 7.8),
             ),
             DecisionOptionDraft(
                 title="结束本次创作",
@@ -244,32 +251,35 @@ def _draft_options(conn: sqlite3.Connection, state: AgentState) -> list[Decision
     english = get_project_writing_profile(conn)["content_language"].startswith("en")
     options = []
     for candidate in detail.candidates:
-        options.append(DecisionOptionDraft(
-            title=(
-                f"Draft {candidate.index + 1}"
-                if english else f"候选稿 {candidate.index + 1}"
-            ),
-            summary=candidate.draft_text[:360] + ("…" if len(candidate.draft_text) > 360 else ""),
-            payload={
-                "action": "select_draft",
-                "run_id": run_id,
-                "candidate_index": candidate.index,
-            },
-            rationale=(
-                "Pipeline-selected draft" if candidate.is_winner
-                else "Alternative draft available for manual selection"
-            ) if english else (
-                "流水线自动择优稿" if candidate.is_winner else "可人工改选的备选稿"
-            ),
-            impact={
-                "length": candidate.length,
-                "score": candidate.score,
-                "hard_blocks": candidate.hard_blocks,
-                "proposal_count": candidate.proposal_count,
-                "is_current_winner": candidate.is_winner,
-            },
-            score=candidate.score,
-        ))
+        options.append(
+            DecisionOptionDraft(
+                title=(
+                    f"Draft {candidate.index + 1}" if english else f"候选稿 {candidate.index + 1}"
+                ),
+                summary=candidate.draft_text[:360]
+                + ("…" if len(candidate.draft_text) > 360 else ""),
+                payload={
+                    "action": "select_draft",
+                    "run_id": run_id,
+                    "candidate_index": candidate.index,
+                },
+                rationale=(
+                    "Pipeline-selected draft"
+                    if candidate.is_winner
+                    else "Alternative draft available for manual selection"
+                )
+                if english
+                else ("流水线自动择优稿" if candidate.is_winner else "可人工改选的备选稿"),
+                impact={
+                    "length": candidate.length,
+                    "score": candidate.score,
+                    "hard_blocks": candidate.hard_blocks,
+                    "proposal_count": candidate.proposal_count,
+                    "is_current_winner": candidate.is_winner,
+                },
+                score=candidate.score,
+            )
+        )
     return options
 
 
@@ -292,23 +302,30 @@ def _prepare_node(state: AgentState) -> dict[str, Any]:
             registry = _registry_for_state(state)
             pm = registry.get(state["project_id"])
             options, meta = generate_story_options(
-                conn, project_id=state["project_id"], db_path=state["db_path"],
-                genre=pm.genre if pm else "default", project_name=pm.name if pm else "未命名小说",
+                conn,
+                project_id=state["project_id"],
+                db_path=state["db_path"],
+                genre=pm.genre if pm else "default",
+                project_name=pm.name if pm else "未命名小说",
                 hints=state.get("hints") or None,
             )
             question = (
                 "Which whole-story direction should this novel follow?"
-                if english else "这本小说接下来采用哪一条全书路线？"
+                if english
+                else "这本小说接下来采用哪一条全书路线？"
             )
             scope_type = "story"
         elif stage == "volume_plan":
             options, meta = generate_volume_options(
-                conn, project_id=state["project_id"], db_path=state["db_path"],
+                conn,
+                project_id=state["project_id"],
+                db_path=state["db_path"],
                 hints=state.get("hints") or None,
             )
             question = (
                 "Which conflict and pacing plan should the next volume use?"
-                if english else "下一卷采用哪一种冲突与节奏方案？"
+                if english
+                else "下一卷采用哪一种冲突与节奏方案？"
             )
             scope_type = "volume"
         elif stage == "chapter_route":
@@ -328,7 +345,8 @@ def _prepare_node(state: AgentState) -> dict[str, Any]:
             options, meta = window.options, window.metadata
             question = (
                 f"Which future route should begin with Chapter {chapter}?"
-                if english else f"从第 {chapter} 章开始，未来路线选择哪一套？"
+                if english
+                else f"从第 {chapter} 章开始，未来路线选择哪一套？"
             )
             scope_type = "chapter"
             scope_id = str(chapter)
@@ -336,11 +354,14 @@ def _prepare_node(state: AgentState) -> dict[str, Any]:
             chapter = _next_unwritten_chapter(conn, state["project_id"])
             state = {**state, "current_chapter": chapter}
             options = _fixed_action_options(
-                stage, state, content_language=content_language,
+                stage,
+                state,
+                content_language=content_language,
             )
             question = (
                 f"Chapter {chapter} is planned. What should happen next?"
-                if english else f"第 {chapter} 章已经规划完成，下一步怎么做？"
+                if english
+                else f"第 {chapter} 章已经规划完成，下一步怎么做？"
             )
             scope_type = "chapter"
             scope_id = str(chapter)
@@ -351,11 +372,14 @@ def _prepare_node(state: AgentState) -> dict[str, Any]:
                 # immediately ask the real post-chapter decision instead.
                 stage = "post_chapter"
                 options = _fixed_action_options(
-                    stage, state, content_language=content_language,
+                    stage,
+                    state,
+                    content_language=content_language,
                 )
                 question = (
                     "The chapter is saved. Continue, replan, or finish?"
-                    if english else "本章已经落盘，接下来继续、重排还是结束？"
+                    if english
+                    else "本章已经落盘，接下来继续、重排还是结束？"
                 )
                 scope_type = "replan"
                 scope_id = str(state.get("current_chapter") or "")
@@ -364,16 +388,23 @@ def _prepare_node(state: AgentState) -> dict[str, Any]:
                 current_chapter = state.get("current_chapter") or "?"
                 question = (
                     f"Which draft should Chapter {current_chapter} use?"
-                    if english else f"第 {current_chapter} 章采用哪一稿？"
+                    if english
+                    else f"第 {current_chapter} 章采用哪一稿？"
                 )
                 scope_type = "draft"
                 scope_id = state.get("last_run_id")
-                winner = next((i for i, o in enumerate(options)
-                               if o.impact.get("is_current_winner")), 0)
+                winner = next(
+                    (i for i, o in enumerate(options) if o.impact.get("is_current_winner")), 0
+                )
                 decision = create_decision(
-                    conn, session_id=state["session_id"], stage=stage,
-                    scope_type=scope_type, scope_id=scope_id, question=question,
-                    options=options, context={"run_id": state.get("last_run_id")},
+                    conn,
+                    session_id=state["session_id"],
+                    stage=stage,
+                    scope_type=scope_type,
+                    scope_id=scope_id,
+                    question=question,
+                    options=options,
+                    context={"run_id": state.get("last_run_id")},
                     recommended_index=winner,
                 )
                 return {
@@ -384,13 +415,16 @@ def _prepare_node(state: AgentState) -> dict[str, Any]:
                 }
         elif stage == "post_chapter":
             options = _fixed_action_options(
-                stage, state, content_language=content_language,
+                stage,
+                state,
+                content_language=content_language,
             )
             action = state.get("recommended_plan_action") or "keep"
             recommended_index = 0 if action == "keep" else 1 if action in {"patch", "replan"} else 2
             question = (
                 "The chapter has been reconciled with the plan. Continue, replan, or pause?"
-                if english else "本章已经完成计划与实际对账，接下来保持、重排还是暂停？"
+                if english
+                else "本章已经完成计划与实际对账，接下来保持、重排还是暂停？"
             )
             scope_type = "replan"
             scope_id = str(state.get("current_chapter") or "")
@@ -421,7 +455,8 @@ def _prepare_node(state: AgentState) -> dict[str, Any]:
             "choice": None,
             "generation_meta": meta,
             "current_chapter": (
-                int(scope_id) if scope_type == "chapter" and str(scope_id).isdigit()
+                int(scope_id)
+                if scope_type == "chapter" and str(scope_id).isdigit()
                 else state.get("current_chapter")
             ),
         }
@@ -431,6 +466,7 @@ def _prepare_node(state: AgentState) -> dict[str, Any]:
 
 def _registry_for_state(state: AgentState) -> ProjectRegistry:
     from .deps import get_registry
+
     return get_registry()
 
 
@@ -452,13 +488,14 @@ def _safety_auto_choice(decision: dict[str, Any], state: AgentState) -> str | No
     if state.get("stage") == "post_chapter":
         recommended = state.get("recommended_plan_action") or "keep"
         target_action = (
-            "continue" if recommended == "keep"
-            else "replan" if recommended in {"patch", "replan"}
+            "continue"
+            if recommended == "keep"
+            else "replan"
+            if recommended in {"patch", "replan"}
             else "finish"
         )
         option = next(
-            (o for o in decision["options"]
-             if o["payload"].get("action") == target_action),
+            (o for o in decision["options"] if o["payload"].get("action") == target_action),
             None,
         )
         if option:
@@ -476,8 +513,7 @@ def _choose_node(state: AgentState) -> dict[str, Any]:
         state.get("interaction_mode") == "autonomous"
         and state.get("stage") == "post_chapter"
         and state.get("recommended_plan_action") == "pause"
-        and int(state.get("chapters_generated") or 0)
-        < int(state.get("auto_chapters") or 1)
+        and int(state.get("chapters_generated") or 0) < int(state.get("auto_chapters") or 1)
     ):
         # Severe divergence or a hard reveal is a safety boundary, not a
         # creative preference. Autonomous mode must hand control back to the
@@ -502,7 +538,9 @@ def _run_agent_chapter(state: AgentState, conn: sqlite3.Connection) -> dict[str,
     from .models import PipelineRunRequest
 
     registry = _registry_for_state(state)
-    chapter = int(state.get("current_chapter") or _next_unwritten_chapter(conn, state["project_id"]))
+    chapter = int(
+        state.get("current_chapter") or _next_unwritten_chapter(conn, state["project_id"])
+    )
     goal, _ = assemble_chapter_goal(conn, chapter)
     req = PipelineRunRequest(
         chapter_no=chapter,
@@ -532,9 +570,7 @@ def _run_agent_chapter(state: AgentState, conn: sqlite3.Connection) -> dict[str,
         # for failures that keep the workflow on chapter_action.
         "last_error": None,
         "alignment_report": getattr(outcome, "alignment_report", None),
-        "recommended_plan_action": getattr(
-            outcome, "recommended_plan_action", None
-        ),
+        "recommended_plan_action": getattr(outcome, "recommended_plan_action", None),
     }
 
 
@@ -607,9 +643,8 @@ def _apply_node(state: AgentState) -> dict[str, Any]:
                 text = candidates[candidate_index].get("draft_text") or ""
                 context = gather_plan_context(conn, int(row["chapter"]))
                 blocks = [
-                    issue for issue in check_plan_alignment(
-                        context, text, int(row["chapter"])
-                    )
+                    issue
+                    for issue in check_plan_alignment(context, text, int(row["chapter"]))
                     if issue.get("severity") == "block"
                 ]
                 if blocks:
@@ -643,10 +678,12 @@ def _apply_node(state: AgentState) -> dict[str, Any]:
                 try:
                     updates.update(_run_agent_chapter(state, conn))
                 except Exception as exc:
-                    updates.update({
-                        "stage": "chapter_action",
-                        "last_error": f"{type(exc).__name__}: {str(exc)[:400]}",
-                    })
+                    updates.update(
+                        {
+                            "stage": "chapter_action",
+                            "last_error": f"{type(exc).__name__}: {str(exc)[:400]}",
+                        }
+                    )
             elif action == "replan":
                 updates["stage"] = "chapter_route"
             elif action == "finish":
@@ -658,22 +695,20 @@ def _apply_node(state: AgentState) -> dict[str, Any]:
             run_id = option["payload"]["run_id"]
             candidate_index = int(option["payload"]["candidate_index"])
             selected = select_candidate(
-                state["project_id"], run_id,
+                state["project_id"],
+                run_id,
                 SelectCandidateRequest(candidate_index=candidate_index),
                 _registry_for_state(state),
             )
             updates["stage"] = "post_chapter"
-            updates["alignment_report"] = getattr(
-                selected, "alignment_report", None
-            )
-            updates["recommended_plan_action"] = getattr(
-                selected, "recommended_plan_action", None
-            )
+            updates["alignment_report"] = getattr(selected, "alignment_report", None)
+            updates["recommended_plan_action"] = getattr(selected, "recommended_plan_action", None)
         elif stage == "post_chapter":
             if action == "continue":
                 next_chapter = _next_unwritten_chapter(conn, state["project_id"])
                 updates["stage"] = (
-                    "chapter_action" if _has_locked_contract(conn, next_chapter)
+                    "chapter_action"
+                    if _has_locked_contract(conn, next_chapter)
                     else "chapter_route"
                 )
                 updates["current_chapter"] = next_chapter
@@ -703,7 +738,9 @@ def _apply_node(state: AgentState) -> dict[str, Any]:
 
 
 def _continue_after_apply(state: AgentState) -> str:
-    return END if state.get("status") == "finished" or state.get("stage") == "finished" else "prepare"
+    return (
+        END if state.get("status") == "finished" or state.get("stage") == "finished" else "prepare"
+    )
 
 
 def build_agent_graph(checkpointer: SqliteSaver):
@@ -760,12 +797,20 @@ class AgentRuntime:
                 "INSERT INTO turns(id, session_id, seq, kind, intent, request_json,"
                 " routed_endpoint, status, stream) VALUES(?,?,1,'long_task','agent_start',?,?,"
                 " 'running',0)",
-                (turn_id, session_id, json.dumps({
-                    "interaction_mode": interaction_mode,
-                    "hints": hints,
-                    "planning_horizon": planning_horizon,
-                    "auto_chapters": auto_chapters,
-                }, ensure_ascii=False), f"/v1/{project_id}/agent/start"),
+                (
+                    turn_id,
+                    session_id,
+                    json.dumps(
+                        {
+                            "interaction_mode": interaction_mode,
+                            "hints": hints,
+                            "planning_horizon": planning_horizon,
+                            "auto_chapters": auto_chapters,
+                        },
+                        ensure_ascii=False,
+                    ),
+                    f"/v1/{project_id}/agent/start",
+                ),
             )
             conn.commit()
         finally:
@@ -775,27 +820,31 @@ class AgentRuntime:
         try:
             config = {"configurable": {"thread_id": session_id}}
             try:
-                graph.invoke({
-                    "project_id": project_id,
-                    "db_path": pm.db_path,
-                    "session_id": session_id,
-                    "interaction_mode": interaction_mode,
-                    "governance_mode": governance_mode,
-                    "stage": "bootstrap",
-                    "status": "running",
-                    "hints": hints or "",
-                    "planning_horizon": planning_horizon,
-                    "auto_chapters": auto_chapters,
-                    "chapters_generated": 0,
-                    "pending_decision_id": None,
-                    "choice": None,
-                    "last_run_id": None,
-                    "current_chapter": None,
-                    "last_error": None,
-                    "generation_meta": {},
-                    "alignment_report": None,
-                    "recommended_plan_action": None,
-                }, config, durability="sync")
+                graph.invoke(
+                    {
+                        "project_id": project_id,
+                        "db_path": pm.db_path,
+                        "session_id": session_id,
+                        "interaction_mode": interaction_mode,
+                        "governance_mode": governance_mode,
+                        "stage": "bootstrap",
+                        "status": "running",
+                        "hints": hints or "",
+                        "planning_horizon": planning_horizon,
+                        "auto_chapters": auto_chapters,
+                        "chapters_generated": 0,
+                        "pending_decision_id": None,
+                        "choice": None,
+                        "last_run_id": None,
+                        "current_chapter": None,
+                        "last_error": None,
+                        "generation_meta": {},
+                        "alignment_report": None,
+                        "recommended_plan_action": None,
+                    },
+                    config,
+                    durability="sync",
+                )
                 response = self._response(project_id, session_id, graph, config)
                 self._finish_turn(project_id, turn_id, response)
                 return response
@@ -822,30 +871,44 @@ class AgentRuntime:
                 raise KeyError(f"agent session checkpoint not found: {session_id}")
             conn = self.registry.open_conn(project_id)
             try:
-                seq = int(conn.execute(
-                    "SELECT COALESCE(MAX(seq),0)+1 AS n FROM turns WHERE session_id=?",
-                    (session_id,),
-                ).fetchone()["n"])
+                seq = int(
+                    conn.execute(
+                        "SELECT COALESCE(MAX(seq),0)+1 AS n FROM turns WHERE session_id=?",
+                        (session_id,),
+                    ).fetchone()["n"]
+                )
                 turn_id = new_id("turn")
                 conn.execute(
                     "INSERT INTO turns(id, session_id, seq, kind, intent, request_json,"
                     " routed_endpoint, status, stream) VALUES(?,?,?,'command','agent_choice',?,?,"
                     " 'running',0)",
-                    (turn_id, session_id, seq,
-                     json.dumps({"action": action, "option_id": option_id, "hints": hints},
-                                ensure_ascii=False),
-                     f"/v1/{project_id}/agent/{session_id}/choose"),
+                    (
+                        turn_id,
+                        session_id,
+                        seq,
+                        json.dumps(
+                            {"action": action, "option_id": option_id, "hints": hints},
+                            ensure_ascii=False,
+                        ),
+                        f"/v1/{project_id}/agent/{session_id}/choose",
+                    ),
                 )
                 conn.commit()
             finally:
                 conn.close()
 
             try:
-                graph.invoke(Command(resume={
-                    "action": action,
-                    "option_id": option_id,
-                    "hints": hints,
-                }), config, durability="sync")
+                graph.invoke(
+                    Command(
+                        resume={
+                            "action": action,
+                            "option_id": option_id,
+                            "hints": hints,
+                        }
+                    ),
+                    config,
+                    durability="sync",
+                )
                 response = self._response(project_id, session_id, graph, config)
                 self._finish_turn(project_id, turn_id, response)
                 return response
@@ -920,13 +983,14 @@ class AgentRuntime:
         finally:
             conn.close()
         status = (
-            "finished" if state.get("status") == "finished" or state.get("stage") == "finished"
-            else "awaiting_choice" if snapshot.next
+            "finished"
+            if state.get("status") == "finished" or state.get("stage") == "finished"
+            else "awaiting_choice"
+            if snapshot.next
             else state.get("status", "running")
         )
         public_state = {
-            key: value for key, value in state.items()
-            if key not in {"db_path", "choice"}
+            key: value for key, value in state.items() if key not in {"db_path", "choice"}
         }
         return {
             "session_id": session_id,
@@ -947,11 +1011,17 @@ class AgentRuntime:
             conn.execute(
                 "UPDATE turns SET status='done', result_json=?, finished_at=datetime('now')"
                 " WHERE id=?",
-                (json.dumps({
-                    "stage": response["stage"],
-                    "status": response["status"],
-                    "decision_id": (response.get("decision") or {}).get("decision_id"),
-                }, ensure_ascii=False), turn_id),
+                (
+                    json.dumps(
+                        {
+                            "stage": response["stage"],
+                            "status": response["status"],
+                            "decision_id": (response.get("decision") or {}).get("decision_id"),
+                        },
+                        ensure_ascii=False,
+                    ),
+                    turn_id,
+                ),
             )
             conn.execute(
                 "INSERT INTO turn_events(turn_id, event_type, data_json) VALUES(?, 'result', ?)",

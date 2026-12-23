@@ -1,9 +1,11 @@
 """Unit tests for validate_item_inventory."""
+
 import pytest
+
 from novelforge.db.connection import connect, init_db_from_conn
-from novelforge.validators.types import Claim, ClaimType, WorldState
-from novelforge.validators.items import validate_item_inventory
 from novelforge.ids import new_id
+from novelforge.validators.items import validate_item_inventory
+from novelforge.validators.types import Claim, ClaimType, WorldState
 
 
 @pytest.fixture

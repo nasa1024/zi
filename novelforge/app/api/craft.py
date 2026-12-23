@@ -17,6 +17,7 @@
 
   GET    /{project_id}/pacing                      → PacingOverview（v22/F3 节奏游标 + 近 20 章转向）
 """
+
 from __future__ import annotations
 
 import json
@@ -26,16 +27,22 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Response
 
 from ..deps import ProjectRegistry, get_registry
 from ..models import (
-    ExemptionCreateRequest, ExemptionResponse,
-    ForeshadowCreateRequest, ForeshadowDormantResponse, ForeshadowResponse,
+    ExemptionCreateRequest,
+    ExemptionResponse,
+    ForeshadowCreateRequest,
+    ForeshadowDormantResponse,
+    ForeshadowResponse,
     ForeshadowUpdateRequest,
-    StyleAnchorCreate, StyleAnchorResponse, StyleAnchorUpdate,
+    StyleAnchorCreate,
+    StyleAnchorResponse,
+    StyleAnchorUpdate,
 )
 
 router = APIRouter(tags=["craft"])
 
 
 # ── helpers ───────────────────────────────────────────────────────────────────
+
 
 def _row_to_exemption(row) -> ExemptionResponse:
     rule_codes = None
@@ -112,6 +119,7 @@ def _validate_parent(conn, foreshadow_id: str | None, parent_id: str) -> None:
 
 # ── Exemptions ────────────────────────────────────────────────────────────────
 
+
 @router.post("/{project_id}/exemptions", status_code=201)
 def create_exemption(
     project_id: str,
@@ -127,9 +135,16 @@ def create_exemption(
                (scope, scope_ref, exempt_tag, rule_codes, reason,
                 valid_from_chapter, valid_to_chapter, created_by)
                VALUES (?,?,?,?,?,?,?,?)""",
-            (req.scope, req.scope_ref, req.exempt_tag, rule_codes_json,
-             req.reason, req.valid_from_chapter, req.valid_to_chapter,
-             req.created_by),
+            (
+                req.scope,
+                req.scope_ref,
+                req.exempt_tag,
+                rule_codes_json,
+                req.reason,
+                req.valid_from_chapter,
+                req.valid_to_chapter,
+                req.created_by,
+            ),
         )
         conn.commit()
         row = conn.execute(
@@ -155,9 +170,7 @@ def list_exemptions(
                 (scope,),
             ).fetchall()
         else:
-            rows = conn.execute(
-                "SELECT * FROM consistency_exemptions ORDER BY id"
-            ).fetchall()
+            rows = conn.execute("SELECT * FROM consistency_exemptions ORDER BY id").fetchall()
         return [_row_to_exemption(r) for r in rows]
     finally:
         conn.close()
@@ -171,9 +184,7 @@ def delete_exemption(
 ):
     conn = registry.open_conn(project_id)
     try:
-        result = conn.execute(
-            "DELETE FROM consistency_exemptions WHERE id=?", (exemption_id,)
-        )
+        result = conn.execute("DELETE FROM consistency_exemptions WHERE id=?", (exemption_id,))
         conn.commit()
         if result.rowcount == 0:
             raise HTTPException(404, f"豁免 id={exemption_id} 不存在")
@@ -183,6 +194,7 @@ def delete_exemption(
 
 
 # ── Foreshadow ────────────────────────────────────────────────────────────────
+
 
 @router.post("/{project_id}/foreshadow", status_code=201)
 def create_foreshadow(
@@ -204,10 +216,20 @@ def create_foreshadow(
                 related_entity_id, importance,
                 promise_kind, line_type, visibility, parent_id, remind_every)
                VALUES (?,?,?,?,?,?,?,?,?,?,?,?)""",
-            (fs_id, req.label, req.description, req.planted_chapter,
-             req.due_chapter, req.related_entity_id, req.importance,
-             normalize_promise_kind(req.promise_kind), req.line_type, req.visibility,
-             req.parent_id or None, req.remind_every),
+            (
+                fs_id,
+                req.label,
+                req.description,
+                req.planted_chapter,
+                req.due_chapter,
+                req.related_entity_id,
+                req.importance,
+                normalize_promise_kind(req.promise_kind),
+                req.line_type,
+                req.visibility,
+                req.parent_id or None,
+                req.remind_every,
+            ),
         )
         conn.commit()
         row = conn.execute("SELECT * FROM foreshadow WHERE id=?", (fs_id,)).fetchone()
@@ -331,25 +353,28 @@ def pacing_overview(
     conn = registry.open_conn(project_id)
     try:
         project = registry.get(project_id)
-        try:   # 项目实际生效的阈值（与流水线同源）；配置读取失败时退回默认值
+        try:  # 项目实际生效的阈值（与流水线同源）；配置读取失败时退回默认值
             limits = build_project_config(
-                project_id, project.db_path if project else "novel.db", conn,
+                project_id,
+                project.db_path if project else "novel.db",
+                conn,
             ).polarity
         except Exception:
             logging.getLogger(__name__).warning(
-                "pacing overview: project config unavailable, using defaults", exc_info=True,
+                "pacing overview: project config unavailable, using defaults",
+                exc_info=True,
             )
             limits = PolarityConfig()
         try:
             state = PacingController().get_state(conn, max_low_streak=limits.max_low_streak)
-        except sqlite3.OperationalError:   # 极旧库没有 pacing_cursor
+        except sqlite3.OperationalError:  # 极旧库没有 pacing_cursor
             state = PacingState(max_low_streak=limits.max_low_streak)
         try:
             rows = conn.execute(
                 "SELECT chapter, tension_level, pace, polarity, turning_point, notes"
                 " FROM pacing_state ORDER BY chapter DESC LIMIT 20"
             ).fetchall()
-        except sqlite3.OperationalError:   # 未迁移到 v22 的库
+        except sqlite3.OperationalError:  # 未迁移到 v22 的库
             rows = []
         chapters = []
         for row in reversed(rows):
@@ -357,14 +382,16 @@ def pacing_overview(
                 detail = json.loads(row["notes"]) if row["notes"] else {}
             except (json.JSONDecodeError, TypeError):
                 detail = None
-            chapters.append(PacingChapterView(
-                chapter=row["chapter"],
-                tension_level=row["tension_level"],
-                pace=row["pace"],
-                polarity=row["polarity"],
-                turning_point=row["turning_point"],
-                detail=detail if isinstance(detail, dict) else {"text": str(row["notes"])},
-            ))
+            chapters.append(
+                PacingChapterView(
+                    chapter=row["chapter"],
+                    tension_level=row["tension_level"],
+                    pace=row["pace"],
+                    polarity=row["polarity"],
+                    turning_point=row["turning_point"],
+                    detail=detail if isinstance(detail, dict) else {"text": str(row["notes"])},
+                )
+            )
         return PacingOverview(
             cursor=PacingCursorView(
                 chapters_since_big_payoff=state.chapters_since_big_payoff,
@@ -402,9 +429,7 @@ def list_foreshadow(
                 (state,),
             ).fetchall()
         else:
-            rows = conn.execute(
-                "SELECT * FROM foreshadow ORDER BY planted_chapter"
-            ).fetchall()
+            rows = conn.execute("SELECT * FROM foreshadow ORDER BY planted_chapter").fetchall()
         return [_row_to_foreshadow(r) for r in rows]
     finally:
         conn.close()
@@ -418,9 +443,7 @@ def get_foreshadow(
 ) -> ForeshadowResponse:
     conn = registry.open_conn(project_id)
     try:
-        row = conn.execute(
-            "SELECT * FROM foreshadow WHERE id=?", (foreshadow_id,)
-        ).fetchone()
+        row = conn.execute("SELECT * FROM foreshadow WHERE id=?", (foreshadow_id,)).fetchone()
         if not row:
             raise HTTPException(404, f"foreshadow_id={foreshadow_id} 不存在")
         return _row_to_foreshadow(row)
@@ -446,14 +469,13 @@ def update_foreshadow(
 
     conn = registry.open_conn(project_id)
     try:
-        row = conn.execute(
-            "SELECT * FROM foreshadow WHERE id=?", (foreshadow_id,)
-        ).fetchone()
+        row = conn.execute("SELECT * FROM foreshadow WHERE id=?", (foreshadow_id,)).fetchone()
         if not row:
             raise HTTPException(404, f"foreshadow_id={foreshadow_id} 不存在")
 
         updates = {
-            k: v for k, v in req.model_dump(exclude_unset=True).items()
+            k: v
+            for k, v in req.model_dump(exclude_unset=True).items()
             if v is not None or k in _CLEARABLE_FORESHADOW_FIELDS
         }
         if "promise_kind" in updates:
@@ -475,9 +497,7 @@ def update_foreshadow(
                 set_parts.append(f"{k}=?")
                 vals.append(v)
         vals.append(foreshadow_id)
-        conn.execute(
-            f"UPDATE foreshadow SET {', '.join(set_parts)} WHERE id=?", vals
-        )
+        conn.execute(f"UPDATE foreshadow SET {', '.join(set_parts)} WHERE id=?", vals)
         conn.commit()
         row = conn.execute("SELECT * FROM foreshadow WHERE id=?", (foreshadow_id,)).fetchone()
         return _row_to_foreshadow(row)
@@ -494,12 +514,8 @@ def delete_foreshadow(
     conn = registry.open_conn(project_id)
     try:
         # v22/F1：内层承诺脱离被删的外层（否则外键阻止删除）
-        conn.execute(
-            "UPDATE foreshadow SET parent_id=NULL WHERE parent_id=?", (foreshadow_id,)
-        )
-        result = conn.execute(
-            "DELETE FROM foreshadow WHERE id=?", (foreshadow_id,)
-        )
+        conn.execute("UPDATE foreshadow SET parent_id=NULL WHERE parent_id=?", (foreshadow_id,))
+        result = conn.execute("DELETE FROM foreshadow WHERE id=?", (foreshadow_id,))
         conn.commit()
         if result.rowcount == 0:
             raise HTTPException(404, f"foreshadow_id={foreshadow_id} 不存在")
@@ -528,14 +544,15 @@ def _row_to_anchor(row) -> StyleAnchorResponse:
     except (json.JSONDecodeError, TypeError):
         profile_tags = []
     return StyleAnchorResponse(
-        id=row["id"], emotion=row["emotion"], title=row["title"],
-        content=row["content"], enabled=bool(row["enabled"]),
+        id=row["id"],
+        emotion=row["emotion"],
+        title=row["title"],
+        content=row["content"],
+        enabled=bool(row["enabled"]),
         language=row["language"] if "language" in keys else "zh-CN",
         source_type=row["source_type"] if "source_type" in keys else "legacy",
         source_note=row["source_note"] if "source_note" in keys else None,
-        rights_confirmed=(
-            bool(row["rights_confirmed"]) if "rights_confirmed" in keys else True
-        ),
+        rights_confirmed=(bool(row["rights_confirmed"]) if "rights_confirmed" in keys else True),
         profile_tags=profile_tags if isinstance(profile_tags, list) else [],
         created_at=row["created_at"],
     )
@@ -561,8 +578,14 @@ def create_style_anchor(
             "id, emotion, title, content, language, source_type, source_note,"
             " rights_confirmed, profile_tags) VALUES(?,?,?,?,?,?,?,?,?)",
             (
-                aid, req.emotion, req.title, req.content, language,
-                req.source_type, req.source_note, int(req.rights_confirmed),
+                aid,
+                req.emotion,
+                req.title,
+                req.content,
+                language,
+                req.source_type,
+                req.source_note,
+                int(req.rights_confirmed),
                 json.dumps(req.profile_tags, ensure_ascii=False),
             ),
         )
@@ -612,15 +635,14 @@ def update_style_anchor(
     conn = registry.open_conn(project_id)
     try:
         current = conn.execute(
-            "SELECT * FROM style_anchors WHERE id=?", (anchor_id,),
+            "SELECT * FROM style_anchors WHERE id=?",
+            (anchor_id,),
         ).fetchone()
         if current is None:
             raise HTTPException(404, f"style_anchor 不存在: {anchor_id}")
         updates = {k: v for k, v in req.model_dump().items() if v is not None}
         source_type = updates.get("source_type", current["source_type"])
-        rights_confirmed = bool(
-            updates.get("rights_confirmed", current["rights_confirmed"])
-        )
+        rights_confirmed = bool(updates.get("rights_confirmed", current["rights_confirmed"]))
         _require_anchor_rights(source_type, rights_confirmed)
         if "enabled" in updates:
             updates["enabled"] = int(updates["enabled"])
@@ -628,18 +650,19 @@ def update_style_anchor(
             updates["rights_confirmed"] = int(updates["rights_confirmed"])
         if "profile_tags" in updates:
             updates["profile_tags"] = json.dumps(
-                updates["profile_tags"], ensure_ascii=False,
+                updates["profile_tags"],
+                ensure_ascii=False,
             )
         if updates:
             set_clause = ", ".join(f"{k}=?" for k in updates)
             cur = conn.execute(
                 f"UPDATE style_anchors SET {set_clause} WHERE id=?",
-                list(updates.values()) + [anchor_id])
+                list(updates.values()) + [anchor_id],
+            )
             conn.commit()
             if cur.rowcount == 0:
                 raise HTTPException(404, f"style_anchor 不存在: {anchor_id}")
-        row = conn.execute(
-            "SELECT * FROM style_anchors WHERE id=?", (anchor_id,)).fetchone()
+        row = conn.execute("SELECT * FROM style_anchors WHERE id=?", (anchor_id,)).fetchone()
         return _row_to_anchor(row)
     finally:
         conn.close()

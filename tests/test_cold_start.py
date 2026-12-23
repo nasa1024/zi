@@ -1,11 +1,12 @@
 """MVP5 冷启动反向抽取测试（FakeProvider，无网络）。"""
+
 from __future__ import annotations
 
 import pytest
 from fastapi.testclient import TestClient
 
-
 # ── fixtures ──────────────────────────────────────────────────────────────────
+
 
 @pytest.fixture
 def tmp_data(tmp_path, monkeypatch):
@@ -14,8 +15,9 @@ def tmp_data(tmp_path, monkeypatch):
     monkeypatch.delenv("DEEPSEEK_API_KEY", raising=False)
     monkeypatch.delenv("GEMINI_API_KEY", raising=False)
     monkeypatch.delenv("NOVELFORGE_API_KEY", raising=False)
-    import novelforge.app.deps as deps_mod
     import novelforge.app.autopilot_manager as ap_mod
+    import novelforge.app.deps as deps_mod
+
     deps_mod._registry = None
     ap_mod._manager = None
     yield tmp_path
@@ -26,6 +28,7 @@ def tmp_data(tmp_path, monkeypatch):
 @pytest.fixture
 def client(tmp_data):
     from novelforge.app.main import app
+
     with TestClient(app) as c:
         yield c
 
@@ -39,18 +42,22 @@ def project(client):
 
 # ── 冷启动测试 ────────────────────────────────────────────────────────────────
 
+
 class TestColdStart:
     def test_cold_start_basic(self, client, project):
         """单章冷启动：返回 202，候选进入 staging。"""
-        r = client.post(f"/v1/{project}/cold_start", json={
-            "chapters": [
-                {
-                    "chapter_no": 1,
-                    "text": "陆天突破了筑基境，获得了天道之眼，击败了师兄赵猛。",
-                }
-            ],
-            "actor": "test_cold",
-        })
+        r = client.post(
+            f"/v1/{project}/cold_start",
+            json={
+                "chapters": [
+                    {
+                        "chapter_no": 1,
+                        "text": "陆天突破了筑基境，获得了天道之眼，击败了师兄赵猛。",
+                    }
+                ],
+                "actor": "test_cold",
+            },
+        )
         assert r.status_code == 202
         body = r.json()
         assert body["chapters_processed"] == 1
@@ -60,14 +67,17 @@ class TestColdStart:
 
     def test_cold_start_multi_chapter(self, client, project):
         """多章冷启动：每章产生独立 atom。"""
-        r = client.post(f"/v1/{project}/cold_start", json={
-            "chapters": [
-                {"chapter_no": 1, "text": "第一章内容：主角觉醒。"},
-                {"chapter_no": 2, "text": "第二章内容：主角拜师。"},
-                {"chapter_no": 3, "text": "第三章内容：第一次战斗。"},
-            ],
-            "actor": "batch_extract",
-        })
+        r = client.post(
+            f"/v1/{project}/cold_start",
+            json={
+                "chapters": [
+                    {"chapter_no": 1, "text": "第一章内容：主角觉醒。"},
+                    {"chapter_no": 2, "text": "第二章内容：主角拜师。"},
+                    {"chapter_no": 3, "text": "第三章内容：第一次战斗。"},
+                ],
+                "actor": "batch_extract",
+            },
+        )
         assert r.status_code == 202
         body = r.json()
         assert body["chapters_processed"] == 3
@@ -75,36 +85,44 @@ class TestColdStart:
 
     def test_cold_start_candidates_in_staging(self, client, project):
         """提案应全部以 proposed 状态进入 fact_candidates，不自动 canon。"""
-        client.post(f"/v1/{project}/cold_start", json={
-            "chapters": [{"chapter_no": 1, "text": "主角陆天，修炼境界：炼气一层。"}],
-            "actor": "test",
-        })
+        client.post(
+            f"/v1/{project}/cold_start",
+            json={
+                "chapters": [{"chapter_no": 1, "text": "主角陆天，修炼境界：炼气一层。"}],
+                "actor": "test",
+            },
+        )
         # 直接查库
         from novelforge.app.deps import get_registry
+
         conn = get_registry().open_conn(project)
-        rows = conn.execute(
-            "SELECT status, source_skill FROM fact_candidates"
-        ).fetchall()
+        rows = conn.execute("SELECT status, source_skill FROM fact_candidates").fetchall()
         conn.close()
         # 所有 cold_start 来的候选必须是 proposed，不能是 canon
         for row in rows:
             if row["source_skill"] == "cold_extract":
-                assert row["status"] == "proposed", \
+                assert row["status"] == "proposed", (
                     f"cold_start 候选不应自动 canon，实际 status={row['status']}"
+                )
 
     def test_cold_start_atoms_cold_start_flag(self, client, project):
         """l1_atoms 中 cold_start=1。"""
-        r = client.post(f"/v1/{project}/cold_start", json={
-            "chapters": [{"chapter_no": 5, "text": "某章文本。"}],
-            "actor": "test",
-        })
+        r = client.post(
+            f"/v1/{project}/cold_start",
+            json={
+                "chapters": [{"chapter_no": 5, "text": "某章文本。"}],
+                "actor": "test",
+            },
+        )
         atom_ids = r.json()["atom_ids"]
         from novelforge.app.deps import get_registry
+
         conn = get_registry().open_conn(project)
         for aid in atom_ids:
             row = conn.execute(
                 "SELECT cold_start, draft_id, source_line_start, source_line_end, status"
-                " FROM l1_atoms WHERE id=?", (aid,)
+                " FROM l1_atoms WHERE id=?",
+                (aid,),
             ).fetchone()
             assert row is not None
             assert row["cold_start"] == 1
@@ -125,29 +143,39 @@ class TestColdStart:
         assert first.json()["atom_ids"] == second.json()["atom_ids"]
 
         from novelforge.app.deps import get_registry
+
         conn = get_registry().open_conn(project)
         try:
-            assert conn.execute(
-                "SELECT COUNT(*) FROM draft_index WHERE chapter=2"
-            ).fetchone()[0] == 1
-            assert conn.execute(
-                "SELECT COUNT(*) FROM l1_atoms WHERE chapter=2"
-                " AND atom_type='cold_start_source' AND status='active'"
-            ).fetchone()[0] == 1
+            assert (
+                conn.execute("SELECT COUNT(*) FROM draft_index WHERE chapter=2").fetchone()[0] == 1
+            )
+            assert (
+                conn.execute(
+                    "SELECT COUNT(*) FROM l1_atoms WHERE chapter=2"
+                    " AND atom_type='cold_start_source' AND status='active'"
+                ).fetchone()[0]
+                == 1
+            )
         finally:
             conn.close()
 
     def test_cold_start_project_not_found(self, client, tmp_data):
-        r = client.post("/v1/nonexistent/cold_start", json={
-            "chapters": [{"chapter_no": 1, "text": "test"}],
-            "actor": "x",
-        })
+        r = client.post(
+            "/v1/nonexistent/cold_start",
+            json={
+                "chapters": [{"chapter_no": 1, "text": "test"}],
+                "actor": "x",
+            },
+        )
         assert r.status_code == 404
 
     def test_cold_start_empty_chapters_validation(self, client, project):
         """chapters 不能为空数组（min_length=1）。"""
-        r = client.post(f"/v1/{project}/cold_start", json={
-            "chapters": [],
-            "actor": "x",
-        })
+        r = client.post(
+            f"/v1/{project}/cold_start",
+            json={
+                "chapters": [],
+                "actor": "x",
+            },
+        )
         assert r.status_code == 422

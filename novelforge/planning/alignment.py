@@ -1,11 +1,12 @@
 """Evidence-backed plan checks, actuals extraction, and rolling reconciliation."""
+
 from __future__ import annotations
 
 import json
 import sqlite3
+from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any
-from collections.abc import Sequence
 
 from ..ids import new_id
 from .actuals import (
@@ -92,7 +93,10 @@ def check_plan_alignment(
         key = (str(issue.get("code") or ""), target)
         if key in seen or (
             issue.get("code") == "PREMATURE_PLAN_REVEAL"
-            and any(existing[0] == "PREMATURE_PLAN_REVEAL" and existing[1] == target for existing in seen)
+            and any(
+                existing[0] == "PREMATURE_PLAN_REVEAL" and existing[1] == target
+                for existing in seen
+            )
         ):
             continue
         issues.append(issue)
@@ -101,13 +105,15 @@ def check_plan_alignment(
     for milestone in context.due_milestones:
         due_end = milestone.get("due_end_chapter")
         if due_end is not None and int(due_end) < chapter:
-            issues.append({
-                "source": "plan",
-                "code": "PLAN_MILESTONE_OVERDUE",
-                "severity": "warn",
-                "message": f"里程碑《{milestone['title']}》已超过计划窗口第{due_end}章",
-                "milestone_id": milestone["id"],
-            })
+            issues.append(
+                {
+                    "source": "plan",
+                    "code": "PLAN_MILESTONE_OVERDUE",
+                    "severity": "warn",
+                    "message": f"里程碑《{milestone['title']}》已超过计划窗口第{due_end}章",
+                    "milestone_id": milestone["id"],
+                }
+            )
     return issues
 
 
@@ -205,9 +211,8 @@ def reconcile_plan(
         keywords = _keywords(milestone)
         due_start = milestone.get("due_start_chapter")
         due_end = milestone.get("due_end_chapter")
-        in_window = (
-            (due_start is None or int(due_start) <= chapter)
-            and (due_end is None or chapter <= int(due_end))
+        in_window = (due_start is None or int(due_start) <= chapter) and (
+            due_end is None or chapter <= int(due_end)
         )
         # Completion requires sentence-level evidence for every explicit target
         # keyword.  Empty keyword lists remain undecidable instead of guessing.
@@ -235,16 +240,18 @@ def reconcile_plan(
             interaction_mode=interaction_mode,
             hard_reveal=bool(report_model.detail.get("hard_reveal")),
         )
-        report_model = report_model.model_copy(update={
-            "divergence_score": divergence,
-            "divergence_level": divergence_level(divergence),
-            "decision": action,
-            "detail": {
-                **report_model.detail,
-                "milestone_divergence": milestone_divergence,
-                "deferred_milestones": deferred,
-            },
-        })
+        report_model = report_model.model_copy(
+            update={
+                "divergence_score": divergence,
+                "divergence_level": divergence_level(divergence),
+                "decision": action,
+                "detail": {
+                    **report_model.detail,
+                    "milestone_divergence": milestone_divergence,
+                    "deferred_milestones": deferred,
+                },
+            }
+        )
 
     # ``evaluate_and_persist_alignment`` stores the first weighted snapshot.
     # Milestone reconciliation can raise divergence afterwards; update the same
@@ -255,7 +262,8 @@ def reconcile_plan(
 
     plan_id = context.story_plan.get("id") if context.story_plan else None
     action = report_model.decision or recommend_plan_action(
-        divergence, interaction_mode=interaction_mode,
+        divergence,
+        interaction_mode=interaction_mode,
     )
     if (deferred or action in {"replan", "pause"}) and plan_id:
         conn.execute(
@@ -267,14 +275,20 @@ def reconcile_plan(
                 chapter,
                 "milestone_overdue" if deferred else "chapter_plan_divergence",
                 divergence,
-                json.dumps({
-                    "plan_version_id": report_model.plan_version_id,
-                    "deferred": deferred,
-                }, ensure_ascii=False),
-                json.dumps({
-                    "action": action,
-                    "alignment_report_id": report_id,
-                }, ensure_ascii=False),
+                json.dumps(
+                    {
+                        "plan_version_id": report_model.plan_version_id,
+                        "deferred": deferred,
+                    },
+                    ensure_ascii=False,
+                ),
+                json.dumps(
+                    {
+                        "action": action,
+                        "alignment_report_id": report_id,
+                    },
+                    ensure_ascii=False,
+                ),
             ),
         )
     if commit:

@@ -1,4 +1,5 @@
 """Planning-window, chapter-contract, alignment, and revision APIs."""
+
 from __future__ import annotations
 
 import json
@@ -14,7 +15,6 @@ from ...planning.service import PlanningService
 from ..deps import ProjectRegistry, get_registry
 from ..security import sanitize_user_text
 
-
 router = APIRouter(tags=["planning"])
 
 
@@ -28,9 +28,9 @@ class GenerateWindowRequest(BaseModel):
 class ApproveWindowRequest(BaseModel):
     option_id: str | None = None
     lock: bool = True
-    replace_policy: Literal[
-        "preserve_locked", "unlocked_only", "replace_unwritten"
-    ] = "replace_unwritten"
+    replace_policy: Literal["preserve_locked", "unlocked_only", "replace_unwritten"] = (
+        "replace_unwritten"
+    )
 
 
 class ReplanRequest(BaseModel):
@@ -112,9 +112,7 @@ def approve_planning_window(
         if decision["status"] == "awaiting_choice":
             # Keep resolution and plan projection in one transaction.  If any
             # chapter fails validation/write, the decision remains selectable.
-            decision = resolve_decision(
-                conn, decision_id, option_id, commit=False
-            )
+            decision = resolve_decision(conn, decision_id, option_id, commit=False)
         elif decision.get("selected_option_id") != option_id:
             raise HTTPException(409, "decision already approved with another option")
         applied = PlanningService().apply_decision(
@@ -206,7 +204,10 @@ def get_chapter_alignment(
         report["actuals"] = None
         if actuals:
             report["actuals"] = {
-                **{key: actuals[key] for key in ("id", "draft_id", "extractor_version", "created_at")},
+                **{
+                    key: actuals[key]
+                    for key in ("id", "draft_id", "extractor_version", "created_at")
+                },
                 "payload": _load_json(actuals["payload_json"], {}),
             }
         return report
@@ -300,8 +301,7 @@ def get_plan_versions(
     try:
         out = []
         for row in conn.execute(
-            "SELECT * FROM chapter_plan_versions WHERE chapter=?"
-            " ORDER BY version DESC",
+            "SELECT * FROM chapter_plan_versions WHERE chapter=? ORDER BY version DESC",
             (chapter,),
         ).fetchall():
             item = dict(row)
@@ -371,8 +371,7 @@ def update_chapter_draft(
     conn = registry.open_conn(project_id)
     try:
         latest = conn.execute(
-            "SELECT id FROM draft_index WHERE chapter=?"
-            " ORDER BY revision_round DESC LIMIT 1",
+            "SELECT id FROM draft_index WHERE chapter=? ORDER BY revision_round DESC LIMIT 1",
             (chapter,),
         ).fetchone()
         if latest is None:

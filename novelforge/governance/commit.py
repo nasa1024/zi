@@ -3,6 +3,7 @@
 Replaces §11.7 original four-step with a fifth projection step.
 Design: §16.6.
 """
+
 from __future__ import annotations
 
 import json
@@ -34,8 +35,7 @@ class _FactCursor:
 def _read_fact(conn: sqlite3.Connection, fact_id: str) -> _FactCursor:
     """facts 无 revision_no 列——经 fact_revisions 派生当前修订号。"""
     f = conn.execute(
-        "SELECT id, entity_id, object, status, version, valid_from_chapter"
-        " FROM facts WHERE id=?",
+        "SELECT id, entity_id, object, status, version, valid_from_chapter FROM facts WHERE id=?",
         (fact_id,),
     ).fetchone()
     if f is None:
@@ -45,8 +45,13 @@ def _read_fact(conn: sqlite3.Connection, fact_id: str) -> _FactCursor:
         (fact_id,),
     ).fetchone()["rn"]
     return _FactCursor(
-        f["id"], f["entity_id"], f["object"], f["status"],
-        f["version"], f["valid_from_chapter"], rn,
+        f["id"],
+        f["entity_id"],
+        f["object"],
+        f["status"],
+        f["version"],
+        f["valid_from_chapter"],
+        rn,
     )
 
 
@@ -86,10 +91,19 @@ def _insert_revision(
         " source_candidate_id)"
         " VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
         (
-            rev_id, fact_id, revision_no, op, old_object, new_object, old_status,
-            new_status, valid_from_chapter, reason,
+            rev_id,
+            fact_id,
+            revision_no,
+            op,
+            old_object,
+            new_object,
+            old_status,
+            new_status,
+            valid_from_chapter,
+            reason,
             getattr(cand, "evidence_refs", None),
-            actor, policy_mode,
+            actor,
+            policy_mode,
             getattr(cand, "candidate_id", None),
         ),
     )
@@ -118,19 +132,22 @@ def _insert_fact(
         " valid_from_chapter, current_revision_id, version)"
         " VALUES(?,?,?,?,?,?,?,?,?,?,?)",
         (
-            fact_id, eid, prop.fact_type,
+            fact_id,
+            eid,
+            prop.fact_type,
             n.get("subject") or prop.entity or prop.fact_type,
             n.get("predicate") or prop.fact_type,
             _object_of(prop),
             json.dumps(n, ensure_ascii=False),
-            status, prop.valid_from_chapter, current_revision_id, version,
+            status,
+            prop.valid_from_chapter,
+            current_revision_id,
+            version,
         ),
     )
 
 
-def proposal_to_transition(
-    prop: BibleChangeProposal, fact_id: str, conn
-) -> StateTransition | None:
+def proposal_to_transition(prop: BibleChangeProposal, fact_id: str, conn) -> StateTransition | None:
     """commit 时把 fact 提案反解为投影用 StateTransition。new 须含 'facet'（或 fact_type 可映射）。"""
     n = prop.new or {}
     facet = n.get("facet") or HARD_FACET.get(prop.fact_type)
@@ -146,9 +163,7 @@ def proposal_to_transition(
     )
 
 
-def project_to_world_state(
-    fact_id: str, prop: BibleChangeProposal, conn
-) -> None:
+def project_to_world_state(fact_id: str, prop: BibleChangeProposal, conn) -> None:
     """⑤ 唯一的 *_log 写入口。纯叙事 fact 直接 no-op。"""
     t = proposal_to_transition(prop, fact_id, conn)
     if t is not None:
@@ -180,14 +195,28 @@ def _insert_promotion_log(
         " reason, actor, reverts_log_id)"
         " VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
         (
-            plog_id, candidate_id, fact_id, entity_id, decision, policy_mode, risk_tier,
-            None, chapter, conflict_summary, old_value, new_value, reason, actor, reverts_log_id,
+            plog_id,
+            candidate_id,
+            fact_id,
+            entity_id,
+            decision,
+            policy_mode,
+            risk_tier,
+            None,
+            chapter,
+            conflict_summary,
+            old_value,
+            new_value,
+            reason,
+            actor,
+            reverts_log_id,
         ),
     )
     return plog_id
 
 
 # ── 原子晋升入口（替换 §11.7）────────────────────────────────────────────────────
+
 
 def commit_canon(cand, conn: sqlite3.Connection, *, policy_mode: str, actor: str) -> str:
     """原子晋升：① fact_revisions ② facts 游标 ③ promotion_log ④ 候选→promoted ⑤ 投影 *_log。
@@ -205,12 +234,21 @@ def commit_canon(cand, conn: sqlite3.Connection, *, policy_mode: str, actor: str
         if prop.op == "add":
             fact_id = new_id("fact")
             # ② insert fact first (current_revision_id has no FK; use placeholder)
-            _insert_fact(conn, fact_id, prop, current_revision_id="pending", status="canon", version=0)
+            _insert_fact(
+                conn, fact_id, prop, current_revision_id="pending", status="canon", version=0
+            )
             rev_id = _insert_revision(  # ① fact exists now → FK satisfied
-                conn, fact_id, 1, "add",
-                new_status="canon", valid_from_chapter=prop.valid_from_chapter,
-                reason=reason, actor=actor, policy_mode=policy_mode,
-                new_object=_object_of(prop), cand=cand,
+                conn,
+                fact_id,
+                1,
+                "add",
+                new_status="canon",
+                valid_from_chapter=prop.valid_from_chapter,
+                reason=reason,
+                actor=actor,
+                policy_mode=policy_mode,
+                new_object=_object_of(prop),
+                cand=cand,
             )
             conn.execute("UPDATE facts SET current_revision_id=? WHERE id=?", (rev_id, fact_id))
             project_to_world_state(fact_id, prop, conn)  # ⑤
@@ -220,10 +258,18 @@ def commit_canon(cand, conn: sqlite3.Connection, *, policy_mode: str, actor: str
             cur = _read_fact(conn, fact_id)
             new_obj = _object_of(prop)
             rev_id = _insert_revision(
-                conn, fact_id, cur.revision_no + 1, "update",
-                old_object=cur.object, new_object=new_obj,
-                new_status="canon", valid_from_chapter=prop.valid_from_chapter,
-                reason=reason, actor=actor, policy_mode=policy_mode, cand=cand,
+                conn,
+                fact_id,
+                cur.revision_no + 1,
+                "update",
+                old_object=cur.object,
+                new_object=new_obj,
+                new_status="canon",
+                valid_from_chapter=prop.valid_from_chapter,
+                reason=reason,
+                actor=actor,
+                policy_mode=policy_mode,
+                cand=cand,
             )  # ①
             n = conn.execute(  # ② 乐观锁
                 "UPDATE facts SET current_revision_id=?, object=?, detail_json=?,"
@@ -231,9 +277,12 @@ def commit_canon(cand, conn: sqlite3.Connection, *, policy_mode: str, actor: str
                 "  updated_at=datetime('now')"
                 " WHERE id=? AND version=?",
                 (
-                    rev_id, new_obj,
+                    rev_id,
+                    new_obj,
                     json.dumps(prop.new, ensure_ascii=False),
-                    prop.valid_from_chapter, fact_id, cur.version,
+                    prop.valid_from_chapter,
+                    fact_id,
+                    cur.version,
                 ),
             ).rowcount
             if n == 0:
@@ -244,10 +293,18 @@ def commit_canon(cand, conn: sqlite3.Connection, *, policy_mode: str, actor: str
             fact_id = cand.target_fact_id
             cur = _read_fact(conn, fact_id)
             rev_id = _insert_revision(
-                conn, fact_id, cur.revision_no + 1, "deprecate",
-                old_object=cur.object, new_object=cur.object,
-                new_status="canon", valid_from_chapter=prop.valid_from_chapter,
-                reason=reason, actor=actor, policy_mode=policy_mode, cand=cand,
+                conn,
+                fact_id,
+                cur.revision_no + 1,
+                "deprecate",
+                old_object=cur.object,
+                new_object=cur.object,
+                new_status="canon",
+                valid_from_chapter=prop.valid_from_chapter,
+                reason=reason,
+                actor=actor,
+                policy_mode=policy_mode,
+                cand=cand,
             )  # ①
             conn.execute(
                 "UPDATE facts SET current_revision_id=?, valid_to_chapter=?,"
@@ -261,12 +318,19 @@ def commit_canon(cand, conn: sqlite3.Connection, *, policy_mode: str, actor: str
             old_id = cand.target_fact_id
             old = _read_fact(conn, old_id)
             _insert_revision(
-                conn, old_id, old.revision_no + 1, "retcon",
-                old_object=old.object, new_object=old.object,
-                old_status=old.status, new_status="retconned",
+                conn,
+                old_id,
+                old.revision_no + 1,
+                "retcon",
+                old_object=old.object,
+                new_object=old.object,
+                old_status=old.status,
+                new_status="retconned",
                 valid_from_chapter=prop.valid_from_chapter,
                 reason=f"retcon←{old_id}",
-                actor=actor, policy_mode=policy_mode, cand=cand,
+                actor=actor,
+                policy_mode=policy_mode,
+                cand=cand,
             )  # ① 旧 fact 留痕
             conn.execute(
                 "UPDATE facts SET status='retconned', version=version+1,"
@@ -274,13 +338,21 @@ def commit_canon(cand, conn: sqlite3.Connection, *, policy_mode: str, actor: str
                 (old_id, old.version),
             )
             fact_id = new_id("fact")
-            _insert_fact(conn, fact_id, prop, current_revision_id="pending", status="canon", version=0)
+            _insert_fact(
+                conn, fact_id, prop, current_revision_id="pending", status="canon", version=0
+            )
             rev_id = _insert_revision(
-                conn, fact_id, 1, "add",
-                new_status="canon", valid_from_chapter=prop.valid_from_chapter,
+                conn,
+                fact_id,
+                1,
+                "add",
+                new_status="canon",
+                valid_from_chapter=prop.valid_from_chapter,
                 reason=f"retcon→{old_id}",
-                actor=actor, policy_mode=policy_mode,
-                new_object=_object_of(prop), cand=cand,
+                actor=actor,
+                policy_mode=policy_mode,
+                new_object=_object_of(prop),
+                cand=cand,
             )
             conn.execute("UPDATE facts SET current_revision_id=? WHERE id=?", (rev_id, fact_id))
             entity_for_reproject = old.entity_id  # 级联：按 canon 全量重放

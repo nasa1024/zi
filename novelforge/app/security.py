@@ -3,12 +3,11 @@
 auth_middleware: Bearer / X-API-Key 头校验（NOVELFORGE_API_KEY 环境变量）
 sanitize_user_text: prompt injection 净化（去除 system/instruction/role 注入模式）
 """
+
 from __future__ import annotations
 
 import os
 import re
-from typing import Optional
-
 
 # ── Bearer / API-key 认证 ─────────────────────────────────────────────────────
 

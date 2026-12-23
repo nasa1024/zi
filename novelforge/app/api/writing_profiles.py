@@ -1,10 +1,9 @@
 """Read and append project writing-profile versions."""
+
 from __future__ import annotations
 
 from fastapi import APIRouter, HTTPException
 
-from ..deps import ProjectConn
-from ..models import WritingProfilePatchRequest
 from ...writing_profiles import (
     WritingProfileConflict,
     WritingProfileError,
@@ -12,7 +11,8 @@ from ...writing_profiles import (
     list_project_profile_history,
     update_project_writing_profile,
 )
-
+from ..deps import ProjectConn
+from ..models import WritingProfilePatchRequest
 
 router = APIRouter(tags=["writing-profile"])
 

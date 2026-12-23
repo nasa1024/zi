@@ -1,4 +1,5 @@
 """管理端点测试：backup + FTS rebuild + jieba 词典更新（Group 12）。"""
+
 from __future__ import annotations
 
 from pathlib import Path
@@ -10,8 +11,9 @@ from fastapi.testclient import TestClient
 @pytest.fixture
 def tmp_data(tmp_path, monkeypatch):
     monkeypatch.setenv("NOVELFORGE_DATA", str(tmp_path))
-    import novelforge.app.deps as deps_mod
     import novelforge.app.autopilot_manager as ap_mod
+    import novelforge.app.deps as deps_mod
+
     deps_mod._registry = None
     ap_mod._manager = None
     yield tmp_path
@@ -22,6 +24,7 @@ def tmp_data(tmp_path, monkeypatch):
 @pytest.fixture
 def client(tmp_data):
     from novelforge.app.main import app
+
     with TestClient(app) as c:
         yield c
 
@@ -34,6 +37,7 @@ def project(client):
 
 
 # ── 备份 ───────────────────────────────────────────────────────────────────────
+
 
 class TestBackup:
     def test_backup_creates_db_copy(self, client, project, tmp_data):
@@ -55,6 +59,7 @@ class TestBackup:
     def test_backup_includes_l0_files(self, client, project, tmp_data):
         """有 l0/ 文件时，备份应包含 l0/ 目录。"""
         from novelforge.db.l0 import atomic_write_l0
+
         pid = project["project_id"]
         db_path = Path(project["db_path"])
         l0_dir = db_path.parent / "l0"
@@ -93,6 +98,7 @@ class TestBackup:
 
 # ── FTS 重建 + jieba 词典 ──────────────────────────────────────────────────────
 
+
 class TestRebuildFts:
     def test_rebuild_fts_success(self, client, project):
         pid = project["project_id"]
@@ -115,18 +121,23 @@ class TestRebuildFts:
         pid = project["project_id"]
 
         # 先添加一个实体和 canon fact（通过 seed）
-        client.post(f"/v1/{pid}/seed", json={
-            "proposals": [{
-                "op": "add",
-                "fact_type": "character_trait",
-                "entity": None,
-                "new": {"subject": "陆天", "predicate": "性格", "object": "刚毅"},
-                "valid_from_chapter": 1,
-                "risk_tier": "low",
-            }],
-            "auto_approve_low_risk": True,
-            "actor": "test",
-        })
+        client.post(
+            f"/v1/{pid}/seed",
+            json={
+                "proposals": [
+                    {
+                        "op": "add",
+                        "fact_type": "character_trait",
+                        "entity": None,
+                        "new": {"subject": "陆天", "predicate": "性格", "object": "刚毅"},
+                        "valid_from_chapter": 1,
+                        "risk_tier": "low",
+                    }
+                ],
+                "auto_approve_low_risk": True,
+                "actor": "test",
+            },
+        )
 
         r = client.post(f"/v1/{pid}/admin/rebuild_fts")
         assert r.status_code == 200
@@ -141,12 +152,13 @@ class TestRebuildFts:
 
 # ── 增量词典更新 ───────────────────────────────────────────────────────────────
 
+
 class TestAddTerms:
     def test_add_terms_success(self, client, project):
         pid = project["project_id"]
-        r = client.post(f"/v1/{pid}/admin/add_terms", json={
-            "terms": ["陆天", "玄铁剑", "炼气期", "筑基期"]
-        })
+        r = client.post(
+            f"/v1/{pid}/admin/add_terms", json={"terms": ["陆天", "玄铁剑", "炼气期", "筑基期"]}
+        )
         assert r.status_code == 200
         body = r.json()
         assert body["added"] == 4

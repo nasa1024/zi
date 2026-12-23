@@ -6,6 +6,7 @@
 LLM 来源（llm_soft/craft_llm）的 finding：evidence 必须是草稿子串（空白归一后），
 否则整条丢弃——「无证据不输出」。validator/craft 确定性来源不强制 evidence。
 """
+
 from __future__ import annotations
 
 import re
@@ -31,21 +32,27 @@ def normalize_findings(raw: list, draft_text: str, source: str) -> list[dict]:
             continue
         evidence = str(item.get("evidence") or item.get("span") or "").strip()
         if source in _LLM_SOURCES and (not evidence or _norm_ws(evidence) not in draft_norm):
-            continue   # 无证据不输出
+            continue  # 无证据不输出
         severity = item.get("severity")
         if severity not in _VALID_SEVERITY:
             severity = "warn"
         scope = item.get("repair_scope")
         if scope not in _VALID_SCOPE:
             scope = "local"
-        category = str(item.get("category") or item.get("subclass")
-                       or item.get("check") or "general")
-        out.append({
-            "severity": severity, "category": category,
-            "evidence": evidence[:300], "issue": issue[:500],
-            "fix": str(item.get("fix") or "")[:200],
-            "repair_scope": scope, "source": source,
-        })
+        category = str(
+            item.get("category") or item.get("subclass") or item.get("check") or "general"
+        )
+        out.append(
+            {
+                "severity": severity,
+                "category": category,
+                "evidence": evidence[:300],
+                "issue": issue[:500],
+                "fix": str(item.get("fix") or "")[:200],
+                "repair_scope": scope,
+                "source": source,
+            }
+        )
     return out
 
 

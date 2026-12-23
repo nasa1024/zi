@@ -28,6 +28,7 @@ jobs:
           cache-dependency-glob: "uv.lock"
       - run: uv sync --frozen --all-groups
       - run: uv run ruff check novelforge tests
+      - run: uv run ruff format --check novelforge tests
       - run: uv run pytest -q
 
   frontend:

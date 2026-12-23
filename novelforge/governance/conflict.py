@@ -4,23 +4,23 @@ detect_conflict(cand, conn) -> ConflictSet
 score_evidence(cand)        -> float  [0,1]
 classify_risk(cand, config) -> "low" | "medium" | "high"
 """
+
 from __future__ import annotations
 
 import json
 from dataclasses import dataclass, field
-from typing import Optional
 
 from ..contracts import FactCandidate, canonical_fact_type
 
-
 # ── 数据结构 ──────────────────────────────────────────────────────────────────
+
 
 @dataclass
 class ConflictItem:
-    kind: str          # same_predicate_diff_value | interval_overlap | validator
-    fact_id: str       # 与哪条 canon fact 冲突
+    kind: str  # same_predicate_diff_value | interval_overlap | validator
+    fact_id: str  # 与哪条 canon fact 冲突
     detail: str
-    severity: str      # "block" | "warn"
+    severity: str  # "block" | "warn"
 
 
 @dataclass
@@ -36,6 +36,7 @@ class ConflictSet:
 
 
 # ── 冲突检测 ──────────────────────────────────────────────────────────────────
+
 
 def detect_conflict(cand: FactCandidate, conn) -> ConflictSet:
     """三类冲突检测（§11.1）。"""
@@ -63,12 +64,14 @@ def detect_conflict(cand: FactCandidate, conn) -> ConflictSet:
             (entity_id, fact_type, predicate, proposed_object),
         ).fetchall()
         for r in rows:
-            cs.items.append(ConflictItem(
-                kind="same_predicate_diff_value",
-                fact_id=r["id"],
-                detail=f"existing={r['object']!r} vs proposed={proposed_object!r}",
-                severity="block",
-            ))
+            cs.items.append(
+                ConflictItem(
+                    kind="same_predicate_diff_value",
+                    fact_id=r["id"],
+                    detail=f"existing={r['object']!r} vs proposed={proposed_object!r}",
+                    severity="block",
+                )
+            )
 
     # (b) valid 区间重叠冲突
     if entity_id and fact_type and cand_from is not None:
@@ -80,15 +83,17 @@ def detect_conflict(cand: FactCandidate, conn) -> ConflictSet:
             (entity_id, fact_type, predicate, cand_from, cand_to),
         ).fetchall()
         for r in rows:
-            cs.items.append(ConflictItem(
-                kind="interval_overlap",
-                fact_id=r["id"],
-                detail=(
-                    f"existing=[{r['valid_from_chapter']},{r['valid_to_chapter']}]"
-                    f" overlaps proposed=[{cand_from},{cand_to}]"
-                ),
-                severity="warn",
-            ))
+            cs.items.append(
+                ConflictItem(
+                    kind="interval_overlap",
+                    fact_id=r["id"],
+                    detail=(
+                        f"existing=[{r['valid_from_chapter']},{r['valid_to_chapter']}]"
+                        f" overlaps proposed=[{cand_from},{cand_to}]"
+                    ),
+                    severity="warn",
+                )
+            )
 
     # (c) 复用确定性 validators
     cs.items.extend(_run_validators(cand, prop, conn))
@@ -99,8 +104,8 @@ def detect_conflict(cand: FactCandidate, conn) -> ConflictSet:
 def _run_validators(cand: FactCandidate, prop: dict, conn) -> list[ConflictItem]:
     items: list[ConflictItem] = []
     try:
-        from ..validators.power import validate_power_monotonicity
         from ..validators.claims import extract_claims_rule
+        from ..validators.power import validate_power_monotonicity
         from ..validators.types import WorldState
 
         draft_text = (prop.get("new") or {}).get("object", "")
@@ -110,18 +115,21 @@ def _run_validators(cand: FactCandidate, prop: dict, conn) -> list[ConflictItem]
             claims = extract_claims_rule(draft_text, chapter, conn)
             world = WorldState(as_of=chapter, conn=conn)
             for issue in validate_power_monotonicity(claims, world, conn):
-                items.append(ConflictItem(
-                    kind="validator",
-                    fact_id=cand.target_fact_id or "",
-                    detail=str(issue),
-                    severity="block",
-                ))
+                items.append(
+                    ConflictItem(
+                        kind="validator",
+                        fact_id=cand.target_fact_id or "",
+                        detail=str(issue),
+                        severity="block",
+                    )
+                )
     except Exception:
         pass
     return items
 
 
 # ── 证据打分 ──────────────────────────────────────────────────────────────────
+
 
 def score_evidence(
     cand: FactCandidate,
@@ -152,8 +160,8 @@ def score_evidence(
 # ── 风险分级 ──────────────────────────────────────────────────────────────────
 
 _HIGH_TYPES = frozenset({"world_rule", "power_system", "power_rank", "numeric", "item"})
-_MED_TYPES  = frozenset({"relationship", "knowledge"})
-_LOW_TYPES  = frozenset({"style", "misc", "appearance"})
+_MED_TYPES = frozenset({"relationship", "knowledge"})
+_LOW_TYPES = frozenset({"style", "misc", "appearance"})
 
 
 def classify_risk(cand: FactCandidate, config=None) -> str:

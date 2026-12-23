@@ -1,4 +1,5 @@
 """v22/F2 "天降外挂"拦截器：五项确定性检查 + 治理端点上下文 + 端到端。全部离线。"""
+
 from __future__ import annotations
 
 import json
@@ -34,6 +35,7 @@ HOOK_TAIL = "夜色渐深，山风卷起落叶，远处传来几声钟响。" * 
 
 # ── fixtures / helpers ───────────────────────────────────────────────────────
 
+
 @pytest.fixture
 def conn():
     c = sqlite3.connect(":memory:")
@@ -53,8 +55,14 @@ def _ctx(conn, chapter, draft, *, beats=None, proposals=None, workspace=None):
     }
     ws.update(workspace or {})
     return SkillContext(
-        project_id="p", target_chapter=chapter, mode="human_gate",
-        as_of_chapter=chapter - 1, budget=None, llm=None, conn=conn, workspace=ws,
+        project_id="p",
+        target_chapter=chapter,
+        mode="human_gate",
+        as_of_chapter=chapter - 1,
+        budget=None,
+        llm=None,
+        conn=conn,
+        workspace=ws,
     )
 
 
@@ -66,7 +74,8 @@ def _draft(climax: str, *, filler_times: int = 10, tail: str = HOOK_TAIL) -> str
 def _entity(conn, eid, name, etype="character", first=None, aliases=()):
     conn.execute(
         "INSERT INTO entities(id, canonical_name, entity_type, first_appear_chapter)"
-        " VALUES(?,?,?,?)", (eid, name, etype, first),
+        " VALUES(?,?,?,?)",
+        (eid, name, etype, first),
     )
     for i, alias in enumerate(aliases):
         conn.execute(
@@ -79,8 +88,7 @@ def _gimmick(conn, gid, name, valid_from, cost=None):
     conn.execute(
         "INSERT INTO gimmick_rules(id, gimmick_name, cost_json, valid_from_chapter)"
         " VALUES(?,?,?,?)",
-        (gid, name, json.dumps(cost, ensure_ascii=False) if cost is not None else None,
-         valid_from),
+        (gid, name, json.dumps(cost, ensure_ascii=False) if cost is not None else None, valid_from),
     )
 
 
@@ -89,7 +97,8 @@ def _usage(conn, uid, gid, chapter, user="e_lin"):
         _entity(conn, user, "林凡", first=1)
     conn.execute(
         "INSERT INTO gimmick_usage_log(id, gimmick_id, user_entity_id, use_chapter)"
-        " VALUES(?,?,?,?)", (uid, gid, user, chapter),
+        " VALUES(?,?,?,?)",
+        (uid, gid, user, chapter),
     )
 
 
@@ -97,16 +106,16 @@ def _index_chapter(conn, chapter, text):
     """模拟已落袋的早前章节：draft_index + 真实分词的 drafts_fts。"""
     draft_id = f"d{chapter}"
     conn.execute(
-        "INSERT INTO draft_index(id, chapter, revision_round, file_path, sha256)"
-        " VALUES(?,?,0,?,?)", (draft_id, chapter, f"l0/{draft_id}.md", "sha"),
+        "INSERT INTO draft_index(id, chapter, revision_round, file_path, sha256) VALUES(?,?,0,?,?)",
+        (draft_id, chapter, f"l0/{draft_id}.md", "sha"),
     )
     index_draft_fts(conn, draft_id, chapter, text)
 
 
 def _volume(conn, start, end, vid="v1", no=1):
     conn.execute(
-        "INSERT INTO volumes(id, volume_no, title, start_chapter, end_chapter)"
-        " VALUES(?,?,?,?,?)", (vid, no, f"卷{no}", start, end),
+        "INSERT INTO volumes(id, volume_no, title, start_chapter, end_chapter) VALUES(?,?,?,?,?)",
+        (vid, no, f"卷{no}", start, end),
     )
 
 
@@ -123,10 +132,15 @@ def _assert_shape(issue, draft):
 
 # ── 解决章判定与高潮段 ────────────────────────────────────────────────────────
 
+
 class TestResolvingRegion:
     def test_payoff_beat_window(self):
-        beats = [{"beat_type": "setup"}, {"beat_type": "payoff_beat"},
-                 {"beat_type": "turn"}, {"beat_type": "hook"}]
+        beats = [
+            {"beat_type": "setup"},
+            {"beat_type": "payoff_beat"},
+            {"beat_type": "turn"},
+            {"beat_type": "hook"},
+        ]
         # payoff 是第 2/4 个 beat → [25%−10%, 50%+10%)。
         assert dem._resolving_regions(1000, beats, 0.4) == [(150, 600)]
         assert dem._resolving_regions(1000, PAYOFF_BEATS, 0.4) == [(400, 850)]
@@ -156,6 +170,7 @@ class TestResolvingRegion:
 
 # ── a) 新登场者解决高潮 ──────────────────────────────────────────────────────
 
+
 class TestNewcomerResolver:
     def test_first_appear_this_chapter_in_climax_warns(self, conn):
         _entity(conn, "e_lin", "林凡", first=1)
@@ -176,10 +191,26 @@ class TestNewcomerResolver:
     def test_newcomer_outside_climax_is_not_resolver(self, conn):
         _entity(conn, "e2", "玄天老祖", first=5)
         draft = CLIMAX + FILLER * 12
-        assert _checks(dem.craft_checks(_ctx(conn, 5, draft, beats=[
-            {"beat_type": "setup"}, {"beat_type": "turn"}, {"beat_type": "turn"},
-            {"beat_type": "payoff_beat"}, {"beat_type": "hook"},
-        ])), dem.CHECK_NEWCOMER) == []
+        assert (
+            _checks(
+                dem.craft_checks(
+                    _ctx(
+                        conn,
+                        5,
+                        draft,
+                        beats=[
+                            {"beat_type": "setup"},
+                            {"beat_type": "turn"},
+                            {"beat_type": "turn"},
+                            {"beat_type": "payoff_beat"},
+                            {"beat_type": "hook"},
+                        ],
+                    )
+                ),
+                dem.CHECK_NEWCOMER,
+            )
+            == []
+        )
 
     def test_alias_mention_and_setup_earlier_in_chapter(self, conn):
         _entity(conn, "e2", "玄天老祖", first=5, aliases=["老祖"])
@@ -198,8 +229,9 @@ class TestNewcomerResolver:
         _entity(conn, "e2", "玄天老祖")
         _index_chapter(conn, 1, "林凡下山。")
         _index_chapter(conn, 2, "林凡继续赶路。")
-        assert len(_checks(dem.craft_checks(_ctx(conn, 3, _draft(CLIMAX))),
-                           dem.CHECK_NEWCOMER)) == 1
+        assert (
+            len(_checks(dem.craft_checks(_ctx(conn, 3, _draft(CLIMAX))), dem.CHECK_NEWCOMER)) == 1
+        )
 
     def test_null_first_appear_unverifiable_history_is_silent(self, conn):
         """早前章节有草稿却没进 FTS：无法证明"从未提及"→ 宁漏勿误报。"""
@@ -228,20 +260,33 @@ class TestNewcomerResolver:
             " VALUES('f1','e2','character_trait','玄天老祖','身份','林家先祖','canon',0,'r1')"
         )
         _index_chapter(conn, 1, "林凡下山。")
-        assert len(_checks(dem.craft_checks(_ctx(conn, 2, _draft(CLIMAX))),
-                           dem.CHECK_NEWCOMER)) == 1
+        assert (
+            len(_checks(dem.craft_checks(_ctx(conn, 2, _draft(CLIMAX))), dem.CHECK_NEWCOMER)) == 1
+        )
 
     def test_proposal_introduced_newcomer(self, conn):
         _index_chapter(conn, 1, "林凡下山。")
         _index_chapter(conn, 2, "林凡继续赶路。")
         draft = _draft("危急关头，萧玄一剑斩落魔头首级。黑衣人四散奔逃。")
         proposals = [
-            {"op": "add", "fact_type": "event", "entity": "萧玄",
-             "new": {"subject": "萧玄", "predicate": "击杀", "object": "魔头"}},
-            {"op": "add", "fact_type": "event", "entity": "黑衣人",
-             "new": {"subject": "黑衣人", "predicate": "逃走", "object": "山林"}},
-            {"op": "add", "fact_type": "event", "entity": "林凡",
-             "new": {"subject": "林凡", "predicate": "获救", "object": "山门"}},
+            {
+                "op": "add",
+                "fact_type": "event",
+                "entity": "萧玄",
+                "new": {"subject": "萧玄", "predicate": "击杀", "object": "魔头"},
+            },
+            {
+                "op": "add",
+                "fact_type": "event",
+                "entity": "黑衣人",
+                "new": {"subject": "黑衣人", "predicate": "逃走", "object": "山林"},
+            },
+            {
+                "op": "add",
+                "fact_type": "event",
+                "entity": "林凡",
+                "new": {"subject": "林凡", "predicate": "获救", "object": "山门"},
+            },
         ]
         issues = dem.craft_checks(_ctx(conn, 3, draft, proposals=proposals))
         # 林凡早前出现过；黑衣人是无名龙套；只剩真正的新面孔萧玄。
@@ -257,19 +302,43 @@ class TestNewcomerResolver:
         climax = "危急关头，众人退入黑风谷，借灵气复苏之势，萧玄一剑击退魔头。"
         draft = _draft(climax)
         proposals = [
-            {"op": "add", "fact_type": "location", "entity": "黑风谷",
-             "new": {"subject": "黑风谷", "predicate": "位于", "object": "北境"}},
-            {"op": "add", "fact_type": "world_rule", "entity": "灵气复苏",
-             "new": {"subject": "灵气复苏", "predicate": "效果", "object": "修为暴涨"}},
-            {"op": "add", "fact_type": "style", "entity": "全书",
-             "new": {"subject": "全书", "predicate": "基调", "object": "热血"}},
-            {"op": "add", "fact_type": "numeric", "entity": "灵石",
-             "new": {"subject": "灵石", "predicate": "数量", "object": "300"}},
+            {
+                "op": "add",
+                "fact_type": "location",
+                "entity": "黑风谷",
+                "new": {"subject": "黑风谷", "predicate": "位于", "object": "北境"},
+            },
+            {
+                "op": "add",
+                "fact_type": "world_rule",
+                "entity": "灵气复苏",
+                "new": {"subject": "灵气复苏", "predicate": "效果", "object": "修为暴涨"},
+            },
+            {
+                "op": "add",
+                "fact_type": "style",
+                "entity": "全书",
+                "new": {"subject": "全书", "predicate": "基调", "object": "热血"},
+            },
+            {
+                "op": "add",
+                "fact_type": "numeric",
+                "entity": "灵石",
+                "new": {"subject": "灵石", "predicate": "数量", "object": "300"},
+            },
             # 同一批里地点也被 event 提案当主语：仍按地点处理，不报。
-            {"op": "add", "fact_type": "event", "entity": "黑风谷",
-             "new": {"subject": "黑风谷", "predicate": "发生", "object": "大战"}},
-            {"op": "add", "fact_type": "event", "entity": "萧玄",
-             "new": {"subject": "萧玄", "predicate": "击退", "object": "魔头"}},
+            {
+                "op": "add",
+                "fact_type": "event",
+                "entity": "黑风谷",
+                "new": {"subject": "黑风谷", "predicate": "发生", "object": "大战"},
+            },
+            {
+                "op": "add",
+                "fact_type": "event",
+                "entity": "萧玄",
+                "new": {"subject": "萧玄", "predicate": "击退", "object": "魔头"},
+            },
         ]
         issues = dem.craft_checks(_ctx(conn, 4, draft, proposals=proposals))
         reported = " ".join(i["detail"] for i in issues)
@@ -311,11 +380,17 @@ class TestNewcomerResolver:
         assert len(_checks(dem.craft_checks(_ctx(conn, 5, draft)), dem.CHECK_NEWCOMER)) == 3
 
     # review：本章新登场、在高潮被打脸的挑衅者曾被报成"解决者"（措辞与修复建议都反了）
-    _VILLAIN_CLIMAX = ("一个黑袍青年从天而降，自称赵无极，出手便要取林凡性命。"
-                       "林凡冷笑一声，一剑斩出，赵无极惨叫着倒飞出去，跪地求饶。")
+    _VILLAIN_CLIMAX = (
+        "一个黑袍青年从天而降，自称赵无极，出手便要取林凡性命。"
+        "林凡冷笑一声，一剑斩出，赵无极惨叫着倒飞出去，跪地求饶。"
+    )
     _VILLAIN_PROPOSALS = [
-        {"op": "add", "fact_type": "event", "entity": "赵无极",
-         "new": {"subject": "赵无极", "predicate": "挑衅", "object": "林凡"}},
+        {
+            "op": "add",
+            "fact_type": "event",
+            "entity": "赵无极",
+            "new": {"subject": "赵无极", "predicate": "挑衅", "object": "林凡"},
+        },
     ]
 
     def _history(self, conn):
@@ -329,33 +404,41 @@ class TestNewcomerResolver:
         issues = dem.craft_checks(_ctx(conn, 5, draft, proposals=self._VILLAIN_PROPOSALS))
         assert _checks(issues, dem.CHECK_NEWCOMER) == []
 
-    @pytest.mark.parametrize("climax", [
-        "危急关头，林凡一剑斩杀赵无极，魔头随之溃散。",          # 打击动词的宾语
-        "危急关头，赵无极被林凡一掌拍飞，再无还手之力。",        # 被动句
-        "危急关头，林凡一拳轰在赵无极胸口，魔头溃散。",
-    ])
+    @pytest.mark.parametrize(
+        "climax",
+        [
+            "危急关头，林凡一剑斩杀赵无极，魔头随之溃散。",  # 打击动词的宾语
+            "危急关头，赵无极被林凡一掌拍飞，再无还手之力。",  # 被动句
+            "危急关头，林凡一拳轰在赵无极胸口，魔头溃散。",
+        ],
+    )
     def test_new_villain_as_object_or_passive_is_not_a_resolver(self, conn, climax):
         _entity(conn, "e_zhao", "赵无极", first=5)
         _entity(conn, "e_lin", "林凡", first=1)
-        assert _checks(dem.craft_checks(_ctx(conn, 5, _draft(climax))),
-                       dem.CHECK_NEWCOMER) == []
+        assert _checks(dem.craft_checks(_ctx(conn, 5, _draft(climax))), dem.CHECK_NEWCOMER) == []
 
     def test_new_ally_who_defeats_the_villain_is_still_a_resolver(self, conn):
         self._history(conn)
         _entity(conn, "e_xue", "血魔老祖", first=2)
         climax = "危急关头，一道剑光落下，赵无极一剑斩出，血魔老祖惨叫着倒飞出去。"
-        proposals = [{"op": "add", "fact_type": "event", "entity": "赵无极",
-                      "new": {"subject": "赵无极", "predicate": "击退", "object": "血魔老祖"}}]
-        [issue] = _checks(dem.craft_checks(_ctx(conn, 5, _draft(climax), proposals=proposals)),
-                          dem.CHECK_NEWCOMER)
+        proposals = [
+            {
+                "op": "add",
+                "fact_type": "event",
+                "entity": "赵无极",
+                "new": {"subject": "赵无极", "predicate": "击退", "object": "血魔老祖"},
+            }
+        ]
+        [issue] = _checks(
+            dem.craft_checks(_ctx(conn, 5, _draft(climax), proposals=proposals)), dem.CHECK_NEWCOMER
+        )
         assert "「赵无极」" in issue["detail"]
 
     def test_new_onlooker_who_only_reacts_is_not_a_resolver(self, conn):
         _entity(conn, "e_lin", "林凡", first=1)
         _entity(conn, "e_wang", "王长老", first=5)
         climax = "林凡一剑击退魔头。王长老目瞪口呆，半晌说不出话。"
-        assert _checks(dem.craft_checks(_ctx(conn, 5, _draft(climax))),
-                       dem.CHECK_NEWCOMER) == []
+        assert _checks(dem.craft_checks(_ctx(conn, 5, _draft(climax))), dem.CHECK_NEWCOMER) == []
 
     def test_defeated_newcomer_late_in_volume_gets_the_softer_late_wording(self, conn):
         _volume(conn, 1, 20)
@@ -372,18 +455,33 @@ class TestNewcomerResolver:
         _entity(conn, "e_dorn", "Dorn", first=3)
         filler = "Kael crossed the bridge and counted the lanterns. " * 8
         tail = "Somewhere below, the river kept its slow count of the hours. " * 2
-        for climax in ("Kael's blade flashed, and Dorn was thrown into the mud. ",
-                       "Kael struck down Dorn with a single blow. ",
-                       "Dorn screamed and fell to his knees before Kael. "):
-            assert _checks(dem.craft_checks(_ctx(conn, 3, filler + climax + tail, workspace=ws)),
-                           dem.CHECK_NEWCOMER) == [], climax
+        for climax in (
+            "Kael's blade flashed, and Dorn was thrown into the mud. ",
+            "Kael struck down Dorn with a single blow. ",
+            "Dorn screamed and fell to his knees before Kael. ",
+        ):
+            assert (
+                _checks(
+                    dem.craft_checks(_ctx(conn, 3, filler + climax + tail, workspace=ws)),
+                    dem.CHECK_NEWCOMER,
+                )
+                == []
+            ), climax
         # 对照：新人出手解决 → 照报
         rescue = "Then Dorn stepped out of the fog and broke the siege. "
-        assert len(_checks(dem.craft_checks(_ctx(conn, 3, filler + rescue + tail, workspace=ws)),
-                           dem.CHECK_NEWCOMER)) == 1
+        assert (
+            len(
+                _checks(
+                    dem.craft_checks(_ctx(conn, 3, filler + rescue + tail, workspace=ws)),
+                    dem.CHECK_NEWCOMER,
+                )
+            )
+            == 1
+        )
 
 
 # ── b) 未经展示的能力 ────────────────────────────────────────────────────────
+
 
 class TestUndemonstratedAbility:
     def test_ability_defined_this_chapter_warns(self, conn):
@@ -396,8 +494,10 @@ class TestUndemonstratedAbility:
     def test_old_rule_without_usage_or_mention_warns(self, conn):
         _gimmick(conn, "g1", "血遁术", 0)
         _index_chapter(conn, 1, "林凡下山。")
-        [issue] = _checks(dem.craft_checks(_ctx(conn, 2, _draft("林凡施展血遁术，逃出生天。"))),
-                          dem.CHECK_UNDEMONSTRATED)
+        [issue] = _checks(
+            dem.craft_checks(_ctx(conn, 2, _draft("林凡施展血遁术，逃出生天。"))),
+            dem.CHECK_UNDEMONSTRATED,
+        )
         assert "此前从未展示或使用过" in issue["detail"]
 
     def test_prior_usage_log_counts_as_demonstrated(self, conn):
@@ -413,10 +513,15 @@ class TestUndemonstratedAbility:
 
     def test_negated_use_in_climax_is_silent(self, conn):
         _gimmick(conn, "g1", "血遁术", 5)
-        for climax in ("他想起血遁术的传说，却终究没敢动用。", "林凡没有动用血遁术，咬牙硬扛。",
-                       "林凡不敢施展血遁术，转身迎敌。"):
-            assert _checks(dem.craft_checks(_ctx(conn, 5, _draft(climax))),
-                           dem.CHECK_UNDEMONSTRATED) == [], climax
+        for climax in (
+            "他想起血遁术的传说，却终究没敢动用。",
+            "林凡没有动用血遁术，咬牙硬扛。",
+            "林凡不敢施展血遁术，转身迎敌。",
+        ):
+            assert (
+                _checks(dem.craft_checks(_ctx(conn, 5, _draft(climax))), dem.CHECK_UNDEMONSTRATED)
+                == []
+            ), climax
 
     def test_mention_only_in_climax_uses_softer_wording(self, conn):
         _gimmick(conn, "g1", "血遁术", 5)
@@ -430,12 +535,19 @@ class TestUndemonstratedAbility:
 
     def test_use_proposal_evidence_in_climax_counts_as_use(self, conn):
         _gimmick(conn, "g1", "血遁术", 5)
-        proposals = [{"op": "add", "fact_type": "power_system", "entity": "林凡",
-                      "new": {"facet": "gimmick_use", "gimmick_name": "血遁术"},
-                      "evidence_refs": [{"quote": "一道血光遁出千里"}]}]
+        proposals = [
+            {
+                "op": "add",
+                "fact_type": "power_system",
+                "entity": "林凡",
+                "new": {"facet": "gimmick_use", "gimmick_name": "血遁术"},
+                "evidence_refs": [{"quote": "一道血光遁出千里"}],
+            }
+        ]
         draft = _draft("林凡掐诀，一道血光遁出千里。")
-        [issue] = _checks(dem.craft_checks(_ctx(conn, 5, draft, proposals=proposals)),
-                          dem.CHECK_UNDEMONSTRATED)
+        [issue] = _checks(
+            dem.craft_checks(_ctx(conn, 5, draft, proposals=proposals)), dem.CHECK_UNDEMONSTRATED
+        )
         assert "被用来解决问题" in issue["detail"]
         assert issue["span"] == "林凡掐诀，一道血光遁出千里。"
 
@@ -443,16 +555,25 @@ class TestUndemonstratedAbility:
         conn.execute(
             "INSERT INTO facts(id, fact_type, subject, predicate, object, detail_json, status,"
             " valid_from_chapter, current_revision_id) VALUES(?,?,?,?,?,?,'canon',?,?)",
-            (fid, "power_system", subject, "金手指", obj,
-             json.dumps(detail, ensure_ascii=False), chapter, f"r_{fid}"),
+            (
+                fid,
+                "power_system",
+                subject,
+                "金手指",
+                obj,
+                json.dumps(detail, ensure_ascii=False),
+                chapter,
+                f"r_{fid}",
+            ),
         )
 
     def test_defining_rule_fact_alone_is_not_a_demonstration(self, conn):
         # 定义 fact 由 gimmick_rules.fact_id 指向（detail 不带 facet）；另一条 facet=gimmick_rule
         # 的旧定义也不算展示。两条都排除后仍应报"此前从未展示或使用过"。
         self._canon_fact(conn, "f_def", "林凡", "血遁术", 2, {"gimmick_name": "血遁术"})
-        self._canon_fact(conn, "f_old", "林凡", "血遁术", 2,
-                         {"facet": "gimmick_rule", "gimmick_name": "血遁术"})
+        self._canon_fact(
+            conn, "f_old", "林凡", "血遁术", 2, {"facet": "gimmick_rule", "gimmick_name": "血遁术"}
+        )
         conn.execute(
             "INSERT INTO gimmick_rules(id, gimmick_name, valid_from_chapter, fact_id,"
             " source_fact_id) VALUES('g1', '血遁术', 2, 'f_def', 'f_def')"
@@ -473,16 +594,23 @@ class TestUndemonstratedAbility:
         ):
             conn.execute("DELETE FROM facts")
             self._canon_fact(conn, fid, subject, obj, 3, detail)
-            assert _checks(dem.craft_checks(_ctx(conn, 5, draft)),
-                           dem.CHECK_UNDEMONSTRATED) == [], fid
+            assert (
+                _checks(dem.craft_checks(_ctx(conn, 5, draft)), dem.CHECK_UNDEMONSTRATED) == []
+            ), fid
         # 本章（N）及以后的 canon fact 不算"此前"。
         conn.execute("DELETE FROM facts")
         self._canon_fact(conn, "f_now", "林凡", "血遁术", 5, {"facet": "gimmick_use"})
         assert _checks(dem.craft_checks(_ctx(conn, 5, draft)), dem.CHECK_UNDEMONSTRATED)
 
     def test_rule_proposal_without_db_still_warns(self):
-        proposals = [{"op": "add", "fact_type": "power_system", "entity": "林凡",
-                      "new": {"facet": "gimmick_rule", "gimmick_name": "逆天改命"}}]
+        proposals = [
+            {
+                "op": "add",
+                "fact_type": "power_system",
+                "entity": "林凡",
+                "new": {"facet": "gimmick_rule", "gimmick_name": "逆天改命"},
+            }
+        ]
         draft = _draft("林凡祭出逆天改命，扭转乾坤。")
         ctx = _ctx(None, 5, draft, proposals=proposals)
         [issue] = _checks(dem.craft_checks(ctx), dem.CHECK_UNDEMONSTRATED)
@@ -507,6 +635,7 @@ class TestUndemonstratedAbility:
 
 # ── c) 代价未付 ──────────────────────────────────────────────────────────────
 
+
 class TestUnpaidCost:
     def test_cost_not_paid_in_text_warns(self, conn):
         _gimmick(conn, "g1", "血遁术", 0, cost={"寿元": 10})
@@ -525,28 +654,44 @@ class TestUnpaidCost:
 
     def test_paid_cost_proposal_is_paid(self, conn):
         _gimmick(conn, "g1", "血遁术", 0, cost={"寿元": 10})
-        proposals = [{"op": "add", "fact_type": "power_system", "entity": "林凡",
-                      "new": {"facet": "gimmick_use", "gimmick_name": "血遁术",
-                              "paid_cost_json": {"寿元": 10}}}]
+        proposals = [
+            {
+                "op": "add",
+                "fact_type": "power_system",
+                "entity": "林凡",
+                "new": {
+                    "facet": "gimmick_use",
+                    "gimmick_name": "血遁术",
+                    "paid_cost_json": {"寿元": 10},
+                },
+            }
+        ]
         draft = "林凡施展血遁术，逃出生天。"
-        assert dem.craft_checks(_ctx(conn, 1, draft, beats=PLAIN_BEATS,
-                                     proposals=proposals)) == []
+        assert dem.craft_checks(_ctx(conn, 1, draft, beats=PLAIN_BEATS, proposals=proposals)) == []
 
     def test_use_proposal_without_paid_cost_warns(self, conn):
         _gimmick(conn, "g1", "血遁术", 0, cost={"type": "精血", "amount": "三成"})
-        proposals = [{"op": "add", "fact_type": "power_system", "entity": "林凡",
-                      "new": {"facet": "gimmick_use", "gimmick_name": "血遁术"},
-                      "evidence_refs": [{"quote": "一道血光遁出千里"}]}]
+        proposals = [
+            {
+                "op": "add",
+                "fact_type": "power_system",
+                "entity": "林凡",
+                "new": {"facet": "gimmick_use", "gimmick_name": "血遁术"},
+                "evidence_refs": [{"quote": "一道血光遁出千里"}],
+            }
+        ]
         draft = "林凡掐诀，一道血光遁出千里。"
-        [issue] = dem.craft_checks(_ctx(conn, 1, draft, beats=PLAIN_BEATS,
-                                        proposals=proposals))
+        [issue] = dem.craft_checks(_ctx(conn, 1, draft, beats=PLAIN_BEATS, proposals=proposals))
         assert "（精血）" in issue["detail"]
         assert issue["span"] == draft
 
     def test_mention_without_use_is_silent(self, conn):
         _gimmick(conn, "g1", "血遁术", 0, cost={"寿元": 10})
-        for draft in ("林凡想起血遁术的传说。", "林凡没有动用血遁术，咬牙硬扛。",
-                      "林凡想起血遁术，转身催动青冥剑。"):
+        for draft in (
+            "林凡想起血遁术的传说。",
+            "林凡没有动用血遁术，咬牙硬扛。",
+            "林凡想起血遁术，转身催动青冥剑。",
+        ):
             assert dem.craft_checks(_ctx(conn, 1, draft, beats=PLAIN_BEATS)) == []
 
     def test_double_negation_is_a_use(self, conn):
@@ -567,23 +712,32 @@ class TestUnpaidCost:
         assert dem._cost_keywords({"type": "精血", "amount": "三成"}) == ["精血"]
         assert dem._cost_keywords(["a memory", "ten years of lifespan"]) == ["memory", "lifespan"]
 
-    @pytest.mark.parametrize("cost,core", [
-        # review：只剥固定动词前缀/结果后缀，名词核心抽不出来 → 换个说法兑现也报"代价未付"
-        ("精神力消耗", "精神力"), ("短暂虚弱", "虚弱"), ("折寿十年", "寿"),
-        ("每次使用后虚弱三日", "虚弱"), ("内力消耗", "内力"),
-    ])
+    @pytest.mark.parametrize(
+        "cost,core",
+        [
+            # review：只剥固定动词前缀/结果后缀，名词核心抽不出来 → 换个说法兑现也报"代价未付"
+            ("精神力消耗", "精神力"),
+            ("短暂虚弱", "虚弱"),
+            ("折寿十年", "寿"),
+            ("每次使用后虚弱三日", "虚弱"),
+            ("内力消耗", "内力"),
+        ],
+    )
     def test_cost_keyword_noun_core(self, cost, core):
         assert core in dem._cost_keywords(cost)
 
     def test_quantity_lead_in_does_not_leave_garbage(self):
         assert dem._cost_keywords("三日内无法动用灵力") == ["灵力"]
 
-    @pytest.mark.parametrize("cost,paid", [
-        ("精神力消耗", "他只觉精神力大量消耗，头痛欲裂。"),
-        ("折寿十年", "他鬓角霜白，生生折了十年寿。"),
-        ("短暂虚弱", "落地后他虚弱得几乎站不稳。"),
-        ("三日内无法动用灵力", "此后三日，他体内灵力枯竭，连火球都搓不出来。"),
-    ])
+    @pytest.mark.parametrize(
+        "cost,paid",
+        [
+            ("精神力消耗", "他只觉精神力大量消耗，头痛欲裂。"),
+            ("折寿十年", "他鬓角霜白，生生折了十年寿。"),
+            ("短暂虚弱", "落地后他虚弱得几乎站不稳。"),
+            ("三日内无法动用灵力", "此后三日，他体内灵力枯竭，连火球都搓不出来。"),
+        ],
+    )
     def test_paraphrased_cost_in_prose_counts_as_paid(self, conn, cost, paid):
         _gimmick(conn, "g1", "血遁术", 0, cost=cost)
         draft = "林凡催动血遁术，遁出百里。" + paid
@@ -592,14 +746,20 @@ class TestUnpaidCost:
         [issue] = dem.craft_checks(_ctx(conn, 1, "林凡催动血遁术，遁出百里。", beats=PLAIN_BEATS))
         assert issue["check"] == dem.CHECK_UNPAID_COST
 
-    @pytest.mark.parametrize("draft", [
-        "此刻他已无法再施展血遁术。", "他从不轻易使用血遁术。", "林凡不再动用血遁术。",
-    ])
+    @pytest.mark.parametrize(
+        "draft",
+        [
+            "此刻他已无法再施展血遁术。",
+            "他从不轻易使用血遁术。",
+            "林凡不再动用血遁术。",
+        ],
+    )
     def test_negator_with_adverb_is_not_a_use(self, conn, draft):
         _gimmick(conn, "g1", "血遁术", 0, cost={"寿元": 10})
         assert dem.craft_checks(_ctx(conn, 1, draft, beats=PLAIN_BEATS)) == []
-        assert not dem._sentence_uses(draft, draft.index("血遁术"),
-                                      draft.index("血遁术") + 3, False)
+        assert not dem._sentence_uses(
+            draft, draft.index("血遁术"), draft.index("血遁术") + 3, False
+        )
 
     def test_double_negation_with_adverb_is_still_a_use(self):
         draft = "林凡不得不再次施展血遁术。"
@@ -607,6 +767,7 @@ class TestUnpaidCost:
 
 
 # ── d) 卷末新人/新设定 ───────────────────────────────────────────────────────
+
 
 class TestLateNewcomer:
     def test_late_volume_newcomer_warns(self, conn):
@@ -616,7 +777,10 @@ class TestLateNewcomer:
         [issue] = dem.craft_checks(_ctx(conn, 18, draft, beats=PLAIN_BEATS))
         _assert_shape(issue, draft)
         assert issue["check"] == dem.CHECK_LATE_NEWCOMER
-        assert issue["detail"] == "卷末 25% 不宜引入新人物/新设定：「苏晴」在本章（卷进度 89%）才首次出现。"
+        assert (
+            issue["detail"]
+            == "卷末 25% 不宜引入新人物/新设定：「苏晴」在本章（卷进度 89%）才首次出现。"
+        )
 
     def test_mid_volume_newcomer_is_fine(self, conn):
         _volume(conn, 1, 20)
@@ -661,13 +825,15 @@ class TestLateNewcomer:
     def test_new_gimmick_late_in_volume(self, conn):
         _volume(conn, 1, 20)
         _gimmick(conn, "g1", "天眼通", 19)
-        issues = dem.craft_checks(_ctx(conn, 19, "林凡睁开天眼通，看穿迷雾。" + FILLER,
-                                       beats=PLAIN_BEATS))
+        issues = dem.craft_checks(
+            _ctx(conn, 19, "林凡睁开天眼通，看穿迷雾。" + FILLER, beats=PLAIN_BEATS)
+        )
         assert [i["check"] for i in issues] == [dem.CHECK_LATE_NEWCOMER]
         assert "「天眼通」" in issues[0]["detail"]
 
     def test_volume_progress_matches_orchestrator(self, conn):
         from novelforge.control_plane.orchestrator import _volume_progress
+
         _volume(conn, 1, 20)
         _volume(conn, 21, None, vid="v2", no=2)
         for chapter in (1, 10, 15, 20):
@@ -678,6 +844,7 @@ class TestLateNewcomer:
 
 
 # ── e) 先扩展再新增 ──────────────────────────────────────────────────────────
+
 
 class TestNewAbilityRatio:
     def _seed(self, conn):
@@ -702,14 +869,22 @@ class TestNewAbilityRatio:
         for i, chapter in enumerate((2, 4, 7)):
             _usage(conn, f"u{i}", "g_old", chapter)
         draft = "林凡默运九转玄功，周身金光流转。" + FILLER * 3
-        assert _checks(dem.craft_checks(_ctx(conn, 10, draft, beats=PLAIN_BEATS)),
-                       dem.CHECK_ABILITY_RATIO) == []
+        assert (
+            _checks(
+                dem.craft_checks(_ctx(conn, 10, draft, beats=PLAIN_BEATS)), dem.CHECK_ABILITY_RATIO
+            )
+            == []
+        )
 
     def test_chapter_without_new_ability_is_silent(self, conn):
         self._seed(conn)
         draft = "林凡施展血遁术，逃出生天。" + FILLER * 3
-        assert _checks(dem.craft_checks(_ctx(conn, 11, draft, beats=PLAIN_BEATS)),
-                       dem.CHECK_ABILITY_RATIO) == []
+        assert (
+            _checks(
+                dem.craft_checks(_ctx(conn, 11, draft, beats=PLAIN_BEATS)), dem.CHECK_ABILITY_RATIO
+            )
+            == []
+        )
 
     def test_opening_chapter_is_exempt(self, conn):
         _volume(conn, 1, 30)
@@ -720,12 +895,18 @@ class TestNewAbilityRatio:
 
     def test_threshold_is_configurable(self, conn):
         self._seed(conn)
-        ctx = _ctx(conn, 10, "林凡默运九转玄功。" + FILLER * 3, beats=PLAIN_BEATS,
-                   workspace={"cfg": PlausibilityConfig(new_ability_ratio_warn=5.0)})
+        ctx = _ctx(
+            conn,
+            10,
+            "林凡默运九转玄功。" + FILLER * 3,
+            beats=PLAIN_BEATS,
+            workspace={"cfg": PlausibilityConfig(new_ability_ratio_warn=5.0)},
+        )
         assert _checks(dem.craft_checks(ctx), dem.CHECK_ABILITY_RATIO) == []
 
 
 # ── 英文项目 ────────────────────────────────────────────────────────────────
+
 
 class TestEnglish:
     def _en(self, conn):
@@ -767,8 +948,9 @@ class TestEnglish:
         _gimmick(conn, "g1", "Starfall", 5)
         filler = "The harbor bells rang through the cold morning. " * 6
         draft = filler + "The sky split as Starfall answered the call. " + filler[:120]
-        [issue] = _checks(dem.craft_checks(_ctx(conn, 5, draft, workspace=ws)),
-                          dem.CHECK_UNDEMONSTRATED)
+        [issue] = _checks(
+            dem.craft_checks(_ctx(conn, 5, draft, workspace=ws)), dem.CHECK_UNDEMONSTRATED
+        )
         assert issue["detail"].startswith(
             "Ability appears in the climax without setup: Starfall is first established"
         )
@@ -779,14 +961,17 @@ class TestEnglish:
         _volume(conn, 1, 10)
         _gimmick(conn, "g1", "Starfall", 9)
         _entity(conn, "e5", "Captain Ilse", first=9)
-        draft = ("Captain Ilse arrived with the northern fleet. "
-                 + "The harbor bells rang through the cold morning. " * 4
-                 + "The sky split as Starfall answered the call. "
-                 + "Smoke drifted over the empty quay until dusk. " * 2)
+        draft = (
+            "Captain Ilse arrived with the northern fleet. "
+            + "The harbor bells rang through the cold morning. " * 4
+            + "The sky split as Starfall answered the call. "
+            + "Smoke drifted over the empty quay until dusk. " * 2
+        )
         ws["cfg"] = PlausibilityConfig(soft_magic=True)
         issues = dem.craft_checks(_ctx(conn, 9, draft, workspace=ws))
         assert sorted(i["check"] for i in issues) == [
-            dem.CHECK_LATE_NEWCOMER, dem.CHECK_UNDEMONSTRATED,
+            dem.CHECK_LATE_NEWCOMER,
+            dem.CHECK_UNDEMONSTRATED,
         ]
         soft = _checks(issues, dem.CHECK_UNDEMONSTRATED)[0]
         assert soft["detail"].startswith("Note: Starfall is first established in this chapter")
@@ -798,10 +983,12 @@ class TestEnglish:
 
 # ── 健壮性：治理端点上下文 / 旧库 / 新项目 / 开关 ──────────────────────────────
 
+
 class TestRobustness:
     def test_governance_style_ctx_reads_contract_from_db(self, conn):
         """治理端点只给 draft/beats/proposals：契约（must_resolve）按章号从库里读。"""
         from novelforge.skills.craft_check_skill import CraftCheckSkill
+
         _entity(conn, "e2", "玄天老祖", first=5)
         conn.execute(
             "INSERT INTO chapter_cards(id, chapter, title, must_resolve_json)"
@@ -809,17 +996,32 @@ class TestRobustness:
         )
         draft = _draft(CLIMAX)
         ws = {"draft_text": draft, "beats": PLAIN_BEATS, "proposals": []}
-        ctx = SkillContext(project_id="p", target_chapter=5, mode="human_gate",
-                           as_of_chapter=4, budget=None, llm=None, conn=conn, workspace=ws)
+        ctx = SkillContext(
+            project_id="p",
+            target_chapter=5,
+            mode="human_gate",
+            as_of_chapter=4,
+            budget=None,
+            llm=None,
+            conn=conn,
+            workspace=ws,
+        )
         CraftCheckSkill().run(ctx)
         issues = _checks(ws["craft_issues"], dem.CHECK_NEWCOMER)
         assert len(issues) == 1
         assert issues[0]["severity"] == "warn" and issues[0]["source"] == "craft"
 
     def test_missing_keys_and_no_conn(self):
-        ctx = SkillContext(project_id="p", target_chapter=3, mode="human_gate",
-                           as_of_chapter=2, budget=None, llm=None, conn=None,
-                           workspace={"draft_text": _draft(CLIMAX)})
+        ctx = SkillContext(
+            project_id="p",
+            target_chapter=3,
+            mode="human_gate",
+            as_of_chapter=2,
+            budget=None,
+            llm=None,
+            conn=None,
+            workspace={"draft_text": _draft(CLIMAX)},
+        )
         assert dem.craft_checks(ctx) == []
         ctx.workspace = {}
         assert dem.craft_checks(ctx) == []
@@ -833,8 +1035,14 @@ class TestRobustness:
             bare.close()
 
     def test_fresh_project_with_proposals_is_silent(self, conn):
-        proposals = [{"op": "add", "fact_type": "event", "entity": "萧玄",
-                      "new": {"subject": "萧玄", "predicate": "击杀", "object": "魔头"}}]
+        proposals = [
+            {
+                "op": "add",
+                "fact_type": "event",
+                "entity": "萧玄",
+                "new": {"subject": "萧玄", "predicate": "击杀", "object": "魔头"},
+            }
+        ]
         draft = _draft("危急关头，萧玄一剑斩落魔头首级。")
         for chapter in (1, 4):
             assert dem.craft_checks(_ctx(conn, chapter, draft, proposals=proposals)) == []
@@ -842,6 +1050,7 @@ class TestRobustness:
     def test_bigram_fallback_index_cannot_prove_absence(self, conn, monkeypatch):
         """回退分词的 FTS 去空格后搜不到 3 字以上的名字：判"无法判断"，不判"新"。"""
         import novelforge.tokenizer as tokenizer_mod
+
         _entity(conn, "e2", "玄天老祖")
         _entity(conn, "e3", "萧玄")
         _index_chapter(conn, 1, "林凡下山。")
@@ -854,7 +1063,7 @@ class TestRobustness:
 
         assert reported() == ["玄天老祖", "萧玄"]
         monkeypatch.setattr(tokenizer_mod, "_HAS_JIEBA", False)
-        assert reported() == ["萧玄"]            # 2 字名仍可由 bigram 判定
+        assert reported() == ["萧玄"]  # 2 字名仍可由 bigram 判定
         monkeypatch.setattr(tokenizer_mod, "_HAS_JIEBA", True)
         set_meta(conn, "tokenizer_version", "zh-CN:fallback-bigram-1+dict:000000000000")
         assert reported() == ["萧玄"]
@@ -876,6 +1085,7 @@ class TestRobustness:
 
 # ── 端到端：generate_chapter → outcome.issues（warn，不触发 revise）────────────
 
+
 @pytest.fixture
 def tmp_data(tmp_path, monkeypatch):
     monkeypatch.setenv("NOVELFORGE_DATA", str(tmp_path))
@@ -894,6 +1104,7 @@ def tmp_data(tmp_path, monkeypatch):
 @pytest.fixture
 def client(tmp_data):
     from novelforge.app.main import app
+
     with TestClient(app) as c:
         yield c
 
@@ -932,8 +1143,7 @@ def _generate_chapter_5(project, configure=None):
         return "[]"
 
     fake = FakeProvider(factory=factory)
-    gw = LLMGateway(fake, BudgetLedger(max_tokens=10_000_000, max_usd=100.0,
-                                       max_revise_rounds=100))
+    gw = LLMGateway(fake, BudgetLedger(max_tokens=10_000_000, max_usd=100.0, max_revise_rounds=100))
     reg = SkillRegistry()
     register_default_skills(reg)
     cfg = NovelForgeConfig(project_id=project)
@@ -963,20 +1173,21 @@ def test_generate_chapter_reports_deus_ex_machina_as_warn(project):
     assert found[0]["evidence"] == CLIMAX
     assert not [i for i in outcome.issues if i.get("severity") == "block"]
     revise_calls = [
-        c for c in fake.calls
-        if any(m in str(c["messages"][-1].content) for m in _REVISE_MARKERS)
+        c for c in fake.calls if any(m in str(c["messages"][-1].content) for m in _REVISE_MARKERS)
     ]
     assert revise_calls == []
 
 
 def test_generate_chapter_honours_plausibility_config(project):
     """orchestrator 写入的 workspace["cfg"] 把 cfg.plausibility 送到检查里。"""
+
     def disable(cfg):
         cfg.plausibility.enabled = False
 
     outcome, _ = _generate_chapter_5(project, disable)
-    assert not [i for i in outcome.issues
-                if str(i.get("category", "")).startswith("craft.deus_ex_machina.")]
+    assert not [
+        i for i in outcome.issues if str(i.get("category", "")).startswith("craft.deus_ex_machina.")
+    ]
 
 
 def test_governance_check_craft_endpoint(client, project):
@@ -993,9 +1204,14 @@ def test_governance_check_craft_endpoint(client, project):
         conn.commit()
     finally:
         conn.close()
-    resp = client.post(f"/v1/{project}/check/craft", json={
-        "draft_text": _draft(CLIMAX), "chapter_no": 5, "beats": PLAIN_BEATS,
-    })
+    resp = client.post(
+        f"/v1/{project}/check/craft",
+        json={
+            "draft_text": _draft(CLIMAX),
+            "chapter_no": 5,
+            "beats": PLAIN_BEATS,
+        },
+    )
     assert resp.status_code == 200, resp.text
     body = resp.json()
     assert body["ok"] is True

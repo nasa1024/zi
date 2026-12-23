@@ -4,24 +4,29 @@ POST /{project_id}/cold_start
   从已有章节正文中用 LLM 抽取 BibleChangeProposal，
   全部写入 fact_candidates（staging），永不自动 canon，由人工审核后再 promote。
 """
+
 from __future__ import annotations
 
-import json
 import hashlib
+import json
 
 from fastapi import APIRouter, Depends, HTTPException
 
-from ..deps import ProjectRegistry, get_registry
 from ...control_plane.llm.runtime import resolve_provider_env
+from ..deps import ProjectRegistry, get_registry
 from ..models import (
-    ColdStartImportRequest, ColdStartJobInfo, ColdStartRequest,
-    ColdStartResponse, ColdStartSplitPreview,
+    ColdStartImportRequest,
+    ColdStartJobInfo,
+    ColdStartRequest,
+    ColdStartResponse,
+    ColdStartSplitPreview,
 )
 
 router = APIRouter(tags=["cold_start"])
 
 
 # ── 批量导入（POST-v15 P1#4）──────────────────────────────────────────────────
+
 
 @router.post("/{project_id}/cold_start/import", status_code=202)
 def cold_start_import(
@@ -42,8 +47,10 @@ def cold_start_import(
     if req.full_text:
         chapters = split_manuscript(req.full_text)
     elif req.chapters:
-        chapters = [{"chapter_no": c.chapter_no, "title": f"第 {c.chapter_no} 章",
-                     "text": c.text} for c in req.chapters]
+        chapters = [
+            {"chapter_no": c.chapter_no, "title": f"第 {c.chapter_no} 章", "text": c.text}
+            for c in req.chapters
+        ]
     else:
         raise HTTPException(422, "full_text 与 chapters 必须提供其一")
     if not chapters:
@@ -52,14 +59,18 @@ def cold_start_import(
     if req.dry_run:
         return ColdStartSplitPreview(
             chapters_total=len(chapters),
-            chapters=[{"chapter_no": c["chapter_no"], "title": c["title"],
-                       "chars": len(c["text"])} for c in chapters],
+            chapters=[
+                {"chapter_no": c["chapter_no"], "title": c["title"], "chars": len(c["text"])}
+                for c in chapters
+            ],
         )
 
     mgr = get_cold_start_manager()
     _, api_key = resolve_provider_env()
     job = mgr.start(
-        project_id, chapters, registry,
+        project_id,
+        chapters,
+        registry,
         auto_promote_low_risk=req.auto_promote_low_risk,
         max_concurrency=req.max_concurrency,
         api_key=api_key,
@@ -108,9 +119,9 @@ def cold_start(
     conn = registry.open_conn(project_id)
     try:
         from ...config import NovelForgeConfig
-        from ...control_plane.skill_base import SkillContext
         from ...control_plane.budget import BudgetLedger
         from ...control_plane.llm.runtime import apply_provider_env, build_configured_gateway
+        from ...control_plane.skill_base import SkillContext
         from ...skills.cold_extract_skill import ColdExtractSkill
 
         cfg = NovelForgeConfig(project_id=project_id, db_path="")
@@ -139,12 +150,10 @@ def cold_start(
                 conn=conn,
                 workspace=ws,
             )
-            result = skill.run(ctx)
+            skill.run(ctx)
             proposals: list[dict] = ws.get("proposals", [])
 
-            source_hash = hashlib.sha256(
-                chapter_item.text.encode("utf-8")
-            ).hexdigest()
+            source_hash = hashlib.sha256(chapter_item.text.encode("utf-8")).hexdigest()
             latest = conn.execute(
                 "SELECT id, sha256 FROM draft_index WHERE chapter=?"
                 " ORDER BY revision_round DESC LIMIT 1",
@@ -167,9 +176,10 @@ def cold_start(
                 raise HTTPException(500, f"第 {chapter_item.chapter_no} 章 L0 落盘失败")
 
             # 每章保留一条可回读的冷启动来源原子；ID 对同一 draft 稳定，重复请求幂等。
-            atom_id = "atom_" + hashlib.sha256(
-                f"{draft_id}:cold_start_source".encode("utf-8")
-            ).hexdigest()[:26]
+            atom_id = (
+                "atom_"
+                + hashlib.sha256(f"{draft_id}:cold_start_source".encode("utf-8")).hexdigest()[:26]
+            )
             conn.execute(
                 "INSERT INTO l1_atoms("
                 " id, chapter, draft_id, atom_text, anchor, extracted_by, atom_type, payload_json,"
@@ -178,11 +188,19 @@ def cold_start(
                 " ON CONFLICT(id) DO UPDATE SET status='active', anchor=excluded.anchor,"
                 " source_line_start=excluded.source_line_start,"
                 " source_line_end=excluded.source_line_end",
-                (atom_id, chapter_item.chapter_no, draft_id,
-                 chapter_item.text[:500], chapter_item.text[:500],
-                 "cold_extract", "cold_start_source",
-                 json.dumps({"source": "cold_start", "draft_id": draft_id}, ensure_ascii=False),
-                 1, max(1, len(chapter_item.text.splitlines())), source_hash),
+                (
+                    atom_id,
+                    chapter_item.chapter_no,
+                    draft_id,
+                    chapter_item.text[:500],
+                    chapter_item.text[:500],
+                    "cold_extract",
+                    "cold_start_source",
+                    json.dumps({"source": "cold_start", "draft_id": draft_id}, ensure_ascii=False),
+                    1,
+                    max(1, len(chapter_item.text.splitlines())),
+                    source_hash,
+                ),
             )
             all_atom_ids.append(atom_id)
 
@@ -210,17 +228,27 @@ def cold_start(
                 prop_json = json.dumps(
                     prop_dict, ensure_ascii=False, sort_keys=True, separators=(",", ":")
                 )
-                cid = "cand_" + hashlib.sha256(
-                    f"{draft_id}:{prop_json}".encode("utf-8")
-                ).hexdigest()[:26]
+                cid = (
+                    "cand_"
+                    + hashlib.sha256(f"{draft_id}:{prop_json}".encode("utf-8")).hexdigest()[:26]
+                )
                 conn.execute(
                     "INSERT OR IGNORE INTO fact_candidates"
                     "(candidate_id, op, entity_id, fact_type, proposal_json,"
                     " status, risk_tier, source_chapter, source_skill, source_draft_id)"
                     " VALUES(?,?,?,?,?,?,?,?,?,?)",
-                    (cid, op, None, prop_dict.get("fact_type", fact_type), prop_json,
-                     "proposed", risk_tier, chapter_item.chapter_no,
-                     "cold_extract", draft_id),
+                    (
+                        cid,
+                        op,
+                        None,
+                        prop_dict.get("fact_type", fact_type),
+                        prop_json,
+                        "proposed",
+                        risk_tier,
+                        chapter_item.chapter_no,
+                        "cold_extract",
+                        draft_id,
+                    ),
                 )
                 all_candidate_ids.append(cid)
                 chapter_candidate_ids.append(cid)

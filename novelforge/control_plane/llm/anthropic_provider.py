@@ -3,12 +3,14 @@
 依赖可选：`pip install anthropic>=0.40`
 未安装时实例化抛 ImportError，而非导入时崩溃。
 """
+
 from __future__ import annotations
 
-from .provider import CapabilitySet, CacheHint, Message, Response, Tool, ToolCall, Usage
+from .provider import CacheHint, CapabilitySet, Message, Response, Tool, ToolCall, Usage
 
 try:
     import anthropic as _sdk
+
     _HAS_SDK = True
 except ImportError:
     _HAS_SDK = False
@@ -36,8 +38,11 @@ def _apply_user_prefix_cache(sdk_messages: list[dict], prefix_chars: int, breakp
         content = m.get("content")
         if isinstance(content, str) and len(content) > prefix_chars:
             m["content"] = [
-                {"type": "text", "text": content[:prefix_chars],
-                 "cache_control": {"type": breakpoint}},
+                {
+                    "type": "text",
+                    "text": content[:prefix_chars],
+                    "cache_control": {"type": breakpoint},
+                },
                 {"type": "text", "text": content[prefix_chars:]},
             ]
         return  # 只处理第一条 user 消息
@@ -59,9 +64,7 @@ class AnthropicProvider:
         **kwargs,
     ) -> None:
         if not _HAS_SDK:
-            raise ImportError(
-                "anthropic 包未安装。运行: pip install anthropic>=0.40"
-            )
+            raise ImportError("anthropic 包未安装。运行: pip install anthropic>=0.40")
         init_kw: dict = {"api_key": api_key}
         if base_url:
             init_kw["base_url"] = base_url
@@ -92,8 +95,11 @@ class AnthropicProvider:
         if system:
             if cache_hint:
                 sdk_kw["system"] = [
-                    {"type": "text", "text": system,
-                     "cache_control": {"type": cache_hint.breakpoint}}
+                    {
+                        "type": "text",
+                        "text": system,
+                        "cache_control": {"type": cache_hint.breakpoint},
+                    }
                 ]
             else:
                 sdk_kw["system"] = system
@@ -110,11 +116,13 @@ class AnthropicProvider:
             if block.type == "text":
                 text += block.text
             elif block.type == "tool_use":
-                tool_calls.append(ToolCall(
-                    tool_use_id=block.id,
-                    name=block.name,
-                    input=block.input,
-                ))
+                tool_calls.append(
+                    ToolCall(
+                        tool_use_id=block.id,
+                        name=block.name,
+                        input=block.input,
+                    )
+                )
 
         u = resp.usage
         usage = Usage(
@@ -135,10 +143,18 @@ class AnthropicProvider:
 
     # DeepSeek Anthropic 端点的能力（base_url 含 deepseek.com 时生效）
     _DEEPSEEK_CAPS = {
-        "deepseek-v4-pro":   CapabilitySet(supports_tools=True, supports_cache=True,
-                                            max_tokens_out=384_000, context_window=1_000_000),
-        "deepseek-v4-flash": CapabilitySet(supports_tools=True, supports_cache=True,
-                                            max_tokens_out=384_000, context_window=1_000_000),
+        "deepseek-v4-pro": CapabilitySet(
+            supports_tools=True,
+            supports_cache=True,
+            max_tokens_out=384_000,
+            context_window=1_000_000,
+        ),
+        "deepseek-v4-flash": CapabilitySet(
+            supports_tools=True,
+            supports_cache=True,
+            max_tokens_out=384_000,
+            context_window=1_000_000,
+        ),
     }
 
     def capabilities(self, model: str) -> CapabilitySet:

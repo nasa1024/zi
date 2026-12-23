@@ -1,4 +1,5 @@
 """控制平面端点：/pipeline/run + 历史 + SSE 流式。"""
+
 from __future__ import annotations
 
 import json as _json
@@ -7,17 +8,6 @@ from concurrent.futures import ThreadPoolExecutor
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import StreamingResponse
 
-from ..deps import ProjectRegistry, get_registry
-from ..models import (
-    BatchRunRequest, BatchRunResponse,
-    BudgetSpent,
-    ChapterStat, DraftBatchChapterInfo, DraftBatchDetail, DraftBatchInfo,
-    NextChapterSuggestion,
-    PipelineRunDetail, PipelineRunRecord,
-    PipelineRunRequest, PipelineRunResponse,
-    PipelineStats, SelectCandidateRequest,
-    StageResult,
-)
 from ...config import NovelForgeConfig
 from ...control_plane.budget import CircuitTripped
 from ...control_plane.llm.runtime import build_configured_gateway
@@ -25,6 +15,24 @@ from ...control_plane.orchestrator import Orchestrator
 from ...control_plane.skill_registry import SkillRegistry
 from ...ids import new_id
 from ...skills import register_default_skills
+from ..deps import ProjectRegistry, get_registry
+from ..models import (
+    BatchRunRequest,
+    BatchRunResponse,
+    BudgetSpent,
+    ChapterStat,
+    DraftBatchChapterInfo,
+    DraftBatchDetail,
+    DraftBatchInfo,
+    NextChapterSuggestion,
+    PipelineRunDetail,
+    PipelineRunRecord,
+    PipelineRunRequest,
+    PipelineRunResponse,
+    PipelineStats,
+    SelectCandidateRequest,
+    StageResult,
+)
 
 router = APIRouter(tags=["orchestrator"])
 
@@ -36,7 +44,9 @@ def _build_orch(cfg: NovelForgeConfig) -> Orchestrator:
     return Orchestrator(gw, reg, cfg)
 
 
-def _make_cfg(project_id: str, req: PipelineRunRequest, registry: ProjectRegistry) -> NovelForgeConfig:
+def _make_cfg(
+    project_id: str, req: PipelineRunRequest, registry: ProjectRegistry
+) -> NovelForgeConfig:
     from ...control_plane.llm.runtime import build_project_config
 
     project = registry.get(project_id)
@@ -63,6 +73,7 @@ def _make_cfg(project_id: str, req: PipelineRunRequest, registry: ProjectRegistr
 def _apply_embedding_env(cfg: NovelForgeConfig) -> None:
     """兼容入口：委托集中式 config.apply_embedding_env。"""
     from ...config import apply_embedding_env
+
     apply_embedding_env(cfg)
 
 
@@ -97,29 +108,42 @@ def pipeline_run(
     try:
         orch = _build_orch(cfg)
         outcome = orch.generate_chapter(
-            req.chapter_no, conn,
+            req.chapter_no,
+            conn,
             chapter_goal=_resolved_chapter_goal(conn, req),
             entity_ids=req.entity_ids,
-            keyword_query=sanitize_user_text(req.keyword_query or "") if req.keyword_query else None,
+            keyword_query=sanitize_user_text(req.keyword_query or "")
+            if req.keyword_query
+            else None,
             interaction_mode=req.interaction_mode,
             progress_cb=on_stage,
         )
 
         stages = stage_acc or [
-            StageResult(stage="plan",   status="ok", detail={}),
+            StageResult(stage="plan", status="ok", detail={}),
             StageResult(stage="recall", status="ok", detail={}),
-            StageResult(stage="draft",  status="ok" if outcome.ok else "blocked",
-                        detail={"chars": len(outcome.draft_text)}),
-            StageResult(stage="check",  status="ok",
-                        detail={"issues": len(outcome.issues)}),
-            StageResult(stage="gate",   status="ok",
-                        detail={"committed": len(outcome.fact_ids_committed),
-                                "queued": len(outcome.candidates_queued)}),
+            StageResult(
+                stage="draft",
+                status="ok" if outcome.ok else "blocked",
+                detail={"chars": len(outcome.draft_text)},
+            ),
+            StageResult(stage="check", status="ok", detail={"issues": len(outcome.issues)}),
+            StageResult(
+                stage="gate",
+                status="ok",
+                detail={
+                    "committed": len(outcome.fact_ids_committed),
+                    "queued": len(outcome.candidates_queued),
+                },
+            ),
         ]
         final_gate = (
-            "state_degraded" if getattr(outcome, "state_degraded", False)
-            else "committed_canon" if outcome.fact_ids_committed
-            else "enqueued_review" if outcome.candidates_queued
+            "state_degraded"
+            if getattr(outcome, "state_degraded", False)
+            else "committed_canon"
+            if outcome.fact_ids_committed
+            else "enqueued_review"
+            if outcome.candidates_queued
             else "no_candidates"
         )
         return PipelineRunResponse(
@@ -134,19 +158,21 @@ def pipeline_run(
             quality_dimensions=getattr(outcome, "quality_dimensions", None),
             cache_read_tokens=getattr(outcome, "cache_read_tokens", 0),
             alignment_report=getattr(outcome, "alignment_report", None),
-            recommended_plan_action=getattr(
-                outcome, "recommended_plan_action", None
-            ),
+            recommended_plan_action=getattr(outcome, "recommended_plan_action", None),
             error=outcome.error,
         )
     except CircuitTripped as e:
         return PipelineRunResponse(
             run_id=new_id("run"),
             chapter_no=req.chapter_no,
-            stages=stage_acc + [StageResult(stage="circuit_breaker",
-                                             status="circuit_broken",
-                                             detail={"reason": e.reason,
-                                                     "spent": e.spent, "cap": e.cap})],
+            stages=stage_acc
+            + [
+                StageResult(
+                    stage="circuit_breaker",
+                    status="circuit_broken",
+                    detail={"reason": e.reason, "spent": e.spent, "cap": e.cap},
+                )
+            ],
             final_gate="circuit_broken",
             budget_spent=BudgetSpent(tokens=0, usd=0.0),
             circuit_breaker_tripped=True,
@@ -154,7 +180,9 @@ def pipeline_run(
         )
     except Exception as e:
         return PipelineRunResponse(
-            run_id=new_id("run"), chapter_no=req.chapter_no, stages=stage_acc,
+            run_id=new_id("run"),
+            chapter_no=req.chapter_no,
+            stages=stage_acc,
             final_gate="error",
             budget_spent=BudgetSpent(tokens=0, usd=0.0),
             error=str(e),
@@ -171,6 +199,7 @@ async def pipeline_run_stream(
 ):
     """SSE 流式生成端点：每个 stage 完成后即时推送，最后推送 done 事件（含完整 draft_text）。"""
     import asyncio
+
     from ..security import sanitize_user_text
 
     loop = asyncio.get_running_loop()
@@ -190,36 +219,42 @@ async def pipeline_run_stream(
         try:
             orch = _build_orch(cfg)
             outcome = orch.generate_chapter(
-                req.chapter_no, conn,
+                req.chapter_no,
+                conn,
                 chapter_goal=_resolved_chapter_goal(conn, req),
                 entity_ids=req.entity_ids,
-                keyword_query=sanitize_user_text(req.keyword_query or "") if req.keyword_query else None,
+                keyword_query=sanitize_user_text(req.keyword_query or "")
+                if req.keyword_query
+                else None,
                 interaction_mode=req.interaction_mode,
                 progress_cb=on_stage,
             )
             final_gate = (
-                "state_degraded" if getattr(outcome, "state_degraded", False)
-                else "committed_canon" if outcome.fact_ids_committed
-                else "enqueued_review" if outcome.candidates_queued
+                "state_degraded"
+                if getattr(outcome, "state_degraded", False)
+                else "committed_canon"
+                if outcome.fact_ids_committed
+                else "enqueued_review"
+                if outcome.candidates_queued
                 else "no_candidates"
             )
-            _push({
-                "event": "done",
-                "run_id": outcome.run_id or new_id("run"),
-                "chapter_no": req.chapter_no,
-                "draft_text": outcome.draft_text,
-                "final_gate": final_gate,
-                "tokens": outcome.usage_tokens,
-                "usd": outcome.usage_usd,
-                "cache_read_tokens": getattr(outcome, "cache_read_tokens", 0),
-                "quality_score": getattr(outcome, "quality_score", None),
-                "quality_dimensions": getattr(outcome, "quality_dimensions", None),
-                "alignment_report": getattr(outcome, "alignment_report", None),
-                "recommended_plan_action": getattr(
-                    outcome, "recommended_plan_action", None
-                ),
-                "error": outcome.error,
-            })
+            _push(
+                {
+                    "event": "done",
+                    "run_id": outcome.run_id or new_id("run"),
+                    "chapter_no": req.chapter_no,
+                    "draft_text": outcome.draft_text,
+                    "final_gate": final_gate,
+                    "tokens": outcome.usage_tokens,
+                    "usd": outcome.usage_usd,
+                    "cache_read_tokens": getattr(outcome, "cache_read_tokens", 0),
+                    "quality_score": getattr(outcome, "quality_score", None),
+                    "quality_dimensions": getattr(outcome, "quality_dimensions", None),
+                    "alignment_report": getattr(outcome, "alignment_report", None),
+                    "recommended_plan_action": getattr(outcome, "recommended_plan_action", None),
+                    "error": outcome.error,
+                }
+            )
         except CircuitTripped as e:
             _push({"event": "error", "message": str(e), "type": "circuit_broken"})
         except Exception as e:
@@ -247,6 +282,7 @@ async def pipeline_run_stream(
 
 # ── v22/F6 多章连写 ────────────────────────────────────────────────────────────
 
+
 def _batch_orchestrator_factory(cfg: NovelForgeConfig):
     """make_orchestrator(budget_scale=1)：每次返回带全新 gateway/ledger 的编排器。
 
@@ -266,8 +302,9 @@ def _batch_orchestrator_factory(cfg: NovelForgeConfig):
     return make
 
 
-def _batch_params(conn, project_id: str, req: BatchRunRequest,
-                  cfg: NovelForgeConfig) -> tuple[int, int, dict[str, str]]:
+def _batch_params(
+    conn, project_id: str, req: BatchRunRequest, cfg: NovelForgeConfig
+) -> tuple[int, int, dict[str, str]]:
     from ..chapter_suggest import next_chapter_no
     from ..security import sanitize_user_text
 
@@ -347,7 +384,7 @@ async def pipeline_batch_stream(
         try:
             loop.call_soon_threadsafe(queue.put_nowait, item)
         except RuntimeError:
-            pass    # 事件循环已关闭（服务停机）：丢弃进度，不影响连写收尾
+            pass  # 事件循环已关闭（服务停机）：丢弃进度，不影响连写收尾
 
     def _push(data: dict) -> None:
         _enqueue(f"data: {_json.dumps(data, ensure_ascii=False, default=str)}\n\n")
@@ -390,7 +427,7 @@ async def pipeline_batch_stream(
                     break
                 yield item
         finally:
-            client_gone.set()   # 正常结束时 run_batch 已返回，置位无副作用
+            client_gone.set()  # 正常结束时 run_batch 已返回，置位无副作用
 
     return StreamingResponse(
         event_gen(),
@@ -404,7 +441,8 @@ def _draft_batch_info(conn, row) -> dict:
     try:
         for r in conn.execute(
             "SELECT status, COUNT(*) AS n FROM draft_batch_chapters WHERE batch_id=?"
-            " GROUP BY status", (row["id"],),
+            " GROUP BY status",
+            (row["id"],),
         ).fetchall():
             counts[r["status"]] = r["n"]
     except Exception:
@@ -466,7 +504,8 @@ def get_draft_batch(
     try:
         try:
             row = conn.execute(
-                "SELECT * FROM draft_batches WHERE id=?", (batch_id,),
+                "SELECT * FROM draft_batches WHERE id=?",
+                (batch_id,),
             ).fetchone()
         except Exception:
             row = None
@@ -539,7 +578,7 @@ def _payoff_closed_chapters(conn) -> set[int]:
         try:
             closed |= {r["c"] for r in conn.execute(sql).fetchall()}
         except Exception:
-            continue   # 老库缺表 → 该证据源退出口径
+            continue  # 老库缺表 → 该证据源退出口径
     return closed
 
 
@@ -604,9 +643,7 @@ def pipeline_stats(
     try:
         rows = conn.execute(
             "SELECT pr.chapter, pr.quality_score, pr.finished_at, di.word_count,"
-            "       pr.tokens_spent, pr.usd_spent,"
-            + _STAT_DETAIL_COLUMNS +
-            " FROM pipeline_run pr"
+            "       pr.tokens_spent, pr.usd_spent," + _STAT_DETAIL_COLUMNS + " FROM pipeline_run pr"
             " LEFT JOIN draft_index di ON di.id = pr.draft_id"
             " WHERE pr.project_id=? AND pr.status='completed'"
             "   AND pr.started_at = ("
@@ -621,18 +658,26 @@ def pipeline_stats(
         series = []
         for r in rows:
             quality_low, gate_reasons, judge_disagreement = _stat_signals(
-                r["gate_json"], r["dims_json"], r["judge_type"],
-                r["quality_score"], default_qcfg,
+                r["gate_json"],
+                r["dims_json"],
+                r["judge_type"],
+                r["quality_score"],
+                default_qcfg,
             )
-            series.append(ChapterStat(
-                chapter=r["chapter"], word_count=r["word_count"],
-                quality_score=r["quality_score"], finished_at=r["finished_at"],
-                tokens_spent=r["tokens_spent"], usd_spent=r["usd_spent"],
-                payoff_closed=r["chapter"] in closed,
-                quality_low=quality_low,
-                quality_gate_reasons=gate_reasons,
-                judge_disagreement=judge_disagreement,
-            ))
+            series.append(
+                ChapterStat(
+                    chapter=r["chapter"],
+                    word_count=r["word_count"],
+                    quality_score=r["quality_score"],
+                    finished_at=r["finished_at"],
+                    tokens_spent=r["tokens_spent"],
+                    usd_spent=r["usd_spent"],
+                    payoff_closed=r["chapter"] in closed,
+                    quality_low=quality_low,
+                    quality_gate_reasons=gate_reasons,
+                    judge_disagreement=judge_disagreement,
+                )
+            )
         scores = [s.quality_score for s in series if s.quality_score is not None]
         judge_runs = sum(1 for s in series if s.judge_disagreement is not None)
         judge_disagreements = sum(1 for s in series if s.judge_disagreement)
@@ -645,8 +690,11 @@ def pipeline_stats(
             min_score_threshold=threshold,
             total_tokens_spent=sum(s.tokens_spent or 0 for s in series),
             total_usd_spent=round(sum(s.usd_spent or 0.0 for s in series), 4),
-            payoff_loop_rate=(round(sum(1 for s in series if s.payoff_closed)
-                                    / len(series), 3) if series else None),
+            payoff_loop_rate=(
+                round(sum(1 for s in series if s.payoff_closed) / len(series), 3)
+                if series
+                else None
+            ),
             judge_runs=judge_runs,
             judge_disagreements=judge_disagreements,
             judge_disagreement_rate=(
@@ -709,7 +757,9 @@ def get_pipeline_run(
         conn.close()
 
 
-def _load_run_detail(conn, registry: ProjectRegistry, project_id: str, run_id: str) -> PipelineRunDetail:
+def _load_run_detail(
+    conn, registry: ProjectRegistry, project_id: str, run_id: str
+) -> PipelineRunDetail:
     from pathlib import Path
 
     from ..models import CandidateInfo
@@ -771,29 +821,26 @@ def _load_run_detail(conn, registry: ProjectRegistry, project_id: str, run_id: s
             quality_scores = detail.get("quality_scores") or scores
             for i, c in enumerate(detail.get("candidates") or []):
                 text = c.get("draft_text", "")
-                candidates.append(CandidateInfo(
-                    index=i,
-                    draft_text=text,
-                    length=len(text),
-                    score=scores[i] if i < len(scores) else None,
-                    hard_blocks=hard_blocks[i] if i < len(hard_blocks) else 0,
-                    continuity_blocks=(
-                        continuity_blocks[i] if i < len(continuity_blocks) else 0
-                    ),
-                    plan_blocks=plan_blocks[i] if i < len(plan_blocks) else 0,
-                    contract_score=(
-                        contract_scores[i] if i < len(contract_scores) else None
-                    ),
-                    arc_progress_score=(
-                        arc_progress_scores[i]
-                        if i < len(arc_progress_scores) else None
-                    ),
-                    quality_score=(
-                        quality_scores[i] if i < len(quality_scores) else None
-                    ),
-                    is_winner=(i == winner_index),
-                    proposal_count=len(c.get("proposals") or []),
-                ))
+                candidates.append(
+                    CandidateInfo(
+                        index=i,
+                        draft_text=text,
+                        length=len(text),
+                        score=scores[i] if i < len(scores) else None,
+                        hard_blocks=hard_blocks[i] if i < len(hard_blocks) else 0,
+                        continuity_blocks=(
+                            continuity_blocks[i] if i < len(continuity_blocks) else 0
+                        ),
+                        plan_blocks=plan_blocks[i] if i < len(plan_blocks) else 0,
+                        contract_score=(contract_scores[i] if i < len(contract_scores) else None),
+                        arc_progress_score=(
+                            arc_progress_scores[i] if i < len(arc_progress_scores) else None
+                        ),
+                        quality_score=(quality_scores[i] if i < len(quality_scores) else None),
+                        is_winner=(i == winner_index),
+                        proposal_count=len(c.get("proposals") or []),
+                    )
+                )
         except Exception:
             pass
 
@@ -824,8 +871,9 @@ def _load_run_detail(conn, registry: ProjectRegistry, project_id: str, run_id: s
     )
 
 
-@router.post("/{project_id}/pipeline/runs/{run_id}/select-candidate",
-             response_model=PipelineRunDetail)
+@router.post(
+    "/{project_id}/pipeline/runs/{run_id}/select-candidate", response_model=PipelineRunDetail
+)
 def select_candidate(
     project_id: str,
     run_id: str,
@@ -903,23 +951,21 @@ def select_candidate(
         db_entry = registry.get(project_id)
         db_path = db_entry.db_path if db_entry else "novel.db"
         cfg = build_project_config(project_id, db_path, conn)
-        gateway = build_project_gateway(
-            project_id, db_path, conn, allow_missing=True
-        )
-        ledger = gateway.ledger if gateway is not None else BudgetLedger(
-            max_tokens=cfg.budget.max_tokens_per_chapter,
-            max_usd=cfg.budget.max_usd_per_chapter,
+        gateway = build_project_gateway(project_id, db_path, conn, allow_missing=True)
+        ledger = (
+            gateway.ledger
+            if gateway is not None
+            else BudgetLedger(
+                max_tokens=cfg.budget.max_tokens_per_chapter,
+                max_usd=cfg.budget.max_usd_per_chapter,
+            )
         )
         plan_context = gather_plan_context(conn, chapter, lookahead_chapters=5)
         selected_interaction_mode = str(
-            ((detail.get("alignment_report") or {}).get("detail") or {}).get(
-                "interaction_mode"
-            )
+            ((detail.get("alignment_report") or {}).get("detail") or {}).get("interaction_mode")
             or "guided"
         )
-        entity_ids = _planning_entity_ids(
-            conn, start_chapter=chapter, horizon=1, limit=20
-        )
+        entity_ids = _planning_entity_ids(conn, start_chapter=chapter, horizon=1, limit=20)
         recall_pack = gather_hard_context(
             entity_ids,
             chapter - 1,
@@ -932,22 +978,21 @@ def select_candidate(
         writing_profile = get_project_writing_profile(conn, chapter=chapter)
         content_language = writing_profile["content_language"]
         stable = recall_pack.to_stable_context_str(content_language)
-        validation_beats = list(
-            detail.get("beats") or plan_context.selected_beats or []
-        )
+        validation_beats = list(detail.get("beats") or plan_context.selected_beats or [])
         validation_workspace = {
-            "chapter_goal": (
-                (plan_context.current_contract or {}).get("goal") or ""
-            ),
+            "chapter_goal": ((plan_context.current_contract or {}).get("goal") or ""),
             "beats": validation_beats,
             "plan_context": plan_context,
             "world_state": get_world_state(chapter - 1, conn),
             "recall_pack": recall_pack,
             "stable_context": (
-                (f"## Stable world context\n{stable}"
-                 if content_language.startswith("en")
-                 else f"## 世界设定（稳定）\n{stable}")
-                if stable else ""
+                (
+                    f"## Stable world context\n{stable}"
+                    if content_language.startswith("en")
+                    else f"## 世界设定（稳定）\n{stable}"
+                )
+                if stable
+                else ""
             ),
             "dynamic_context": recall_pack.to_dynamic_context_str(content_language),
             "pacing_state": PacingController().get_state(conn),
@@ -992,21 +1037,20 @@ def select_candidate(
             # evidence is not proof that the prose violated a beat contract;
             # retain every check we can actually evaluate.
             unavailable = [
-                issue for issue in validation["craft_issues"]
+                issue
+                for issue in validation["craft_issues"]
                 if issue.get("check") == "beat_contract"
                 and "beats 数量=0" in str(issue.get("detail") or "")
             ]
             if unavailable:
                 validation["craft_issues"] = [
-                    issue for issue in validation["craft_issues"]
-                    if issue not in unavailable
+                    issue for issue in validation["craft_issues"] if issue not in unavailable
                 ]
                 validation["issues"] = [
                     issue for issue in validation["issues"] if issue not in unavailable
                 ]
                 validation["hard_blocks"] = [
-                    issue for issue in validation["hard_blocks"]
-                    if issue not in unavailable
+                    issue for issue in validation["hard_blocks"] if issue not in unavailable
                 ]
                 validation["hard_block_count"] = len(validation["hard_blocks"])
                 validation["ok"] = not validation["hard_blocks"]
@@ -1018,33 +1062,23 @@ def select_candidate(
             detail[name] = values
 
         continuity_block_count = sum(
-            1 for issue in validation["continuity_issues"]
-            if issue.get("severity") == "block"
+            1 for issue in validation["continuity_issues"] if issue.get("severity") == "block"
         )
         craft_block_count = sum(
-            1 for issue in validation["craft_issues"]
-            if issue.get("severity") == "block"
+            1 for issue in validation["craft_issues"] if issue.get("severity") == "block"
         )
         plan_block_count = len(validation["plan_issues"])
         plan_evaluation = validation["plan_evaluation"]
-        _set_candidate_metric(
-            "hard_blocks", continuity_block_count + craft_block_count, 0
-        )
+        _set_candidate_metric("hard_blocks", continuity_block_count + craft_block_count, 0)
         _set_candidate_metric("continuity_blocks", continuity_block_count, 0)
         _set_candidate_metric("plan_blocks", plan_block_count, 0)
-        _set_candidate_metric(
-            "contract_scores", plan_evaluation.get("contract_score"), None
-        )
+        _set_candidate_metric("contract_scores", plan_evaluation.get("contract_score"), None)
         _set_candidate_metric(
             "arc_progress_scores", plan_evaluation.get("arc_progress_score"), None
         )
-        _set_candidate_metric(
-            "quality_scores", validation.get("quality_score"), None
-        )
+        _set_candidate_metric("quality_scores", validation.get("quality_score"), None)
         candidate_validations = list(detail.get("candidate_validations") or [])
-        candidate_validations.extend(
-            None for _ in range(len(cands) - len(candidate_validations))
-        )
+        candidate_validations.extend(None for _ in range(len(cands) - len(candidate_validations)))
         candidate_validations[idx] = {
             "ok": validation["ok"],
             "issues": validation["issues"],
@@ -1059,17 +1093,19 @@ def select_candidate(
                 (_json.dumps(detail, ensure_ascii=False), run_id),
             )
             conn.commit()
-            raise HTTPException(422, {
-                "message": "候选稿存在硬阻断，未替换当前正文",
-                "candidate_index": idx,
-                "hard_blocks": validation["hard_blocks"],
-                "issues": validation["issues"],
-            })
+            raise HTTPException(
+                422,
+                {
+                    "message": "候选稿存在硬阻断，未替换当前正文",
+                    "candidate_index": idx,
+                    "hard_blocks": validation["hard_blocks"],
+                    "issues": validation["issues"],
+                },
+            )
 
         did_replace = idx != detail.get("winner")
         if did_replace:
-            draft_id = _persist_draft(conn, chosen_text, chapter, project_id,
-                                      db_path)
+            draft_id = _persist_draft(conn, chosen_text, chapter, project_id, db_path)
             if draft_id is None:
                 raise HTTPException(500, "换稿落盘失败")
 
@@ -1141,12 +1177,8 @@ def select_candidate(
             detail["plan_issues"] = validation["plan_issues"]
             detail["plan_reconcile"] = plan_reconcile
             detail["alignment_report"] = plan_reconcile["alignment_report"]
-            detail["alignment_report_id"] = plan_reconcile.get(
-                "alignment_report_id"
-            )
-            detail["recommended_plan_action"] = plan_reconcile[
-                "recommended_plan_action"
-            ]
+            detail["alignment_report_id"] = plan_reconcile.get("alignment_report_id")
+            detail["recommended_plan_action"] = plan_reconcile["recommended_plan_action"]
             detail["chapter_actuals_id"] = alignment.actuals_id
             # v22：特性扩展的确定性结算随换稿重跑（极性/游标按新稿 actuals 重算、
             # 爽点反应覆盖率与承诺提醒按新稿重报）。各步均为按章 upsert/只读，可重复；
@@ -1161,23 +1193,31 @@ def select_candidate(
             extensions: dict = {}
             for ext_name, ext_settle in settle_steps():
                 try:
-                    extensions[ext_name] = ext_settle(
-                        conn, chapter, settle_workspace, gateway=gateway, cfg=cfg,
-                    ) or {}
+                    extensions[ext_name] = (
+                        ext_settle(
+                            conn,
+                            chapter,
+                            settle_workspace,
+                            gateway=gateway,
+                            cfg=cfg,
+                        )
+                        or {}
+                    )
                 except Exception as e:
                     extensions[ext_name] = {"error": f"{type(e).__name__}: {e}"}
             detail["extensions"] = extensions
             if validation.get("quality_score") is not None:
-                detail["quality_dimensions"] = (
-                    validation.get("quality") or {}
-                ).get("dimensions") or {}
+                detail["quality_dimensions"] = (validation.get("quality") or {}).get(
+                    "dimensions"
+                ) or {}
                 # v22/F4：门控结论随换稿复算（沿用该 run 落库时的阈值）
                 gate_cfg = detail.get("quality_gate")
                 if not isinstance(gate_cfg, dict):
                     gate_cfg = cfg.quality
                 detail["quality_gate"] = verdict_detail(
-                    evaluate_quality(validation["quality_score"],
-                                     detail["quality_dimensions"], gate_cfg),
+                    evaluate_quality(
+                        validation["quality_score"], detail["quality_dimensions"], gate_cfg
+                    ),
                     gate_cfg,
                 )
 
@@ -1205,7 +1245,8 @@ def select_candidate(
 
                 embedder = (
                     build_embedder(cfg.memory, dim=cfg.memory.embedding_dim)
-                    if cfg.recall.enable_vector else None
+                    if cfg.recall.enable_vector
+                    else None
                 )
                 aggregate_chapter_scenes(
                     conn,
