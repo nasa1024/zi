@@ -13,7 +13,7 @@ from collections.abc import Iterable
 import hashlib
 import json
 import sqlite3
-from typing import Sequence
+from collections.abc import Sequence
 
 from .embedding import Embedder, cosine
 

@@ -71,7 +71,7 @@ def normalize_proposal_fact_type(proposal: dict) -> dict:
     return p
 
 
-def normalize_bible_change_proposal(prop: "BibleChangeProposal") -> "BibleChangeProposal":
+def normalize_bible_change_proposal(prop: BibleChangeProposal) -> BibleChangeProposal:
     return BibleChangeProposal.model_validate(normalize_proposal_fact_type(prop.model_dump()))
 
 
@@ -82,11 +82,11 @@ class StateTransition(BaseModel):
 
     entity_id: str
     facet: str  # power / knowledge / item / numeric / timeline / gimmick_rule / gimmick_use
-    from_value: Optional[str] = Field(default=None, alias="from")
+    from_value: str | None = Field(default=None, alias="from")
     to_value: str = Field(alias="to")
     at_chapter: int
-    kind: Optional[str] = None
-    evidence_span: Optional[str] = None
+    kind: str | None = None
+    evidence_span: str | None = None
     payload: dict = Field(default_factory=dict)
 
 
@@ -95,10 +95,10 @@ class BibleChangeProposal(BaseModel):
 
     op: str  # add / update / deprecate / retcon
     fact_type: str
-    entity: Optional[str] = None
-    new: Optional[dict] = None
+    entity: str | None = None
+    new: dict | None = None
     valid_from_chapter: int = 0
-    target_fact_id: Optional[str] = None  # required for update / deprecate / retcon
+    target_fact_id: str | None = None  # required for update / deprecate / retcon
 
 
 @dataclass
@@ -106,14 +106,14 @@ class FactCandidate:
     """fact_candidates DB 行包装为属性访问对象。"""
 
     candidate_id: str
-    entity_id: Optional[str]
+    entity_id: str | None
     fact_type: str
     proposal_json: str
     status: str
     risk_tier: str
     source_chapter: int
-    target_fact_id: Optional[str] = None
-    evidence_refs: Optional[str] = None
+    target_fact_id: str | None = None
+    evidence_refs: str | None = None
 
 
 @dataclass

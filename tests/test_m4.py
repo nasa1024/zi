@@ -249,3 +249,169 @@ class TestVolumePlanAPI:
     def test_patch_missing_card_404(self, client, project):
         r = client.patch(f"/v1/{project}/chapter-cards/99", json={"goal": "x"})
         assert r.status_code == 404
+
+
+class TestListChapterCards:
+    @staticmethod
+    def _seed_cards_and_beats(project_id: str) -> None:
+        conn = _open_conn(project_id)
+        try:
+            cards = [
+                (
+                    "cc1", 1, "第一章", "目标1", "钩子1", "planned",
+                    "紧张", "悬念", "反转", 4, 2, 1, "dec-1", None,
+                    json.dumps(["arc-a"]), json.dumps(["kr-1"]), json.dumps(["ms-1"]),
+                    json.dumps(["adv-1"]), json.dumps(["res-1"]), json.dumps(["ent-1"]),
+                    json.dumps(["no-rev-1"]), json.dumps(["no-res-1"]),
+                    json.dumps(["forbid-1"]), json.dumps({"hp": 80}), json.dumps(["ok-1"]),
+                ),
+                (
+                    "cc2", 2, "第二章", "目标2", "钩子2", "drafted",
+                    "燃", None, "悬念", 5, 1, 0, None, None,
+                    "[]", "[]", "[]", "[]", "[]", "[]", "[]", "[]", "[]", "{}", "[]",
+                ),
+                (
+                    "cc3", 3, "第三章（无节拍）", "目标3", None, "planned",
+                    None, None, None, None, 1, 0, None, None,
+                    "[]", "[]", "[]", "[]", "[]", "[]", "[]", "[]", "[]", "{}", "[]",
+                ),
+                (
+                    "cc5", 5, "第五章", "目标5", "钩子5", "planned",
+                    "压抑", "危机", "伏笔", 3, 1, 1, "dec-5", None,
+                    json.dumps(["arc-b"]), "[]", "[]", "[]", "[]", "[]",
+                    "[]", "[]", "[]", json.dumps({"loc": "山门"}), "[]",
+                ),
+            ]
+            conn.executemany(
+                "INSERT INTO chapter_cards("
+                " id, chapter, title, goal, hook_text, status,"
+                " target_emotion, opening_hook_type, hook_type, expectation_score,"
+                " plan_version, locked, source_decision_id, current_plan_version_id,"
+                " arc_targets_json, volume_kr_targets_json, milestone_targets_json,"
+                " must_advance_json, must_resolve_json, must_include_entities_json,"
+                " must_not_reveal_json, must_not_resolve_json,"
+                " forbidden_state_changes_json, target_state_json, success_criteria_json"
+                ") VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                cards,
+            )
+            beats = [
+                # Chapter 1: 2 planned beats (inserted out of seq order) + 1 drafted beat
+                ("b1-2", 1, 2, "hook", "章末钩子", "紧张→悬念", "arc-a", "hard", "planned", '["林墨"]'),
+                ("b1-1", 1, 1, "setup", "开篇铺垫", "平静→紧张", "arc-a", "soft", "planned", '["师兄"]'),
+                ("b1-3", 1, 3, "turn", "已成稿节拍不应出现", None, None, "soft", "drafted", "[]"),
+                # Chapter 2: only non-planned beats -> beats should be []
+                ("b2-1", 2, 1, "setup", "已满足", None, None, "soft", "satisfied", "[]"),
+                ("b2-2", 2, 2, "turn", "已丢弃", None, None, "soft", "dropped", "[]"),
+                # Chapter 3: zero beats at all -> beats should be []
+                # Chapter 4: orphan planned beat without a matching chapter_cards row
+                ("b4-1", 4, 1, "setup", "孤儿节拍不应出现", None, None, "soft", "planned", "[]"),
+                # Chapter 5: 1 planned beat
+                ("b5-1", 5, 1, "payoff_beat", "第五章爽点", "压抑→释放", "arc-b", "hard", "planned", '["长老"]'),
+            ]
+            conn.executemany(
+                "INSERT INTO beats("
+                " id, chapter, seq, beat_type, summary, value_axis,"
+                " arc_id, constraint_level, status, witnesses_json"
+                ") VALUES (?,?,?,?,?,?,?,?,?,?)",
+                beats,
+            )
+            conn.commit()
+        finally:
+            conn.close()
+
+    @staticmethod
+    def _trace_open_conn(monkeypatch) -> list[str]:
+        from novelforge.app.deps import get_registry
+
+        registry = get_registry()
+        original_open_conn = registry.open_conn
+        queries: list[str] = []
+
+        def traced_open_conn(pid: str):
+            conn = original_open_conn(pid)
+            conn.set_trace_callback(queries.append)
+            return conn
+
+        monkeypatch.setattr(registry, "open_conn", traced_open_conn)
+        return queries
+
+    def test_batched_payload_matches_single_loader_and_uses_two_queries(
+        self, client, project, monkeypatch,
+    ):
+        from novelforge.app.api.volumes import _load_chapter_card
+
+        self._seed_cards_and_beats(project)
+
+        # Baseline (before): SELECT chapter + _load_chapter_card() per chapter = 2C + 1 queries
+        baseline_queries: list[str] = []
+        conn = _open_conn(project)
+        try:
+            conn.set_trace_callback(baseline_queries.append)
+            ch_rows = conn.execute(
+                "SELECT chapter FROM chapter_cards WHERE chapter BETWEEN ? AND ?"
+                " ORDER BY chapter",
+                (1, 10),
+            ).fetchall()
+            expected = [
+                c.model_dump()
+                for r in ch_rows
+                if (c := _load_chapter_card(conn, r["chapter"])) is not None
+            ]
+        finally:
+            conn.close()
+
+        assert len(expected) == 4
+        assert len(baseline_queries) == 2 * len(expected) + 1  # 9 queries for 4 chapters
+
+        # Batched endpoint (after): at most 2 queries with identical response payload
+        queries = self._trace_open_conn(monkeypatch)
+        resp = client.get(f"/v1/{project}/chapter-cards", params={"from_chapter": 1, "to_chapter": 10})
+        assert resp.status_code == 200
+        body = resp.json()
+
+        assert body == expected
+        assert [c["chapter"] for c in body] == [1, 2, 3, 5]
+        # Chapter 1 planned beats sorted by seq, drafted beat excluded
+        assert [b["seq"] for b in body[0]["beats"]] == [1, 2]
+        assert body[0]["beats"][0]["witnesses"] == ["师兄"]
+        assert body[0]["locked"] is True
+        assert body[0]["target_state"] == {"hp": 80}
+        # Chapter 2 (only non-planned beats) and Chapter 3 (zero beats) return beats: []
+        assert body[1]["beats"] == []
+        assert body[2]["beats"] == []
+        # Chapter 4 orphan beat excluded, Chapter 5 beat included
+        assert [b["seq"] for b in body[3]["beats"]] == [1]
+
+        assert len(queries) == 2
+        assert len(queries) < len(baseline_queries)
+
+    def test_empty_range_executes_single_query(self, client, project, monkeypatch):
+        self._seed_cards_and_beats(project)
+        queries = self._trace_open_conn(monkeypatch)
+
+        resp = client.get(f"/v1/{project}/chapter-cards", params={"from_chapter": 100, "to_chapter": 200})
+        assert resp.status_code == 200
+        assert resp.json() == []
+        assert len(queries) == 1
+
+    def test_reversed_bounds_returns_empty_with_single_query(self, client, project, monkeypatch):
+        self._seed_cards_and_beats(project)
+        queries = self._trace_open_conn(monkeypatch)
+
+        resp = client.get(f"/v1/{project}/chapter-cards", params={"from_chapter": 10, "to_chapter": 1})
+        assert resp.status_code == 200
+        assert resp.json() == []
+        assert len(queries) == 1
+
+    def test_chapter_with_zero_beats_subrange(self, client, project, monkeypatch):
+        self._seed_cards_and_beats(project)
+        queries = self._trace_open_conn(monkeypatch)
+
+        resp = client.get(f"/v1/{project}/chapter-cards", params={"from_chapter": 3, "to_chapter": 3})
+        assert resp.status_code == 200
+        body = resp.json()
+        assert len(body) == 1
+        assert body[0]["chapter"] == 3
+        assert body[0]["beats"] == []
+        assert len(queries) == 2
+

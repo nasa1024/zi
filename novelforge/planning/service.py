@@ -8,7 +8,8 @@ from __future__ import annotations
 import json
 import sqlite3
 from dataclasses import dataclass, field
-from typing import Any, Iterable
+from typing import Any
+from collections.abc import Iterable
 
 from ..control_plane.llm.runtime import (
     DEFAULT_PLANNING_HORIZON,

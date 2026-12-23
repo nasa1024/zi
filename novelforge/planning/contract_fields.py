@@ -61,7 +61,7 @@ _PROMISE_ACTION_ALIASES = {
 _SPLIT_RE = re.compile(r"[,，、;；/|]+")
 
 
-def normalize_polarity(raw: Any) -> Optional[str]:
+def normalize_polarity(raw: Any) -> str | None:
     if raw is None:
         return None
     key = str(raw).strip().lower()
@@ -70,7 +70,7 @@ def normalize_polarity(raw: Any) -> Optional[str]:
     return _POLARITY_ALIASES.get(key)
 
 
-def normalize_turning_point(raw: Any) -> Optional[str]:
+def normalize_turning_point(raw: Any) -> str | None:
     if raw is None:
         return None
     key = str(raw).strip().lower()
@@ -79,7 +79,7 @@ def normalize_turning_point(raw: Any) -> Optional[str]:
     return _TURNING_ALIASES.get(key)
 
 
-def normalize_promise_action_kind(raw: Any) -> Optional[str]:
+def normalize_promise_action_kind(raw: Any) -> str | None:
     if raw is None:
         return None
     return _PROMISE_ACTION_ALIASES.get(str(raw).strip().lower())

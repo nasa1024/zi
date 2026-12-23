@@ -42,7 +42,7 @@ def to_unit(value: float, from_unit: str, to_unit: str) -> float:
 
 
 def validate_numeric_conservation(
-    claims: list, world: "WorldState", conn: sqlite3.Connection
+    claims: list, world: WorldState, conn: sqlite3.Connection
 ) -> list[Issue]:
     """Check numeric conservation per §04.3.5."""
     issues = []

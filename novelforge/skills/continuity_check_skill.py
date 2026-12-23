@@ -6,7 +6,8 @@
 from __future__ import annotations
 
 import json
-from typing import Any, Mapping, Optional
+from typing import Any, Optional
+from collections.abc import Mapping
 
 from ..control_plane.skill_base import DoDOutcome, Skill, SkillContext, SkillResult
 from ..control_plane.skill_contract import (
@@ -43,7 +44,7 @@ class ContinuityCheckSkill:
     def run(self, ctx: SkillContext) -> SkillResult:
         proposals: list[dict] = ctx.workspace.get("proposals", [])
         draft_text: str = ctx.workspace.get("draft_text", "")
-        world: Optional[WorldState] = ctx.workspace.get("world_state")
+        world: WorldState | None = ctx.workspace.get("world_state")
 
         all_issues = []
 
@@ -73,7 +74,7 @@ class ContinuityCheckSkill:
 
 # ── 确定性检查 ────────────────────────────────────────────────────────────────
 
-def _run_hard_validators(proposals: list[dict], world: Optional[WorldState], ctx: SkillContext) -> list[dict]:
+def _run_hard_validators(proposals: list[dict], world: WorldState | None, ctx: SkillContext) -> list[dict]:
     """确定性硬校验：power / item / knowledge / presence（P2#12 接通）。
 
     历史 bug（修复于 P2#12）：import 名错（validate_item_conservation 不存在）+

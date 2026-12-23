@@ -25,7 +25,7 @@ router = APIRouter(tags=["admin"])
 class BackupResponse(BaseModel):
     backup_id: str
     db_backup_path: str
-    l0_backup_path: Optional[str] = None
+    l0_backup_path: str | None = None
     db_size_bytes: int
     l0_files_copied: int
     timestamp: str
@@ -74,7 +74,7 @@ def create_backup(
     # 2. 复制 l0/ 目录
     l0_src = project_dir / "l0"
     l0_files_copied = 0
-    l0_backup_path: Optional[str] = None
+    l0_backup_path: str | None = None
     if l0_src.exists():
         l0_dst = backup_dir / "l0"
         shutil.copytree(str(l0_src), str(l0_dst))

@@ -14,7 +14,8 @@ from __future__ import annotations
 import json
 import re
 import sqlite3
-from typing import Any, Mapping, Optional
+from typing import Any, Optional
+from collections.abc import Mapping
 
 from ..text_metrics import language_matches
 
@@ -86,10 +87,10 @@ _L3_SYSTEM_EN = (
 
 def scan_canon_signals(
     text: str,
-    known_entity_names: Optional[set] = None,
+    known_entity_names: set | None = None,
     *,
-    language: Optional[str] = None,
-    writing_profile: Optional[Mapping[str, Any]] = None,
+    language: str | None = None,
+    writing_profile: Mapping[str, Any] | None = None,
 ) -> list[dict]:
     """确定性扫 canon 信号。返回 [{type, anchor}]，无信号返回 []。"""
     known = known_entity_names or set()
@@ -135,9 +136,9 @@ def extract_canon_events(
     chapter: int,
     draft_text: str,
     *,
-    known_entity_names: Optional[set] = None,
+    known_entity_names: set | None = None,
     tier: str = "mid",
-    writing_profile: Optional[Mapping[str, Any]] = None,
+    writing_profile: Mapping[str, Any] | None = None,
 ) -> list[dict]:
     """扫信号→（有信号才）LLM 归一化→证据校验→去重→proposal dicts。"""
     profile = _resolve_writing_profile(conn, writing_profile)
@@ -182,7 +183,7 @@ def _llm_normalize(
     draft_text: str,
     signals: list[dict],
     *,
-    writing_profile: Optional[Mapping[str, Any]] = None,
+    writing_profile: Mapping[str, Any] | None = None,
 ) -> list[dict]:
     from ..control_plane.llm.provider import Message
     from ..control_plane.llm.tiers import ModelTier
@@ -238,8 +239,8 @@ def _to_proposal(
     chapter: int,
     draft_text: str,
     *,
-    writing_profile: Optional[Mapping[str, Any]] = None,
-) -> Optional[dict]:
+    writing_profile: Mapping[str, Any] | None = None,
+) -> dict | None:
     from ..contracts import normalize_proposal_fact_type
 
     typ = atom.get("type")
@@ -305,7 +306,7 @@ def _load_known_entities(conn: sqlite3.Connection) -> set:
 
 def _resolve_writing_profile(
     conn: sqlite3.Connection,
-    writing_profile: Optional[Mapping[str, Any]],
+    writing_profile: Mapping[str, Any] | None,
 ) -> dict[str, Any]:
     if writing_profile is not None:
         return _normalize_explicit_profile(writing_profile)
@@ -318,7 +319,7 @@ def _resolve_writing_profile(
 
 
 def _normalize_explicit_profile(
-    writing_profile: Optional[Mapping[str, Any]],
+    writing_profile: Mapping[str, Any] | None,
 ) -> dict[str, Any]:
     profile = dict(writing_profile or {})
     if "content_language" not in profile and profile.get("language"):

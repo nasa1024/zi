@@ -7,7 +7,8 @@ turn_events：SSE 事件持久化，支持 Last-Event-ID 断线续传
 from __future__ import annotations
 
 import json
-from typing import AsyncGenerator, Optional
+from typing import Optional
+from collections.abc import AsyncGenerator
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import StreamingResponse
@@ -241,7 +242,7 @@ async def turn_stream(
     session_id: str,
     turn_id: str,
     request: Request,
-    last_event_id: Optional[int] = None,
+    last_event_id: int | None = None,
     registry: ProjectRegistry = Depends(get_registry),
 ):
     """SSE 流：返回 turn 已持久化的 turn_events 列表，支持 Last-Event-ID 断线续传。
