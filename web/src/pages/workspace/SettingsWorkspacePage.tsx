@@ -1,13 +1,20 @@
 import { useCallback, useEffect, useState } from 'react';
+import type { JSX } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { ApiError, api } from '../../api/client';
 import type {
+  ExportFormat,
+  ExportScope,
   GenreCatalogItem,
   ProjectWritingProfilePatch,
   ProjectWritingProfileResponse,
   WritingProfileCatalogItem,
 } from '../../api/types';
+import ArchiveProjectDialog from '../../components/studio/ArchiveProjectDialog';
 import MemoryPanel from '../../components/studio/MemoryPanel';
+import { LoadingStatus, StatusBanner } from '../../components/ui/StatusBanner';
 import { useWorkspaceOutlet } from '../../components/workspace/WorkspaceShell';
+import { useDocumentTitle } from '../../hooks/useDocumentTitle';
 import {
   audienceRatingLabel,
   contentLanguageLabel,
@@ -81,7 +88,9 @@ function parseMappedList(
 }
 
 export default function SettingsWorkspacePage(): JSX.Element {
+  const navigate = useNavigate();
   const { project, refetchProjects } = useWorkspaceOutlet();
+  useDocumentTitle(`项目设置 · ${project.name} · zi`);
   const [current, setCurrent] = useState<ProjectWritingProfileResponse | null>(null);
   const [profiles, setProfiles] = useState<WritingProfileCatalogItem[]>([]);
   const [genres, setGenres] = useState<GenreCatalogItem[]>([]);
@@ -90,6 +99,10 @@ export default function SettingsWorkspacePage(): JSX.Element {
   const [editing, setEditing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [savedMessage, setSavedMessage] = useState<string | null>(null);
+  const [archiveDialogOpen, setArchiveDialogOpen] = useState(false);
+  const [hasRunningSession, setHasRunningSession] = useState(false);
+  const [restoring, setRestoring] = useState(false);
+  const [lifecycleError, setLifecycleError] = useState<string | null>(null);
 
   const [contentLanguage, setContentLanguage] = useState(project.content_language ?? 'zh-CN');
   const [targetMarket, setTargetMarket] = useState('cn_web');
@@ -102,6 +115,12 @@ export default function SettingsWorkspacePage(): JSX.Element {
   const [contentWarningsText, setContentWarningsText] = useState('');
   const [effectiveFromChapter, setEffectiveFromChapter] = useState(project.chapter_count + 1);
   const [changeReason, setChangeReason] = useState('');
+  const [exportFormat, setExportFormat] = useState<ExportFormat>('md');
+  const [exportScope, setExportScope] = useState<Exclude<ExportScope, 'chapter'>>('book');
+  const [exportIncludeBible, setExportIncludeBible] = useState(true);
+  const [exporting, setExporting] = useState(false);
+  const [exportMessage, setExportMessage] = useState<string | null>(null);
+  const [exportError, setExportError] = useState<string | null>(null);
 
   const applyCurrent = useCallback((profile: ProjectWritingProfileResponse) => {
     setCurrent(profile);
@@ -145,6 +164,38 @@ export default function SettingsWorkspacePage(): JSX.Element {
   }, [applyCurrent, project.project_id]);
 
   useEffect(() => { void load(); }, [load]);
+
+  useEffect(() => {
+    if (project.archived) {
+      setHasRunningSession(false);
+      return;
+    }
+    let cancelled = false;
+    void api.listAgentSessions(project.project_id)
+      .then((sessions) => {
+        if (!cancelled) {
+          setHasRunningSession(sessions.some((session) => session.status === 'running'));
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setHasRunningSession(false);
+      });
+    return () => { cancelled = true; };
+  }, [project.archived, project.project_id]);
+
+  const handleRestore = async (): Promise<void> => {
+    if (restoring) return;
+    setRestoring(true);
+    setLifecycleError(null);
+    try {
+      await api.restoreProject(project.project_id);
+      refetchProjects();
+    } catch (restoreError) {
+      setLifecycleError(message(restoreError, '恢复作品失败，请稍后重试。'));
+    } finally {
+      setRestoring(false);
+    }
+  };
 
   useEffect(() => {
     if (!editing || !current) return;
@@ -257,8 +308,26 @@ export default function SettingsWorkspacePage(): JSX.Element {
     });
   };
 
+  const handleExportDownload = async () => {
+    setExporting(true);
+    setExportError(null);
+    setExportMessage(null);
+    try {
+      const filename = await api.downloadProjectExport(project.project_id, {
+        format: exportFormat,
+        scope: exportScope,
+        include_bible: exportScope === 'book' ? exportIncludeBible : false,
+      });
+      setExportMessage(`已开始下载：${filename}`);
+    } catch (err) {
+      setExportError(userFacingError(err, '导出失败，请稍后重试。'));
+    } finally {
+      setExporting(false);
+    }
+  };
+
   return (
-    <main className="routed-workspace-page settings-route-page">
+    <main id="main-content" tabIndex={-1} className="routed-workspace-page settings-route-page">
       <header className="route-page-head">
         <div><span>项目配置 · 仅影响本作品</span><h1>项目设置</h1></div>
         <p>写作配置按版本保存，只影响生效章节之后的生成；已有正文与已确认设定不会被改写。</p>
@@ -270,9 +339,16 @@ export default function SettingsWorkspacePage(): JSX.Element {
           {!loading && current && !editing && <button type="button" className="nf-btn" onClick={() => { setEditing(true); setSavedMessage(null); }}>修改未来章节配置</button>}
         </div>
 
-        {error && <div className="nf-msg err" role="alert"><span>⚠</span><span>{error}</span><button type="button" className="nf-btn-sm" onClick={() => void load()}>重试</button></div>}
-        {savedMessage && <div className="nf-msg"><span>✓</span><span>{savedMessage}</span></div>}
-        {loading ? <div className="workspace-loading"><span className="nf-spin" /> 正在读取写作配置…</div> : current && (
+        {error && (
+          <StatusBanner
+            tone="err"
+            actions={<button type="button" className="nf-btn-sm" onClick={() => void load()}>重试</button>}
+          >
+            {error}
+          </StatusBanner>
+        )}
+        {savedMessage && <StatusBanner tone="plain" icon="✓">{savedMessage}</StatusBanner>}
+        {loading ? <LoadingStatus className="workspace-loading">正在读取写作配置…</LoadingStatus> : current && (
           <>
             <div className="profile-current-card">
               <div><span>作品语言</span><b>{contentLanguageLabel(current.content_language, true)}</b><small>{canEditLanguage ? '尚无正文，可直接修改作品语言' : '已有正文；当前版本暂不支持自动迁移作品语言'}</small></div>
@@ -323,7 +399,122 @@ export default function SettingsWorkspacePage(): JSX.Element {
         )}
       </section>
 
+      <section className="writing-profile-panel settings-export-panel">
+        <div className="panel-head">
+          <div>
+            <span>备份 · 迁移 · 离线编辑</span>
+            <h2>导出作品与世界观</h2>
+            <p>只读导出最新章节正文与已确认 Story Bible，不会修改任何章节或世界观数据。</p>
+          </div>
+        </div>
+        {exportError && <div className="nf-msg err" role="alert"><span>⚠</span><span>{exportError}</span></div>}
+        {exportMessage && <div className="nf-msg"><span>✓</span><span>{exportMessage}</span></div>}
+        <div className="settings-export-controls">
+          <div className="nf-field">
+            <label htmlFor="settings-export-scope">导出范围</label>
+            <select
+              id="settings-export-scope"
+              className="nf-select"
+              value={exportScope}
+              onChange={(event) => setExportScope(event.target.value as Exclude<ExportScope, 'chapter'>)}
+              disabled={exporting}
+            >
+              <option value="book">全书正文（全部已写章节）</option>
+              <option value="bible">仅世界观设定集（Story Bible）</option>
+            </select>
+          </div>
+          <div className="nf-field">
+            <label htmlFor="settings-export-format">导出格式</label>
+            <select
+              id="settings-export-format"
+              className="nf-select"
+              value={exportFormat}
+              onChange={(event) => setExportFormat(event.target.value as ExportFormat)}
+              disabled={exporting}
+            >
+              <option value="md">Markdown (.md)</option>
+              <option value="txt">纯文本 (.txt)</option>
+            </select>
+          </div>
+          {exportScope === 'book' && (
+            <label className="settings-export-checkbox">
+              <input
+                type="checkbox"
+                checked={exportIncludeBible}
+                onChange={(event) => setExportIncludeBible(event.target.checked)}
+                disabled={exporting}
+              />
+              <span>在全书末尾附带世界观设定集（Story Bible）</span>
+            </label>
+          )}
+          <div className="settings-export-actions">
+            <button
+              type="button"
+              className="nf-btn pink"
+              onClick={() => { void handleExportDownload(); }}
+              disabled={exporting}
+            >
+              {exporting ? '正在导出…' : `下载 .${exportFormat} 文件`}
+            </button>
+          </div>
+        </div>
+      </section>
+
       <MemoryPanel projectId={project.project_id} />
+
+      <section className="project-lifecycle-panel" aria-labelledby="project-lifecycle-title">
+        <div className="panel-head">
+          <div>
+            <span>{project.archived ? '项目生命周期 · 当前已归档' : '项目生命周期 · 可随时恢复'}</span>
+            <h2 id="project-lifecycle-title">归档作品</h2>
+            <p>
+              {project.archived
+                ? `《${project.name}》目前已从活跃书架隐藏，本地章节、设定与历史记录都完整保留。你可以随时将它恢复到书架。`
+                : `将《${project.name}》从活跃书架隐藏，让书桌只保留正在推进的作品。本地数据不会删除，随时可以从「已归档」恢复。`}
+            </p>
+          </div>
+          {project.archived ? (
+            <button
+              type="button"
+              className="nf-btn"
+              onClick={() => void handleRestore()}
+              disabled={restoring}
+            >
+              {restoring ? '恢复中…' : '恢复到书架'}
+            </button>
+          ) : (
+            <button
+              type="button"
+              className="nf-btn ghost lifecycle-archive-btn"
+              onClick={() => {
+                setLifecycleError(null);
+                setArchiveDialogOpen(true);
+              }}
+            >
+              归档作品
+            </button>
+          )}
+        </div>
+        {lifecycleError && (
+          <div className="nf-msg err" role="alert">
+            <span>⚠</span>
+            <span>{lifecycleError}</span>
+          </div>
+        )}
+      </section>
+
+      <ArchiveProjectDialog
+        project={project}
+        open={archiveDialogOpen}
+        isWorking={hasRunningSession}
+        onClose={() => setArchiveDialogOpen(false)}
+        onArchived={(archived) => {
+          refetchProjects();
+          navigate('/studio', {
+            state: { notice: `已将《${archived.name}》移至归档。` },
+          });
+        }}
+      />
     </main>
   );
 }

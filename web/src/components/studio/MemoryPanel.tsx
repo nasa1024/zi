@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import type { JSX } from 'react';
 import { api } from '../../api/client';
 import type {
   MemoryHealth,
@@ -8,6 +9,7 @@ import type {
   MemorySettingsPatch,
 } from '../../api/types';
 import { memorySettingLabel, memoryWarningText, userFacingError } from '../../utils/uiText';
+import { LoadingStatus, StatusBanner } from '../ui/StatusBanner';
 
 type BooleanSettingKey = 'enable_l2' | 'enable_vector' | 'enable_l3' | 'enable_summaries';
 type NumberSettingKey =
@@ -413,10 +415,10 @@ export default function MemoryPanel({ projectId }: { projectId: string }): JSX.E
       </div>
 
       {loading && !settings && !health && (
-        <span className="nf-loading"><span className="nf-spin" /> 加载记忆状态…</span>
+        <LoadingStatus as="span">加载记忆状态…</LoadingStatus>
       )}
-      {error && <div className="nf-msg err"><span>⚠</span><span>{error}</span></div>}
-      {notice && <div className="nf-msg ok"><span>✓</span><span>{notice}</span></div>}
+      {error && <StatusBanner tone="err">{error}</StatusBanner>}
+      {notice && <StatusBanner tone="ok">{notice}</StatusBanner>}
 
       {health && (
         <section className="memory-section" aria-labelledby="memory-health-title">

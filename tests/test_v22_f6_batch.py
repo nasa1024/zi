@@ -1233,8 +1233,9 @@ class TestRunBatch:
         ]
         assert kinds == ["initial", "continue"]
         prompts = [u for u in users(fake) if "## 连写任务" in u]
-        assert old_key in prompts[0] and new_key not in prompts[0]
-        assert new_key in prompts[1]
+        # 配置块不再输出缓存标识，改以切换后新增的标签区分前后配置
+        assert "热血" not in prompts[0]
+        assert "热血" in prompts[1]
 
     def test_batch_call_exception_fails_without_regeneration(self, db):
         from novelforge.control_plane.batch import run_batch

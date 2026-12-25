@@ -7,6 +7,8 @@
 from __future__ import annotations
 
 import json
+import logging
+import re
 from collections.abc import Mapping
 from typing import Any
 
@@ -18,8 +20,11 @@ from ..control_plane.skill_contract import (
     SkillContract,
     SkillTrigger,
 )
-from ..text_metrics import language_matches
+from ..text_metrics import chapter_window, language_matches
 from ..validators.types import WorldState
+
+logger = logging.getLogger(__name__)
+
 
 _CONTRACT = SkillContract(
     name="continuity_check",
@@ -268,14 +273,29 @@ def _run_soft_check(draft_text: str, proposals: list[dict], ctx: SkillContext) -
         # M1-⑥：跨章软检查共享稳定前缀（前缀缓存命中），设定语境也让软检查更准
         stable = ctx.workspace.get("stable_context", "")
         prefix = f"{stable}\n\n" if stable else ""
+        # 本章契约（无则未来护栏）与当前世界状态紧跟稳定前缀：检查器要对照
+        # 知情关系/当前境界/数值事实，也要知道契约明确要求的内容不是违规。
+        # 只追加在 stable 之后，稳定前缀字节与 CacheHint 不变。
+        contract_block = ctx.workspace.get("chapter_contract_context") or ctx.workspace.get(
+            "future_guardrails", ""
+        )
+        dynamic = ctx.workspace.get("dynamic_context")
+        if contract_block:
+            prefix += f"{contract_block}\n\n"
+        if dynamic:
+            prefix += (
+                f"## Current world state\n{dynamic}\n\n"
+                if english
+                else f"## 世界状态（当前）\n{dynamic}\n\n"
+            )
         if english:
             user_content = (
-                f"{prefix}Draft chapter:\n\n{draft_text[:8000]}\n\n"
+                f"{prefix}Draft chapter:\n\n{chapter_window(draft_text, english=True)}\n\n"
                 f"Extracted proposal summary:\n{json.dumps(proposals[:5], ensure_ascii=False)}"
             )
         else:
             user_content = (
-                f"{prefix}草稿：\n\n{draft_text[:6000]}\n\n"
+                f"{prefix}草稿：\n\n{chapter_window(draft_text, english=False)}\n\n"
                 f"提案摘要：\n{json.dumps(proposals[:5], ensure_ascii=False)}"
             )
         from ..writing_profiles import compile_system_prompt
@@ -293,50 +313,80 @@ def _run_soft_check(draft_text: str, proposals: list[dict], ctx: SkillContext) -
             cache_hint=CacheHint(user_prefix_chars=len(stable)) if stable else None,
         )
         text = resp.text.strip()
-        if text.startswith("["):
-            from ..craft.findings import normalize_findings
+        # 宽容解析：Gemini flash 等常包 ```json 围栏或附说明文字，只认 startswith("[") 会静默放行
+        data = extract_llm_json(text, list)
+        if data is None:
+            if text:
+                logger.warning(
+                    "continuity soft check: unparseable LLM output, no findings (len=%d): %.200r",
+                    len(text),
+                    text,
+                )
+            return []
+        from ..craft.findings import normalize_findings
 
-            findings = normalize_findings(json.loads(text), draft_text, "llm_soft")
-            if english:
-                findings = [
-                    finding
-                    for finding in findings
-                    if language_matches(finding.get("issue", ""), language)
-                    and (
-                        not finding.get("fix") or language_matches(finding.get("fix", ""), language)
-                    )
-                ]
-            return findings
+        findings = normalize_findings(data, draft_text, "llm_soft")
+        if english:
+            findings = [
+                finding
+                for finding in findings
+                if language_matches(finding.get("issue", ""), language)
+                and (not finding.get("fix") or language_matches(finding.get("fix", ""), language))
+            ]
+        return findings
     except Exception:
         pass
     return []
 
 
-def _resolve_writing_profile(ctx: SkillContext) -> dict[str, Any]:
-    explicit = ctx.workspace.get("writing_profile") or ctx.extra.get("writing_profile")
-    if isinstance(explicit, Mapping):
-        profile = dict(explicit)
-        if "content_language" not in profile and profile.get("language"):
-            profile["content_language"] = profile["language"]
-        if "writing_profile_id" not in profile:
-            profile["writing_profile_id"] = profile.get("profile_id") or profile.get("id")
-        if "writing_profile_version" not in profile and profile.get("profile_version") is not None:
-            profile["writing_profile_version"] = profile["profile_version"]
-        profile.setdefault("content_language", "zh-CN")
-        profile.setdefault("prompt_rules", {})
-        profile.setdefault("quality_rules", {})
-        if not profile.get("cache_key") and profile.get("writing_profile_id"):
-            profile["cache_key"] = (
-                f"{profile['content_language']}:{profile['writing_profile_id']}:"
-                f"{profile.get('writing_profile_version', 0)}:{profile.get('prompt_version', 0)}"
-            )
-        return profile
-    try:
-        from ..writing_profiles import get_project_writing_profile
+# ── LLM 输出 JSON 宽容提取（continuity / craft / dedup 共用）────────────────────
 
-        return get_project_writing_profile(
-            ctx.conn,
-            chapter=ctx.target_chapter,
-        )
-    except Exception:
-        return {"content_language": "zh-CN", "prompt_rules": {}, "quality_rules": {}}
+_FENCE_OPEN_RE = re.compile(r"^```[\w-]*[ \t]*\n?")
+_FENCE_CLOSE_RE = re.compile(r"\n?[ \t]*```\s*$")
+
+
+def extract_llm_json(text: str, expect: type = list) -> Any:
+    """从 LLM 输出中取出 expect 类型（list 或 dict）的 JSON 值；取不到返回 None。
+
+    顺序：剥首尾代码围栏（```json / ```）后整段直解 → 扫描原文，取第一个能完整
+    解析的顶层 JSON 值（raw_decode 保证括号平衡，嵌在其他值内部的不算顶层）。
+    不抛异常；None 由调用方按 fail-open 处理并记 warning。
+    """
+    source = (text or "").strip()
+    if not source:
+        return None
+    body = _FENCE_CLOSE_RE.sub("", _FENCE_OPEN_RE.sub("", source)).strip()
+    try:
+        value = json.loads(body)
+    except ValueError:
+        pass
+    else:
+        if isinstance(value, expect):
+            return value
+    decoder = json.JSONDecoder()
+    i = 0
+    n = len(source)
+    while i < n:
+        if source[i] not in "[{":
+            i += 1
+            continue
+        try:
+            value, end = decoder.raw_decode(source, i)
+        except ValueError:
+            i += 1
+            continue
+        if isinstance(value, expect):
+            return value
+        i = end  # 跳过整个非目标类型的值，不深入其内部
+    return None
+
+
+def _resolve_writing_profile(ctx: SkillContext) -> dict[str, Any]:
+    from ..writing_profiles import resolve_writing_profile
+
+    explicit = ctx.workspace.get("writing_profile") or ctx.extra.get("writing_profile")
+    return resolve_writing_profile(
+        ctx.conn,
+        explicit if isinstance(explicit, Mapping) else None,
+        chapter=getattr(ctx, "target_chapter", None),
+    )

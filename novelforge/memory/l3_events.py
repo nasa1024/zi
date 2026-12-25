@@ -18,7 +18,8 @@ import sqlite3
 from collections.abc import Mapping
 from typing import Any
 
-from ..text_metrics import language_matches
+from ..text_metrics import chapter_window, language_matches
+from ..writing_profiles import normalize_explicit_writing_profile, resolve_writing_profile
 
 # §06.2.3 L3 触发的四类 canon 原子
 CANON_TYPES = {"world_rule", "new_entity", "foreshadowing", "constraint"}
@@ -151,7 +152,7 @@ def scan_canon_signals(
     text = text or ""
     sigs: list[dict] = []
 
-    profile = _normalize_explicit_profile(writing_profile)
+    profile = normalize_explicit_writing_profile(writing_profile)
     selected_language = str(language or profile.get("content_language") or "zh-CN")
     english = selected_language.lower().replace("_", "-").startswith("en")
 
@@ -195,7 +196,7 @@ def extract_canon_events(
     writing_profile: Mapping[str, Any] | None = None,
 ) -> list[dict]:
     """扫信号→（有信号才）LLM 归一化→证据校验→去重→proposal dicts。"""
-    profile = _resolve_writing_profile(conn, writing_profile)
+    profile = resolve_writing_profile(conn, writing_profile)
     language = str(profile.get("content_language") or "zh-CN")
     if known_entity_names is None:
         known_entity_names = _load_known_entities(conn)
@@ -249,14 +250,15 @@ def _llm_normalize(
     from ..writing_profiles import compile_system_prompt
 
     mt = getattr(ModelTier, {"fast": "FAST", "mid": "MID", "strong": "STRONG"}.get(tier, "MID"))
-    profile = _normalize_explicit_profile(writing_profile)
+    profile = normalize_explicit_writing_profile(writing_profile)
     language = str(profile.get("content_language") or "zh-CN")
     english = language.lower().replace("_", "-").startswith("en")
     hint = (", " if english else "、").join(sorted({s["type"] for s in signals}))
     user_content = (
-        f"Detected possible canon signal classes: {hint}. Chapter source:\n\n{draft_text[:8000]}"
+        f"Detected possible canon signal classes: {hint}. Chapter source:\n\n"
+        f"{chapter_window(draft_text, english=True)}"
         if english
-        else f"本章疑似含 canon 信号（{hint}）。正文：\n\n{draft_text[:6000]}"
+        else f"本章疑似含 canon 信号（{hint}）。正文：\n\n{chapter_window(draft_text, english=False)}"
     )
     system = compile_system_prompt(
         _L3_SYSTEM,
@@ -312,7 +314,7 @@ def _to_proposal(
         return None
     if evidence not in draft_text:  # §06.3.1 证据后验校验
         return None
-    profile = _normalize_explicit_profile(writing_profile)
+    profile = normalize_explicit_writing_profile(writing_profile)
     language = str(profile.get("content_language") or "zh-CN")
     english = language.lower().replace("_", "-").startswith("en")
     if english and not language_matches(statement, language):
@@ -364,38 +366,3 @@ def _load_known_entities(conn: sqlite3.Connection) -> set:
         return {r["canonical_name"] for r in rows if r["canonical_name"]}
     except Exception:
         return set()
-
-
-def _resolve_writing_profile(
-    conn: sqlite3.Connection,
-    writing_profile: Mapping[str, Any] | None,
-) -> dict[str, Any]:
-    if writing_profile is not None:
-        return _normalize_explicit_profile(writing_profile)
-    try:
-        from ..writing_profiles import get_project_writing_profile
-
-        return get_project_writing_profile(conn)
-    except Exception:
-        return {"content_language": "zh-CN", "prompt_rules": {}, "quality_rules": {}}
-
-
-def _normalize_explicit_profile(
-    writing_profile: Mapping[str, Any] | None,
-) -> dict[str, Any]:
-    profile = dict(writing_profile or {})
-    if "content_language" not in profile and profile.get("language"):
-        profile["content_language"] = profile["language"]
-    if "writing_profile_id" not in profile:
-        profile["writing_profile_id"] = profile.get("profile_id") or profile.get("id")
-    if "writing_profile_version" not in profile and profile.get("profile_version") is not None:
-        profile["writing_profile_version"] = profile["profile_version"]
-    profile.setdefault("content_language", "zh-CN")
-    profile.setdefault("prompt_rules", {})
-    profile.setdefault("quality_rules", {})
-    if not profile.get("cache_key") and profile.get("writing_profile_id"):
-        profile["cache_key"] = (
-            f"{profile['content_language']}:{profile['writing_profile_id']}:"
-            f"{profile.get('writing_profile_version', 0)}:{profile.get('prompt_version', 0)}"
-        )
-    return profile

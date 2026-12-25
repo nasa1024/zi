@@ -1,7 +1,9 @@
 import { useEffect, useState } from 'react';
+import type { JSX } from 'react';
 import { api } from '../../api/client';
 import type { GeneratedPlanWindow } from '../../api/types';
 import { userFacingError } from '../../utils/uiText';
+import PlanCandidateCard from './PlanCandidateCard';
 
 interface PlanWindowBoardProps {
   projectId: string;
@@ -91,19 +93,15 @@ export default function PlanWindowBoard({ projectId, defaultStartChapter, onChan
             const optionId = candidate.id;
             const recommended = optionId != null && optionId === window.recommended_option_id;
             return (
-              <article className={recommended ? 'recommended' : ''} key={optionId ?? index}>
-                <div className="plan-window-index">路线 {index + 1}{recommended && <span>智能推荐</span>}</div>
-                <h3>{candidate.title || `未来 ${candidate.chapters.length} 章`}</h3>
-                {candidate.summary && <p>{candidate.summary}</p>}
-                <ol>
-                  {candidate.chapters.map((chapter) => (
-                    <li key={chapter.chapter}><b>{chapter.chapter}</b><span>{chapter.title || chapter.goal || '待定'}</span></li>
-                  ))}
-                </ol>
-                <button type="button" onClick={() => void approve(optionId)} disabled={approving != null}>
-                  {approving === (optionId ?? 'recommended') ? '采用中…' : '采用这条路线'}
-                </button>
-              </article>
+              <PlanCandidateCard
+                key={optionId ?? index}
+                candidate={candidate}
+                index={index}
+                recommended={recommended}
+                actionLabel={approving === (optionId ?? 'recommended') ? '采用中…' : '采用这条路线'}
+                actionDisabled={approving != null}
+                onAction={() => void approve(optionId)}
+              />
             );
           })}
         </div>

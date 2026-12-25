@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
+from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
@@ -118,10 +119,57 @@ class TestProjects:
     def test_archive_project(self, client, project):
         r = client.delete(f"/v1/projects/{project}")
         assert r.status_code == 204
-        # 归档后不出现在列表
+        # 归档后不出现在默认列表
         r2 = client.get("/v1/projects")
         ids = [p["project_id"] for p in r2.json()]
         assert project not in ids
+
+    def test_list_projects_include_archived_and_restore(self, client, tmp_data, project):
+        # 再创建一个活跃项目，确认活跃与归档项目都能正确区分
+        active_resp = client.post("/v1/projects", json={"name": "活跃小说", "genre": "wuxia"})
+        assert active_resp.status_code == 201
+        active_id = active_resp.json()["project_id"]
+
+        # 归档第一个项目
+        arch_resp = client.delete(f"/v1/projects/{project}")
+        assert arch_resp.status_code == 204
+
+        # 本地 SQLite 文件必须完整保留
+        project_info = client.get(f"/v1/projects/{project}")
+        assert project_info.status_code == 200
+        db_file = Path(project_info.json()["db_path"])
+        assert db_file.exists()
+
+        # 默认列表仅含活跃项目
+        default_list = client.get("/v1/projects")
+        assert default_list.status_code == 200
+        default_ids = [p["project_id"] for p in default_list.json()]
+        assert active_id in default_ids
+        assert project not in default_ids
+
+        # include_archived=true 包含归档项目且 archived=True
+        all_list = client.get("/v1/projects", params={"include_archived": "true"})
+        assert all_list.status_code == 200
+        by_id = {p["project_id"]: p for p in all_list.json()}
+        assert active_id in by_id and by_id[active_id]["archived"] is False
+        assert project in by_id and by_id[project]["archived"] is True
+
+        # 恢复归档项目
+        restore_resp = client.post(f"/v1/projects/{project}/restore")
+        assert restore_resp.status_code == 200
+        restored = restore_resp.json()
+        assert restored["project_id"] == project
+        assert restored["archived"] is False
+
+        # 恢复后重新出现在默认列表
+        after_restore = client.get("/v1/projects")
+        assert after_restore.status_code == 200
+        after_ids = [p["project_id"] for p in after_restore.json()]
+        assert project in after_ids
+
+    def test_restore_nonexistent_returns_404(self, client, tmp_data):
+        r = client.post("/v1/projects/nonexistent_id/restore")
+        assert r.status_code == 404
 
 
 # ── 2. Health ─────────────────────────────────────────────────────────────────

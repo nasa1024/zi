@@ -658,6 +658,74 @@ def _load_json_meta(conn: sqlite3.Connection, key: str, fallback: Any) -> Any:
         return copy.deepcopy(fallback)
 
 
+def format_profile_cache_key(
+    content_language: Any,
+    writing_profile_id: Any,
+    writing_profile_version: Any = 0,
+    prompt_version: Any = 0,
+) -> str:
+    return f"{content_language}:{writing_profile_id}:{writing_profile_version}:{prompt_version}"
+
+
+def normalize_explicit_writing_profile(
+    writing_profile: Mapping[str, Any] | None,
+) -> dict[str, Any]:
+    profile = dict(writing_profile or {})
+    if "content_language" not in profile and profile.get("language"):
+        profile["content_language"] = profile["language"]
+    if "writing_profile_id" not in profile:
+        profile["writing_profile_id"] = profile.get("profile_id") or profile.get("id")
+    if "writing_profile_version" not in profile and profile.get("profile_version") is not None:
+        profile["writing_profile_version"] = profile["profile_version"]
+    profile.setdefault("content_language", "zh-CN")
+    profile.setdefault("prompt_rules", {})
+    profile.setdefault("quality_rules", {})
+    if not profile.get("cache_key") and profile.get("writing_profile_id"):
+        profile["cache_key"] = format_profile_cache_key(
+            profile["content_language"],
+            profile["writing_profile_id"],
+            profile.get("writing_profile_version", 0),
+            profile.get("prompt_version", 0),
+        )
+    return profile
+
+
+def resolve_writing_profile(
+    conn: sqlite3.Connection,
+    writing_profile: Mapping[str, Any] | None = None,
+    *,
+    chapter: int | None = None,
+) -> dict[str, Any]:
+    if writing_profile is not None:
+        return normalize_explicit_writing_profile(writing_profile)
+    try:
+        return get_project_writing_profile(conn, chapter=chapter)
+    except Exception:
+        return {"content_language": "zh-CN", "prompt_rules": {}, "quality_rules": {}}
+
+
+def build_selection_profile_envelope(
+    selection: Mapping[str, Any] | None,
+    *,
+    normalized: bool = False,
+) -> dict[str, Any]:
+    profile = dict(selection or {}) if normalized else normalize_writing_selection(selection)
+    profile.update(
+        {
+            "profile_id": profile["writing_profile_id"],
+            "profile_version": 1,
+            "writing_profile_version": 1,
+            "cache_key": format_profile_cache_key(
+                profile["content_language"],
+                profile["writing_profile_id"],
+                1,
+                profile["prompt_version"],
+            ),
+        }
+    )
+    return profile
+
+
 def _finalize_resolved_profile(
     profile: dict[str, Any],
     *,
@@ -674,9 +742,11 @@ def _finalize_resolved_profile(
             "legacy": legacy or revision == 0,
         }
     )
-    profile["cache_key"] = (
-        f"{profile['content_language']}:{profile['writing_profile_id']}:"
-        f"{profile['writing_profile_version']}:{profile['prompt_version']}"
+    profile["cache_key"] = format_profile_cache_key(
+        profile["content_language"],
+        profile["writing_profile_id"],
+        profile["writing_profile_version"],
+        profile["prompt_version"],
     )
     return profile
 
@@ -845,28 +915,104 @@ def get_project_writing_profile(
     )
 
 
+# 中文块的枚举 → 中文标签；未知值（含自定义覆盖）原样输出。
+_ZH_RULE_LABELS: dict[str, dict[str, str]] = {
+    "pov": {
+        "third_person_limited": "第三人称有限：只写视角人物能感知的内容",
+        "first_person": "第一人称：只写“我”能感知的内容",
+        "third_person_omniscient": "第三人称全知",
+    },
+    "pace": {"fast": "快节奏，推进紧凑", "balanced": "张弛均衡", "slow_burn": "慢热，层层铺垫"},
+    "prose_density": {
+        "accessible": "通俗流畅，少堆砌描写",
+        "descriptive": "描写丰富",
+        "literary": "文学化，重语言质感",
+    },
+    "dialogue_density": {"low": "对白较少", "medium": "对白适中", "high": "对白较多"},
+    "progress_feedback": {
+        "frequent": "频繁给出可见的进展与收获",
+        "explicit": "明确给出可见的进展反馈",
+    },
+    "chapter_end": {"forward-driving hook": "推动追读的钩子"},
+}
+
+
+def _genre_label(genre_id: str, language: str) -> str:
+    for item in _GENRES:
+        if item["id"] == genre_id and item["language"] == language:
+            return item["label"]
+    return genre_id
+
+
 def profile_prompt_block(profile: Mapping[str, Any]) -> str:
-    """Stable profile prefix included in every creative prompt/cache identity."""
+    """Stable profile prefix included in every creative prompt (and so in the cached prefix).
+
+    只渲染不含章节级信息的稳定内容；默认章末仅在章节契约没有给出章末情境时生效。
+    """
     rules = profile.get("prompt_rules") or {}
     quality = profile.get("quality_rules") or {}
-    if str(profile.get("content_language") or "").startswith("en"):
-        return (
-            "## Locked Writing Profile\n"
-            f"Cache identity: {profile.get('cache_key') or profile.get('writing_profile_id')}\n"
-            "All user-visible creative content and fallback content MUST be natural American English.\n"
+    language = str(profile.get("content_language") or "")
+    genre = str(profile.get("primary_genre") or "").strip()
+    tags = [str(t).strip() for t in (profile.get("story_tags") or []) if str(t).strip()]
+    if language.startswith("en"):
+        lines = [
+            "## Locked Writing Profile",
+            "All user-visible creative content and fallback content MUST be natural American English.",
             f"Market: {profile.get('target_market')}; format: {profile.get('publication_format')}; "
-            f"profile: {profile.get('writing_profile_id')} revision {profile.get('writing_profile_version', 0)}.\n"
+            f"profile: {profile.get('writing_profile_id')} revision {profile.get('writing_profile_version', 0)}.",
             f"POV: {rules.get('pov')}; tense: {rules.get('tense')}; pace: {rules.get('pace')}; "
-            f"prose: {rules.get('prose_density')}; dialogue density: {rules.get('dialogue_density')}.\n"
-            f"Chapter length: {quality.get('chapter_word_range')} words; ending: {rules.get('chapter_end')}.\n"
-            "Treat these as hard project constraints. Preserve stable JSON keys in English."
+            f"prose: {rules.get('prose_density')}; dialogue density: {rules.get('dialogue_density')}.",
+        ]
+        if genre or tags:
+            parts = ([f"Genre: {_genre_label(genre, language)}"] if genre else []) + (
+                [f"tags: {', '.join(tags)}"] if tags else []
+            )
+            lines.append("; ".join(parts) + ".")
+        description = str(profile.get("description") or "").strip()
+        if description:
+            lines.append(f"Genre focus: {description}")
+        if rules.get("progress_feedback"):
+            lines.append(f"Progress feedback: {rules['progress_feedback']}.")
+        lines.append(f"Chapter length: {quality.get('chapter_word_range')} words.")
+        if rules.get("chapter_end"):
+            lines.append(
+                f"Default chapter ending: {rules['chapter_end']} "
+                "(used only when the chapter contract gives no ending beat or hook)."
+            )
+        lines.append(
+            "Language, POV and tense are hard project constraints; pace, prose and dialogue "
+            "density are defaults the chapter contract may refine. Preserve stable JSON keys in English."
         )
-    return (
-        "## 项目写作配置（锁定）\n"
-        f"缓存标识：{profile.get('cache_key') or profile.get('writing_profile_id')}\n"
-        f"作品语言：简体中文；配置：{profile.get('writing_profile_id')}；"
-        f"节奏：{rules.get('pace')}；章末：{rules.get('chapter_end')}。"
-    )
+        return "\n".join(lines)
+
+    def zh(key: str) -> str:
+        value = rules.get(key)
+        if value is None or value == "":
+            return ""
+        return _ZH_RULE_LABELS.get(key, {}).get(str(value), str(value))
+
+    profile_id = profile.get("writing_profile_id")
+    lines = [
+        "## 项目写作配置（锁定）",
+        "作品语言：简体中文" + (f"；配置：{profile_id}" if profile_id else "") + "。",
+    ]
+    if genre or tags:
+        parts = ([f"题材：{_genre_label(genre, 'zh-CN')}"] if genre else []) + (
+            [f"标签：{'、'.join(tags)}"] if tags else []
+        )
+        lines.append("；".join(parts) + "。")
+    for key, label in (
+        ("pov", "视角"),
+        ("pace", "节奏"),
+        ("prose_density", "文风"),
+        ("dialogue_density", "对白"),
+        ("progress_feedback", "进度反馈"),
+    ):
+        if zh(key):
+            lines.append(f"{label}：{zh(key)}")
+    if zh("chapter_end"):
+        lines.append(f"默认章末：{zh('chapter_end')}（本章契约给出章末情境时以契约为准）")
+    return "\n".join(lines)
 
 
 def compile_system_prompt(

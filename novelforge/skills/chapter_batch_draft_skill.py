@@ -28,7 +28,7 @@ from ..control_plane.skill_base import DoDOutcome, SkillContext, SkillResult
 from ..control_plane.skill_contract import DoDCheck, IOSpec, SkillContract, SkillTrigger
 from ..text_metrics import count_content_units, language_matches
 from ..writing_profiles import compile_system_prompt, get_project_writing_profile
-from .chapter_draft_skill import _fmt_beats
+from .chapter_draft_skill import PROSE_RULES_EN, _fmt_beats
 
 _CONTRACT = SkillContract(
     name="chapter_batch_draft",
@@ -61,7 +61,8 @@ _SYSTEM = """\
 - 标记之外不要输出任何说明、汇总或代码块；不要输出 proposals。
 """
 
-_SYSTEM_EN = """\
+_SYSTEM_EN = (
+    """\
 You are zi's serial drafting assistant. Draft several consecutive
 English-language chapters in one response, following the locked world state,
 each chapter's own contract and beat sheet, and the writing profile.
@@ -77,7 +78,10 @@ skip or add chapters. Each chapter must follow its own contract and beat sheet
 and continue naturally from the end of the previous chapter. Do not add
 commentary, summaries, code fences or proposals outside the markers. Do not
 imitate a named author or copy wording from a style reference.
+
 """
+    + PROSE_RULES_EN
+)
 
 # 中文 / 英文章节标记（解析两种都认，容忍粗体/标题前缀与全角间隔号变体；
 # 中文模型常把章号写成中文数字：【第十二章·开始】）
@@ -415,7 +419,8 @@ class ChapterBatchDraftSkill:
             chapters,
             language=language,
             hard_min=hard_min_units(profile),
-            truncated=resp.stop_reason == "max_tokens",
+            truncated=resp.stop_reason
+            in ("max_tokens", "length"),  # OpenAI 兼容 provider 截断为 "length"
         )
         ws["batch_drafts"] = parsed.drafts
         ws["batch_rejects"] = parsed.rejects

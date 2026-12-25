@@ -1,6 +1,7 @@
-import { useEffect, useMemo, useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
-import { api } from '../../api/client';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import type { JSX } from 'react';
+import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
+import { ApiError, api } from '../../api/client';
 import type {
   AgentChoiceRequest,
   AgentDecisionOption,
@@ -20,6 +21,7 @@ import {
   systemCopyText,
   userFacingError,
 } from '../../utils/uiText';
+import { LoadingStatus, StatusBanner } from '../ui/StatusBanner';
 
 
 interface AgentPanelProps {
@@ -30,6 +32,9 @@ interface AgentPanelProps {
 
 
 const EMPTY_MAP: StoryMap = { plan: null, arcs: [], volumes: [], chapters: [] };
+const BACKGROUND_POLL_MS = 3000;
+// 后端按模型能力夹紧（普通模型 10 章，长输出模型 30 章）。
+const PLANNING_HORIZONS = [3, 5, 8, 10, 15, 20, 30];
 
 const MODE_OPTIONS: Array<{
   value: AgentInteractionMode;
@@ -84,6 +89,15 @@ const VALUE_FIELD_LABELS: Record<string, string> = {
 
 
 function errorMessage(error: unknown, fallback: string): string {
+  // 409 是项目互斥/后台推进冲突，后端给的是纯中文原因，直接展示比通用兜底更有用。
+  if (
+    error instanceof ApiError
+    && error.status === 409
+    && /[\u4e00-\u9fff]/.test(error.message)
+    && !/[A-Za-z]/.test(error.message)
+  ) {
+    return error.message;
+  }
   return userFacingError(error, fallback);
 }
 
@@ -327,7 +341,9 @@ function StoryMapPanel({ map }: { map: StoryMap }): JSX.Element {
 
 
 export default function AgentPanel({ projectId, contentLanguage, onChanged }: AgentPanelProps): JSX.Element {
-  const [searchParams, setSearchParams] = useSearchParams();
+  const [searchParams] = useSearchParams();
+  const navigate = useNavigate();
+  const { hash } = useLocation();
   const requestedSession = searchParams.get('session');
   const [mode, setMode] = useState<AgentInteractionMode>('guided');
   const [governanceMode, setGovernanceMode] = useState<'human_gate' | 'hybrid' | 'auto_promote'>('human_gate');
@@ -340,11 +356,17 @@ export default function AgentPanel({ projectId, contentLanguage, onChanged }: Ag
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [pollError, setPollError] = useState<string | null>(null);
 
   const modeInfo = useMemo(
     () => MODE_OPTIONS.find((item) => item.value === mode) ?? MODE_OPTIONS[0],
     [mode],
   );
+
+  // setSearchParams 只写 search 会丢掉 hash（#direction），选择后整页重挂载就回不到定方向区。
+  const replaceSearch = (params: URLSearchParams): void => {
+    navigate({ search: `?${params.toString()}`, hash }, { replace: true });
+  };
 
   const acceptSession = (next: AgentSessionResponse): void => {
     setSession(next);
@@ -352,7 +374,7 @@ export default function AgentPanel({ projectId, contentLanguage, onChanged }: Ag
     setRecent((rows) => [next, ...rows.filter((row) => row.session_id !== next.session_id)]);
     const params = new URLSearchParams(searchParams);
     params.set('session', next.session_id);
-    setSearchParams(params, { replace: true });
+    replaceSearch(params);
   };
 
   useEffect(() => {
@@ -387,6 +409,42 @@ export default function AgentPanel({ projectId, contentLanguage, onChanged }: Ag
     return () => { alive = false; };
   }, [projectId, requestedSession]);
 
+  // 后台连写：每 3 秒拉一次会话快照；结束（running_in_background 变 false）后刷新一次项目进度。
+  const onChangedRef = useRef(onChanged);
+  useEffect(() => {
+    onChangedRef.current = onChanged;
+  }, [onChanged]);
+  const pollingSessionId = session?.running_in_background ? session.session_id : null;
+  useEffect(() => {
+    if (!pollingSessionId) return undefined;
+    let alive = true;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const schedule = (): void => {
+      timer = setTimeout(() => {
+        api.getAgentSession(projectId, pollingSessionId)
+          .then((next) => {
+            if (!alive) return;
+            setPollError(null);
+            setSession(next);
+            setStoryMap(next.story_map || EMPTY_MAP);
+            setRecent((rows) => rows.map((row) => (row.session_id === next.session_id ? next : row)));
+            if (next.running_in_background) schedule();
+            else onChangedRef.current();
+          })
+          .catch((err) => {
+            if (!alive) return;
+            setPollError(errorMessage(err, '后台进度暂时无法刷新，稍后会自动重试。'));
+            schedule();
+          });
+      }, BACKGROUND_POLL_MS);
+    };
+    schedule();
+    return () => {
+      alive = false;
+      if (timer) clearTimeout(timer);
+    };
+  }, [projectId, pollingSessionId]);
+
   const start = async (): Promise<void> => {
     setBusy(true);
     setError(null);
@@ -397,6 +455,8 @@ export default function AgentPanel({ projectId, contentLanguage, onChanged }: Ag
         hints: hints.trim() || null,
         planning_horizon: planningHorizon,
         auto_chapters: autoChapters,
+        // 自动连写走后台线程，接口立即返回，避免长请求被代理切断。
+        ...(mode === 'autonomous' ? { background: true } : {}),
       });
       acceptSession(next);
       onChanged();
@@ -441,7 +501,7 @@ export default function AgentPanel({ projectId, contentLanguage, onChanged }: Ag
     setSession(null);
     const params = new URLSearchParams(searchParams);
     params.delete('session');
-    setSearchParams(params, { replace: true });
+    replaceSearch(params);
     setError(null);
   };
 
@@ -455,6 +515,14 @@ export default function AgentPanel({ projectId, contentLanguage, onChanged }: Ag
   const autoReason = autoSelection && typeof autoSelection === 'object'
     ? String((autoSelection as Record<string, unknown>).reason ?? '')
     : '';
+  const inBackground = Boolean(session?.running_in_background);
+  const sessionErrorRaw = session?.error || session?.state.last_error || '';
+  // 错误原文多为 "RuntimeError: …"，只在纯中文时原样展示。
+  const sessionError = sessionErrorRaw
+    ? agentCopyText(sessionErrorRaw, '生成过程中出现问题，请稍后重试或继续推进。')
+    : '';
+  const generatedCount = Number(session?.state.chapters_generated ?? 0) || 0;
+  const targetCount = Number(session?.state.auto_chapters ?? 0) || 0;
 
   return (
     <div className="studio-panel agent-panel">
@@ -471,7 +539,7 @@ export default function AgentPanel({ projectId, contentLanguage, onChanged }: Ag
               className="nf-select"
               value={session?.session_id ?? ''}
               onChange={(event) => void openRecent(event.target.value)}
-              disabled={busy}
+              disabled={busy || inBackground}
             >
               <option value="">选择历史创作记录…</option>
               {recent.map((item, index) => (
@@ -485,19 +553,18 @@ export default function AgentPanel({ projectId, contentLanguage, onChanged }: Ag
       </div>
 
       {loading ? (
-        <div className="nf-loading"><span className="nf-spin" /> 正在恢复创作现场…</div>
+        <LoadingStatus>正在恢复创作现场…</LoadingStatus>
       ) : (
         <>
           {(!session || session.status === 'finished') && (
             <section className="agent-launch">
               {session?.status === 'finished' && (
-                <div className="agent-finished">
-                  <span>✓</span>
+                <StatusBanner tone="custom" className="agent-finished" icon="✓">
                   <div>
                     <b>本次创作会话已保存</b>
                     <p>正文、选择、未来计划和当前进度都已保留，可以开始下一次会话。</p>
                   </div>
-                </div>
+                </StatusBanner>
               )}
 
               <div className="agent-mode-grid">
@@ -506,6 +573,7 @@ export default function AgentPanel({ projectId, contentLanguage, onChanged }: Ag
                     type="button"
                     key={item.value}
                     className={`agent-mode-card${mode === item.value ? ' active' : ''}`}
+                    aria-pressed={mode === item.value}
                     onClick={() => setMode(item.value)}
                     disabled={busy}
                   >
@@ -535,10 +603,11 @@ export default function AgentPanel({ projectId, contentLanguage, onChanged }: Ag
                     onChange={(event) => setPlanningHorizon(Number(event.target.value))}
                     disabled={busy}
                   >
-                    {[3, 5, 8, 10].map((value) => (
+                    {PLANNING_HORIZONS.map((value) => (
                       <option key={value} value={value}>向后规划 {value} 章</option>
                     ))}
                   </select>
+                  <small className="field-help">超过当前模型上限时自动收窄</small>
                 </label>
                 <label className="nf-field">
                   <span>设定确认方式</span>
@@ -581,14 +650,17 @@ export default function AgentPanel({ projectId, contentLanguage, onChanged }: Ag
           {session && session.status !== 'finished' && (
             <section className="agent-workflow">
               <div className="agent-status-strip">
-                <span className="agent-live-dot" />
-                <b>{agentStageLabel(session.stage)}</b>
-                <span>{interactionModeLabel(session.interaction_mode)} · {sessionStatusLabel(session.status)}</span>
-                {session.state.current_chapter != null && (
-                  <span>第 {session.state.current_chapter} 章</span>
-                )}
+                <span className="agent-live-dot" aria-hidden="true" />
+                <StatusBanner as="span" tone="custom" className="agent-status-live" icon={null}>
+                  <b>{agentStageLabel(session.stage)}</b>
+                  <span>{interactionModeLabel(session.interaction_mode)} · {sessionStatusLabel(session.status)}</span>
+                  {session.state.current_chapter != null && (
+                    <span>第 {session.state.current_chapter} 章</span>
+                  )}
+                </StatusBanner>
                 <small>创作记录已保留</small>
-                <button type="button" className="nf-btn-sm" onClick={newSession} disabled={busy}>
+                {/* 后台连写期间不能另起会话，避免同一本书被两个会话同时推进。 */}
+                <button type="button" className="nf-btn-sm" onClick={newSession} disabled={busy || inBackground}>
                   新会话
                 </button>
               </div>
@@ -600,6 +672,12 @@ export default function AgentPanel({ projectId, contentLanguage, onChanged }: Ag
                     <b>{agentCopyText(lastOption.title, '已选方案', contentLanguage)}</b>
                     {autoReason && <p>{agentCopyText(autoReason, '已根据候选评分自动选择。', contentLanguage)}</p>}
                   </div>
+                </div>
+              )}
+
+              {sessionError && (
+                <div className="nf-msg err" role="alert">
+                  <span>⚠</span><span>上一步失败：{sessionError}</span>
                 </div>
               )}
 
@@ -643,17 +721,37 @@ export default function AgentPanel({ projectId, contentLanguage, onChanged }: Ag
                     )}
                   </div>
                 </>
+              ) : inBackground ? (
+                <div className="nf-msg info" role="status">
+                  <span className="nf-spin" />
+                  <span>
+                    后台连写中：已完成 {generatedCount} / {targetCount || '?'} 章。
+                    可以离开本页，进度会保存在创作记录里。
+                  </span>
+                </div>
+              ) : session.status !== 'awaiting_choice' ? (
+                <div className="agent-decision-actions">
+                  <span className="nf-loading">创作助手停在当前步骤，没有在后台运行。</span>
+                  <button
+                    type="button"
+                    className="nf-btn blue"
+                    onClick={() => void choose({ action: 'auto' })}
+                    disabled={busy}
+                  >
+                    {busy ? <><span className="nf-spin" /> 推进中…</> : '继续推进'}
+                  </button>
+                </div>
               ) : (
-                <div className="nf-loading"><span className="nf-spin" /> 创作助手正在推进下一阶段…</div>
+                <LoadingStatus>创作助手正在推进下一阶段…</LoadingStatus>
               )}
             </section>
           )}
 
-          {error && (
-            <div className="nf-msg err" role="alert">
-              <span>⚠</span><span>{error}</span>
-            </div>
+          {session?.status === 'finished' && sessionError && (
+            <StatusBanner tone="err">上一步失败：{sessionError}</StatusBanner>
           )}
+
+          {(error || pollError) && <StatusBanner tone="err">{error || pollError}</StatusBanner>}
 
           <StoryMapPanel map={storyMap} />
 

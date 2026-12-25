@@ -1,3 +1,4 @@
+import type { JSX } from 'react';
 import { Link } from 'react-router-dom';
 import type { StoryMapChapter, VolumeInfo } from '../../api/types';
 
@@ -75,13 +76,18 @@ export default function StorySpine({
       </nav>
 
       <div className="story-spine-actions">
-        <Link
-          className={`spine-step${currentChapter <= 1 ? ' disabled' : ''}`}
-          aria-disabled={currentChapter <= 1}
-          to={`/studio/${encodeURIComponent(projectId)}/write/${Math.max(1, currentChapter - 1)}${workspaceSearch}`}
-        >
-          ← 上一章
-        </Link>
+        {currentChapter <= 1 ? (
+          <span className="spine-step disabled" aria-disabled="true">
+            ← 上一章
+          </span>
+        ) : (
+          <Link
+            className="spine-step"
+            to={`/studio/${encodeURIComponent(projectId)}/write/${currentChapter - 1}${workspaceSearch}`}
+          >
+            ← 上一章
+          </Link>
+        )}
         <Link
           className="spine-step"
           to={`/studio/${encodeURIComponent(projectId)}/write/${currentChapter + 1}${workspaceSearch}`}

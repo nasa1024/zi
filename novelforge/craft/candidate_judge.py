@@ -25,6 +25,7 @@ from typing import Any
 
 from ..control_plane.llm.tiers import ModelTier
 from ..text_metrics import count_words, language_matches
+from ..text_metrics import head_tail as _head_tail
 from ..writing_profiles import compile_system_prompt
 from .language_quality import (
     check_english_quality,
@@ -39,6 +40,7 @@ _JUDGE_SYSTEM = """\
 ① 钩子力度（章末悬念是否抓人；若本章目标含细纲契约承诺的钩子类型，以是否兑现承诺为准）② 节奏（张弛是否得当）
 ③ 人物声音（对话/行为是否符合人设）④ 与本章目标的契合度
 ⑤ plan_fidelity（是否完成本章契约，并继续推动本卷和主线目标）
+长稿中段可能以「…[中略 N 字]…」省略，该标记不是正文；章首与章末原文保留。
 
 输出 JSON 对象（不要其他说明）：
 {"winner": 候选编号(从0起), "scores": [各候选0-10总分], "reason": "30字内理由"}
@@ -48,7 +50,9 @@ _ENGLISH_JUDGE_SYSTEM = """\
 You are a web-serial fiction editor. Compare candidates for the same chapter on:
 1) completion of the chapter contract and forward hook, 2) pacing, 3) character
 voice, 4) fit with the chapter goal, and 5) adherence to the supplied writing
-profile and long-term plan. Return JSON only:
+profile and long-term plan. Long candidates may elide the middle as
+"…[N chars omitted]…"; that marker is not story text, and the opening and ending
+are kept verbatim. Return JSON only:
 {"winner": zero-based candidate index, "scores": [0-10 scores], "reason": "brief reason"}
 """
 
@@ -64,10 +68,12 @@ def select_best(
     judge_tier: str = "mid",
     writing_profile: dict | None = None,
     judge_both_orders: bool = True,
+    ai_tone: bool = True,
 ) -> dict:
     """从候选列表选出最优。candidates 元素：{draft_text, proposals}。
 
     judge_both_orders=True（默认）时第 5 级评委正序、逆序各判一次，见 _judge_finalists。
+    ai_tone=True 时第 4c 级按 AI 腔越界项数淘汰明显更差的候选（见 ai_tone.py）。
     """
     n = len(candidates)
     contract_scores = [1.0] * n
@@ -96,6 +102,7 @@ def select_best(
         "reason": "",
         # v22/F4：None=未做正反两序校验；True/False=两序胜者是否不一致
         "judge_disagreement": None,
+        "ai_tone_out_of_band": [None] * n,  # 4c 级只给进入该级的候选计数
         "judge_verdicts": [],
     }
     if english:
@@ -232,6 +239,25 @@ def select_best(
         if len(finalists) == 1:
             report["winner"] = finalists[0]
             report["reason"] = "profile_adherence_veto"
+            return report
+
+    # ── 4c. AI 腔越界项（确定性）：比最少者多 2 项及以上的候选出局；差 1 项交给评委 ──
+    if ai_tone:
+        from .ai_tone import profile_whitelist, scan_ai_tone
+
+        language = str((writing_profile or {}).get("content_language") or "")
+        whitelist = profile_whitelist(writing_profile)
+        for i in finalists:
+            report["ai_tone_out_of_band"][i] = scan_ai_tone(
+                candidates[i].get("draft_text", ""),
+                language,
+                whitelist=whitelist,
+            ).out_of_band
+        fewest = min(report["ai_tone_out_of_band"][i] for i in finalists)
+        finalists = [i for i in finalists if report["ai_tone_out_of_band"][i] <= fewest + 1]
+        if len(finalists) == 1:
+            report["winner"] = finalists[0]
+            report["reason"] = "ai_tone_veto"
             return report
 
     # ── 5. LLM 文学质量评委（v22/F4：正反两序各判一次，一致才采纳）──────────
@@ -486,18 +512,20 @@ def _llm_judge(
         if _is_english_profile(writing_profile):
             profile_summary = json.dumps(writing_profile or {}, ensure_ascii=False)
             parts = [f"Chapter goal: {chapter_goal or '(not specified)'}\n"]
-            parts.append(f"## Writing profile\n{profile_summary[:5000]}\n")
+            parts.append(f"## Writing profile\n{_head_tail(profile_summary, 5000, english=True)}\n")
             if contract_text:
-                parts.append(f"## Chapter contract\n{contract_text[:5000]}\n")
+                parts.append(
+                    f"## Chapter contract\n{_head_tail(contract_text, 5000, english=True)}\n"
+                )
             for pos, (_, text) in enumerate(finalists):
-                parts.append(f"### Candidate {pos}\n{text[:2500]}\n")
+                parts.append(f"### Candidate {pos}\n{_head_tail(text, 2500, english=True)}\n")
             system = _ENGLISH_JUDGE_SYSTEM
         else:
             parts = [f"本章目标：{chapter_goal or '（未指定）'}\n"]
             if contract_text:
-                parts.append(f"## 计划契约\n{contract_text[:5000]}\n")
+                parts.append(f"## 计划契约\n{_head_tail(contract_text, 5000)}\n")
             for pos, (_, text) in enumerate(finalists):
-                parts.append(f"### 候选 {pos}\n{text[:2500]}\n")
+                parts.append(f"### 候选 {pos}\n{_head_tail(text, 2500)}\n")
             system = _JUDGE_SYSTEM
         resp = gateway.generate(
             tier,
@@ -547,6 +575,7 @@ _SCORE_SYSTEM = """\
 你是网文主编。给这一章打分（0-10，可一位小数），先按四个维度分别评分，再给总分：
 hook=钩子力度（章末悬念是否抓人；本章目标含钩子承诺时，验承诺是否兑现）　pacing=节奏张弛
 character=人物声音（对话/行为是否符合人设）　prose=文笔表现力（含与本章目标的契合）
+长稿中段可能以「…[中略 N 字]…」省略，该标记不是正文；章首与章末原文保留。
 输出 JSON 对象（不要其他说明）：
 {"score": 7.5, "dimensions": {"hook": 8.0, "pacing": 7.0, "character": 7.5, "prose": 7.0}, "reason": "30字内理由"}
 """
@@ -555,8 +584,9 @@ _SCORE_SYSTEM_EN = """\
 You are a fiction editor scoring one chapter from 0 to 10. Score four dimensions
 before the overall score: hook (or the profile-appropriate chapter landing),
 pacing, character voice, and prose/goal fit. Judge the chapter against the locked
-writing profile; do not impose progression-fantasy beats on every genre. Return
-JSON only:
+writing profile; do not impose progression-fantasy beats on every genre. A long
+chapter may elide the middle as "…[N chars omitted]…"; that marker is not story
+text, and the opening and ending are kept verbatim. Return JSON only:
 {"score": 7.5, "dimensions": {"hook": 8.0, "pacing": 7.0, "character": 7.5, "prose": 7.0}, "reason": "brief reason"}
 """
 
@@ -620,7 +650,8 @@ def score_chapter_detailed(
             [
                 Message(
                     role="user",
-                    content=f"{goal_label}{chapter_goal or missing_goal}\n\n{draft_text[:4000]}",
+                    content=f"{goal_label}{chapter_goal or missing_goal}\n\n"
+                    f"{_head_tail(draft_text, 4000, english=english)}",
                 )
             ],
             system=system,

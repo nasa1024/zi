@@ -1,0 +1,696 @@
+/* 参考书开局：上传 → 拆解预览 → 换皮改写 → 应用并开始创作。
+   所有网格列用 minmax(0, 1fr)，720px 以下收成单列，390px 视口不得横向溢出。 */
+
+/* ── 规划室外壳 ─────────────────────────────────────────────── */
+.plan-reference-stage,
+.plan-direction-stage {
+  scroll-margin-top: 120px;
+}
+
+.plan-reference-details {
+  min-width: 0;
+  border: 2px solid var(--ink);
+  border-radius: 20px;
+  background: var(--cream-2);
+  box-shadow: 6px 6px 0 var(--pink);
+}
+
+.plan-reference-details > summary {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 14px 18px;
+  cursor: pointer;
+  list-style: none;
+  font: 400 .95rem/1.4 var(--font-cn);
+}
+
+.plan-reference-details > summary::-webkit-details-marker {
+  display: none;
+}
+
+.plan-reference-details > summary::before {
+  content: '＋';
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border: 2px solid var(--ink);
+  border-radius: 50%;
+  background: var(--lime);
+  font: 700 .8rem/1 var(--font-mono);
+}
+
+.plan-reference-details[open] > summary::before {
+  content: '−';
+}
+
+.plan-reference-details[open] > summary {
+  border-bottom: 2px dashed var(--ink);
+}
+
+.plan-reference-stage .reference-workbench {
+  margin: 0;
+  border: 0;
+  border-radius: 0 0 20px 20px;
+  box-shadow: none;
+}
+
+/* ── 工作台通用 ─────────────────────────────────────────────── */
+.reference-workbench {
+  display: grid;
+  gap: 22px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.reference-workbench .nf-msg {
+  margin-top: 0;
+}
+
+.rw-intro {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.rw-intro p {
+  color: var(--ink-soft);
+  font-size: .82rem;
+  line-height: 1.55;
+}
+
+.rw-status {
+  padding: 5px 11px;
+  border: 2px solid var(--ink);
+  border-radius: 999px;
+  background: var(--cream);
+  font: 700 .72rem/1 var(--font-cn);
+}
+
+.rw-status.analyzing { background: var(--lime); }
+.rw-status.analyzed { background: var(--mint); }
+.rw-status.applied { background: var(--blue); color: var(--cream); }
+.rw-status.failed { background: var(--pink); color: var(--cream); }
+
+.rw-section {
+  display: grid;
+  gap: 14px;
+  min-width: 0;
+  padding-top: 16px;
+  border-top: 1.5px dashed var(--ink-soft);
+}
+
+.rw-section-head {
+  display: grid;
+  gap: 4px;
+}
+
+.rw-section-head > span {
+  color: var(--pink-text);
+  font: 700 .62rem/1 var(--font-mono);
+  letter-spacing: .12em;
+}
+
+.rw-section-head h4 {
+  font: 400 1.25rem/1.2 var(--font-cn);
+}
+
+.rw-section-head p,
+.rw-note {
+  color: var(--ink-soft);
+  font-size: .78rem;
+  line-height: 1.55;
+}
+
+.rw-field {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+
+.rw-field > span {
+  color: var(--ink-soft);
+  font: 700 .7rem/1.3 var(--font-cn);
+  letter-spacing: .04em;
+}
+
+.rw-action-row {
+  display: flex;
+  align-items: end;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+.rw-action-row .field-help {
+  flex: 1 1 220px;
+  align-self: center;
+}
+
+.rw-count {
+  width: 140px;
+}
+
+.reference-workbench .nf-btn {
+  max-width: 100%;
+  white-space: normal;
+  text-align: left;
+}
+
+.rw-badge {
+  display: inline-block;
+  padding: 3px 9px;
+  border: 2px solid var(--ink);
+  border-radius: 999px;
+  background: var(--lime);
+  font: 700 .68rem/1.2 var(--font-cn);
+  white-space: nowrap;
+}
+
+/* ── 第一步：上传 ───────────────────────────────────────────── */
+.rw-slots {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.rw-slot {
+  display: grid;
+  align-content: start;
+  gap: 10px;
+  min-width: 0;
+  padding: 13px;
+  border: 2px dashed var(--ink-soft);
+  border-radius: 16px;
+  background: var(--cream);
+}
+
+.rw-slot.filled {
+  border-style: solid;
+  border-color: var(--ink);
+  box-shadow: 4px 4px 0 var(--ink);
+}
+
+.rw-slot.bad {
+  border-color: var(--pink);
+  box-shadow: 4px 4px 0 var(--pink);
+}
+
+.rw-slot-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.rw-slot-head b {
+  margin-right: auto;
+  font: 400 .95rem/1.2 var(--font-cn);
+}
+
+.rw-file {
+  position: relative;
+  overflow: hidden;
+}
+
+.rw-file:focus-within {
+  outline: 3px solid var(--blue);
+  outline-offset: 2px;
+}
+
+.rw-file-input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+
+.rw-slot-meta,
+.rw-slot-empty {
+  color: var(--ink-soft);
+  font: 500 .74rem/1.4 var(--font-mono);
+}
+
+.rw-slot-issue {
+  color: var(--pink-text);
+  font-size: .76rem;
+  line-height: 1.45;
+}
+
+/* 拆解进度 */
+.rw-progress {
+  display: grid;
+  gap: 9px;
+  padding: 14px 16px;
+  border: 2px solid var(--ink);
+  border-radius: 16px;
+  background: var(--cream);
+}
+
+.rw-progress-text {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  font: 400 .92rem/1.4 var(--font-cn);
+}
+
+.rw-progress-bar {
+  height: 12px;
+  overflow: hidden;
+  border: 2px solid var(--ink);
+  border-radius: 999px;
+  background: var(--cream-2);
+}
+
+.rw-progress-bar span {
+  display: block;
+  height: 100%;
+  background: var(--lime);
+  transition: width .4s ease;
+}
+
+.rw-progress small {
+  color: var(--ink-soft);
+  font-size: .74rem;
+}
+
+/* ── 第二步：拆解预览 ───────────────────────────────────────── */
+.rw-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.rw-card,
+.rw-archetype {
+  display: grid;
+  align-content: start;
+  gap: 10px;
+  min-width: 0;
+  padding: 14px;
+  border: 2px solid var(--ink);
+  border-radius: 16px;
+  background: var(--cream);
+}
+
+.rw-card h5,
+.rw-archetypes h5,
+.rw-people h5 {
+  font: 400 1rem/1.2 var(--font-cn);
+}
+
+.rw-dl {
+  display: grid;
+  gap: 7px;
+}
+
+.rw-dl > div {
+  display: grid;
+  grid-template-columns: 5.2em minmax(0, 1fr);
+  gap: 8px;
+  font-size: .8rem;
+  line-height: 1.5;
+}
+
+.rw-dl dt {
+  color: var(--ink-soft);
+  font-weight: 700;
+}
+
+.rw-dl.compact > div {
+  font-size: .76rem;
+}
+
+.rw-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.rw-chips span {
+  max-width: 100%;
+  padding: 4px 9px;
+  border: 1.5px solid var(--ink);
+  border-radius: 999px;
+  background: var(--cream-2);
+  font-size: .72rem;
+  line-height: 1.35;
+}
+
+.rw-archetypes {
+  display: grid;
+  gap: 10px;
+}
+
+.rw-archetype-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 220px), 1fr));
+  gap: 10px;
+}
+
+.rw-archetype > p {
+  font-size: .82rem;
+  line-height: 1.5;
+}
+
+.rw-fold {
+  min-width: 0;
+  border: 2px solid var(--ink);
+  border-radius: 14px;
+  background: var(--cream);
+}
+
+.rw-fold > summary {
+  padding: 11px 14px;
+  cursor: pointer;
+  font: 400 .88rem/1.4 var(--font-cn);
+}
+
+.rw-fold[open] > summary {
+  border-bottom: 1.5px dashed var(--ink-soft);
+}
+
+.rw-reupload > .rw-section {
+  padding: 14px;
+  border-top: 0;
+}
+
+.rw-anchors {
+  display: grid;
+  gap: 8px;
+  padding: 12px;
+}
+
+.rw-anchor {
+  min-width: 0;
+  border: 1.5px solid var(--ink);
+  border-radius: 12px;
+  background: var(--cream-2);
+}
+
+.rw-anchor > summary {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 9px 12px;
+  cursor: pointer;
+  font-size: .8rem;
+}
+
+.rw-anchor > summary small {
+  color: var(--ink-soft);
+  font-family: var(--font-mono);
+}
+
+.rw-anchor > p {
+  padding: 0 12px 12px;
+  font-size: .84rem;
+  line-height: 1.75;
+  white-space: pre-wrap;
+}
+
+/* 逐章节拍：宽屏是表格样网格，窄屏变成卡片 */
+.rw-beats {
+  display: grid;
+  gap: 0;
+  margin: 0;
+  padding: 6px 12px 12px;
+  list-style: none;
+}
+
+.rw-beat {
+  display: grid;
+  grid-template-columns: 4.6em minmax(0, 1.4fr) minmax(0, .9fr) minmax(0, 1fr) minmax(0, .7fr) minmax(0, 2fr);
+  gap: 10px;
+  padding: 9px 0;
+  border-bottom: 1px solid rgba(24, 22, 36, .14);
+  font-size: .78rem;
+  line-height: 1.5;
+}
+
+.rw-beat-head {
+  color: var(--ink-soft);
+  font-weight: 700;
+}
+
+.rw-beat-no {
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.rw-beat em {
+  display: none;
+}
+
+/* ── 第三步：改写方案 ───────────────────────────────────────── */
+.rw-plans {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.rw-plan {
+  display: grid;
+  align-content: start;
+  gap: 7px;
+  min-width: 0;
+  padding: 13px 14px;
+  border: 2px solid var(--ink);
+  border-radius: 16px;
+  background: var(--cream);
+  box-shadow: var(--shadow-sm);
+  color: var(--ink);
+  text-align: left;
+  font: inherit;
+  cursor: pointer;
+  transition: transform .12s, box-shadow .12s;
+}
+
+.rw-plan:hover:not(:disabled) {
+  transform: translate(-1px, -1px);
+  box-shadow: var(--shadow);
+}
+
+.rw-plan.selected {
+  background: var(--lime);
+  box-shadow: var(--shadow);
+}
+
+.rw-plan:disabled {
+  cursor: default;
+  opacity: .7;
+}
+
+.rw-plan-badge {
+  color: var(--ink-soft);
+  font: 700 .66rem/1 var(--font-mono);
+  letter-spacing: .08em;
+}
+
+.rw-plan b {
+  font: 400 1.02rem/1.3 var(--font-cn);
+}
+
+.rw-plan-summary {
+  font-size: .78rem;
+  line-height: 1.5;
+}
+
+.rw-plan-row {
+  display: grid;
+  grid-template-columns: 5em minmax(0, 1fr);
+  gap: 6px;
+  font-size: .76rem;
+  line-height: 1.45;
+}
+
+.rw-plan-row em {
+  color: var(--ink-soft);
+  font-style: normal;
+  font-weight: 700;
+}
+
+.rw-editor {
+  display: grid;
+  gap: 14px;
+  min-width: 0;
+  padding: 16px;
+  border: 2px solid var(--ink);
+  border-radius: 18px;
+  background: var(--cream);
+  box-shadow: 5px 5px 0 var(--lime);
+}
+
+.rw-editor-head {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.rw-editor-head span {
+  color: var(--ink-soft);
+  font-size: .76rem;
+}
+
+.rw-form {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.rw-form .rw-field.wide {
+  grid-column: 1 / -1;
+}
+
+.rw-people {
+  display: grid;
+  gap: 10px;
+}
+
+.rw-person {
+  display: grid;
+  grid-template-columns: 6.5em minmax(0, 1fr) minmax(0, 1.4fr);
+  align-items: end;
+  gap: 10px;
+}
+
+.rw-person .rw-badge {
+  justify-self: start;
+  margin-bottom: 12px;
+}
+
+/* ── 第四步：应用并开始 ─────────────────────────────────────── */
+.rw-applied > div {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+
+.rw-applied p {
+  font-size: .78rem;
+}
+
+.rw-rights {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  font: 400 .9rem/1.5 var(--font-cn);
+  cursor: pointer;
+}
+
+.rw-rights input {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  margin-top: 2px;
+  accent-color: var(--ink);
+}
+
+/* ── 新建作品向导：三种设定模式 ─────────────────────────────── */
+.setup-mode-seg.setup-mode-seg-3 {
+  max-width: 100%;
+}
+
+.setup-mode-seg.setup-mode-seg-3 button {
+  min-width: 0;
+}
+
+.setup-reference-note {
+  display: grid;
+  gap: 6px;
+  padding: 14px 16px;
+  border: 2px solid var(--ink);
+  border-radius: 14px;
+  background: var(--cream-2);
+  box-shadow: 4px 4px 0 var(--blue);
+}
+
+.setup-reference-note b {
+  font: 400 1rem/1.3 var(--font-cn);
+}
+
+.setup-reference-note p {
+  color: var(--ink-soft);
+  font-size: .8rem;
+  line-height: 1.6;
+}
+
+@media (max-width: 980px) {
+  .rw-grid,
+  .rw-plans {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 720px) {
+  .plan-reference-details > summary {
+    padding: 12px 14px;
+    font-size: .88rem;
+  }
+
+  .rw-slots,
+  .rw-grid,
+  .rw-plans,
+  .rw-form,
+  .rw-person {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .rw-person .rw-badge {
+    margin-bottom: 0;
+  }
+
+  .rw-count {
+    width: 100%;
+  }
+
+  .rw-launch-row .nf-btn {
+    width: 100%;
+    justify-content: center;
+    text-align: center;
+  }
+
+  .rw-beats {
+    gap: 10px;
+    padding: 10px;
+  }
+
+  .rw-beat-head {
+    display: none;
+  }
+
+  .rw-beat {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 4px;
+    padding: 11px 12px;
+    border: 1.5px solid var(--ink);
+    border-radius: 12px;
+    background: var(--cream-2);
+  }
+
+  .rw-beat em {
+    display: inline;
+    margin-right: 6px;
+    color: var(--ink-soft);
+    font-style: normal;
+    font-weight: 700;
+  }
+
+  .setup-mode-seg.setup-mode-seg-3 {
+    width: 100%;
+  }
+
+  .setup-mode-seg.setup-mode-seg-3 button {
+    flex: 1 1 0;
+    padding-inline: .45em;
+    white-space: normal;
+  }
+}

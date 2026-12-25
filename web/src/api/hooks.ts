@@ -51,6 +51,10 @@ export function useHealth(): UseHealthResult {
   return { online, version, loading, refetch };
 }
 
+export interface UseProjectsOptions {
+  includeArchived?: boolean;
+}
+
 export interface UseProjectsResult {
   projects: ProjectResponse[];
   loading: boolean;
@@ -133,7 +137,8 @@ export function useProject(projectId: string): UseProjectResult {
   return { project, loading, error, errorKind, refetch };
 }
 
-export function useProjects(): UseProjectsResult {
+export function useProjects(options?: UseProjectsOptions): UseProjectsResult {
+  const includeArchived = Boolean(options?.includeArchived);
   const [projects, setProjects] = useState<ProjectResponse[]>([]);
   const [loading, setLoading] = useState<boolean>(true);
   const [error, setError] = useState<string | null>(null);
@@ -152,8 +157,7 @@ export function useProjects(): UseProjectsResult {
     let cancelled = false;
     setLoading(true);
     setError(null);
-    api
-      .listProjects()
+    (includeArchived ? api.listProjects({ includeArchived: true }) : api.listProjects())
       .then((res) => {
         if (cancelled) return;
         setProjects(res);
@@ -169,7 +173,7 @@ export function useProjects(): UseProjectsResult {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [includeArchived]);
 
   useEffect(() => {
     const cancel = refetch();

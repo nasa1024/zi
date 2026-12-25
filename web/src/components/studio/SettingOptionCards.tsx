@@ -1,6 +1,7 @@
 // SettingOptionCards — 情节设定候选卡片网格（只读 + 挑选）。
 // 用于「生成」模式：展示 N 个候选，点击选中其一进入可编辑草稿。
 
+import type { JSX } from 'react';
 import type { PlotSetting } from '../../api/types';
 
 export interface SettingOptionCardsProps {

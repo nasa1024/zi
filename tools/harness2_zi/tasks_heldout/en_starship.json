@@ -1,0 +1,99 @@
+{
+  "task_id": "en_starship",
+  "domain": "en",
+  "title": "Signal Debt",
+  "writing": {
+    "content_language": "en-US",
+    "target_market": "global_english",
+    "publication_format": "web_serial",
+    "writing_profile_id": "en_ya_speculative_v1",
+    "primary_genre": "science_fiction",
+    "story_tags": ["generation ship", "young adult", "machine voices"],
+    "writing_profile_overrides": {"chapter_word_range": [1400, 2200]}
+  },
+  "target_length": {"unit": "words", "value": 1800},
+  "setting": {
+    "premise": "On a generation ship where every crew member works off a labor debt or goes into cryo-sleep, a teenage scavenger who can hear machines talk finds a fragment of the ship's silent navigation core.",
+    "world_setting": "The Halcyon Reach has been under way for two hundred years; its navigation AI went silent eleven years ago, the captain's council runs the ship by ledger, and the lower decks live on salvage.",
+    "protagonist": "Kit Moreno, seventeen, a cargo-hold scavenger who hears machine signals as murmuring voices; reckless, loyal, and hiding the ability from everyone but her best friend.",
+    "main_conflict": "Kit wants to keep herself and her friend out of cryo-sleep and learn why the ship stopped talking, while the captain wants the fragment and Kit's silence.",
+    "opening_hook": "Deep in a sealed cargo bay, a scrap of black casing whispers a set of coordinates in a voice Kit almost recognizes.",
+    "target_audience": "Young adult science fiction readers",
+    "tone": "Fast, wry, emotionally direct"
+  },
+  "entities": [
+    {"name": "Kit Moreno", "type": "character", "aliases": ["Kit"]},
+    {"name": "Captain Imani Vos", "type": "character", "aliases": ["Captain Vos", "Vos"]},
+    {"name": "Theo Lark", "type": "character", "aliases": ["Theo"]},
+    {"name": "Warden Unit Nine", "type": "character", "aliases": ["the warden unit"]},
+    {"name": "Halcyon Reach", "type": "location"},
+    {"name": "Black Box Shard", "type": "item"},
+    {"name": "Signal Debt", "type": "concept"}
+  ],
+  "facts": [
+    {"op": "add", "fact_type": "world_rule", "entity": "Signal Debt",
+     "new": {"subject": "Signal Debt", "predicate": "rule", "object": "Every crew member owes labor hours to the ship's ledger; anyone whose debt passes one thousand hours is placed in cryo-sleep"},
+     "valid_from_chapter": 0, "risk_tier": "low"},
+    {"op": "add", "fact_type": "character_trait", "entity": "Kit Moreno",
+     "new": {"subject": "Kit Moreno", "predicate": "ability and cost", "object": "Hears machine signals as voices; listening too long leaves her with a nosebleed and a ringing headache"},
+     "valid_from_chapter": 0, "risk_tier": "low"},
+    {"op": "add", "fact_type": "relationship", "entity": "Theo Lark",
+     "new": {"subject": "Theo Lark", "predicate": "relationship with Kit", "object": "Kit's best friend since the crèche, a careful mechanic's apprentice who is nine hundred hours in debt"},
+     "valid_from_chapter": 0, "risk_tier": "low"},
+    {"op": "add", "fact_type": "character_trait", "entity": "Captain Imani Vos",
+     "new": {"subject": "Captain Imani Vos", "predicate": "role and manner", "object": "Head of the captain's council; calm, precise, and never seen below deck twelve"},
+     "valid_from_chapter": 0, "risk_tier": "low"},
+    {"op": "add", "fact_type": "knowledge", "entity": "Halcyon Reach",
+     "new": {"subject": "Halcyon Reach", "predicate": "navigation history", "object": "The navigation AI stopped responding eleven years ago, the same week the lower-deck fire killed forty crew"},
+     "valid_from_chapter": 0, "risk_tier": "low"}
+  ],
+  "contracts": [
+    {
+      "chapter": 1,
+      "title": "The Whispering Shard",
+      "goal": "Kit pulls a black box shard out of a sealed bay and hears it whisper coordinates, then uses her ability in front of the deck crew to stop a runaway cargo lift and save Theo.",
+      "must_advance": ["Kit uses her machine-hearing in public for the first time"],
+      "must_include_entities": ["Kit Moreno", "Theo Lark", "Black Box Shard"],
+      "must_not_reveal": ["Kit's mother programmed the navigation AI", "Captain Vos falsified the debt ledgers"],
+      "must_not_resolve": ["Where the coordinates lead"],
+      "success_criteria": ["The shard's voice and Kit's physical cost are shown concretely", "The lift rescue is clear, fast, and witnessed by the crew", "The chapter ends on a threat aimed at Kit"],
+      "hook_text": "Warden Unit Nine rolled to a stop in front of her and announced, by order of the captain, that Kit Moreno's signal debt had been tripled.",
+      "target_emotion": "Defiance turning into dread",
+      "opening_hook_type": "action",
+      "hook_type": "new_threat",
+      "expectation_score": 4,
+      "polarity": "+",
+      "turning_point": "action",
+      "beats": [
+        {"seq": 1, "beat_type": "setup", "summary": "Kit cut into a sealed cargo bay on a salvage run and pried loose a scrap of black casing that would not stop murmuring", "value_axis": "Routine to wonder"},
+        {"seq": 2, "beat_type": "turn", "summary": "The murmur sharpened into coordinates, and Kit realized the scrap was part of the navigation core", "value_axis": "Junk to secret", "constraint_level": "hard"},
+        {"seq": 3, "beat_type": "payoff_beat", "summary": "A cargo lift slipped its brakes above Theo, and Kit listened to its controller and shouted the override code in time", "value_axis": "Hidden to exposed", "witnesses": ["Theo Lark"], "constraint_level": "hard"},
+        {"seq": 4, "beat_type": "hook", "summary": "The warden unit announced her debt had been tripled", "value_axis": "New threat"}
+      ]
+    },
+    {
+      "chapter": 2,
+      "title": "Dead Core",
+      "goal": "Kit and Theo sneak into the dead navigation core, and when a corridor loses pressure Kit uses the shard to restart its life support in front of Captain Vos, who cannot pretend she did not see.",
+      "must_advance": ["Kit restarts a system the crew thought was dead"],
+      "must_include_entities": ["Kit Moreno", "Theo Lark", "Captain Imani Vos", "Halcyon Reach"],
+      "must_not_reveal": ["Kit's mother programmed the navigation AI", "Captain Vos falsified the debt ledgers"],
+      "must_not_resolve": ["Where the coordinates lead"],
+      "success_criteria": ["The break-in shows Kit and Theo's friendship through action", "The pressure failure and restart are concrete and tense", "Vos and Theo both react visibly to what Kit does"],
+      "hook_text": "For the first time in eleven years the navigation AI spoke, and it used Kit's mother's voice.",
+      "target_emotion": "Triumph shadowed by dread",
+      "opening_hook_type": "conflict",
+      "hook_type": "cliffhanger",
+      "expectation_score": 4,
+      "polarity": "±",
+      "turning_point": "revelation",
+      "beats": [
+        {"seq": 1, "beat_type": "setup", "summary": "Theo argued that tripled debt meant cryo-sleep within a month, and Kit argued that the shard was their only way out", "value_axis": "Fear to resolve"},
+        {"seq": 2, "beat_type": "tension_point", "summary": "Inside the dead core a pressure door failed and the corridor started to vent", "value_axis": "Stealth to danger"},
+        {"seq": 3, "beat_type": "payoff_beat", "summary": "Kit fitted the shard into a dead console and talked the life-support loop back to life while Captain Vos watched from the hatch", "value_axis": "Doomed to saved", "witnesses": ["Theo Lark", "Captain Imani Vos"], "constraint_level": "hard"},
+        {"seq": 4, "beat_type": "aftermath", "summary": "Vos ordered the crew out and asked Kit, very quietly, who had taught her the override", "value_axis": "Exposed"},
+        {"seq": 5, "beat_type": "hook", "summary": "The navigation AI spoke in her mother's voice", "value_axis": "Revelation"}
+      ]
+    }
+  ]
+}

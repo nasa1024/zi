@@ -184,27 +184,6 @@ export interface ProjectResponse {
   writing_profile_summary?: WritingProfileSummary | string | null;
 }
 
-export interface SeedProposal {
-  op?: 'add' | 'update' | 'deprecate' | 'retcon';
-  fact_type: string;
-  entity?: string | null;
-  new?: Record<string, unknown> | null;
-  valid_from_chapter?: number;
-  risk_tier?: string;
-}
-
-export interface SeedRequest {
-  proposals: SeedProposal[];
-  auto_approve_low_risk?: boolean;
-  actor?: string;
-}
-
-export interface SeedResponse {
-  candidate_ids: string[];
-  auto_approved: string[];
-  queued: string[];
-}
-
 export interface BibleRenderResponse {
   content: string;
   rendered_from: Record<string, unknown>;
@@ -247,29 +226,6 @@ export interface PipelineRunRequest {
   budget_max_usd?: number | null;
   n_candidates?: number | null;
   quality_check?: boolean | null;
-}
-
-export interface StageResult {
-  stage: string;
-  status: 'ok' | 'blocked' | 'skipped' | 'circuit_broken' | 'degraded';
-  detail: Record<string, unknown>;
-}
-
-export interface BudgetSpent {
-  tokens: number;
-  usd: number;
-  revise_rounds?: number;
-}
-
-export interface PipelineRunResponse {
-  run_id: string;
-  chapter_no: number;
-  stages: StageResult[];
-  final_gate: string;
-  draft_text: string;
-  budget_spent: BudgetSpent;
-  circuit_breaker_tripped: boolean;
-  error?: string | null;
 }
 
 export interface PipelineRunRecord {
@@ -349,6 +305,7 @@ export interface AgentStartRequest {
   hints?: string | null;
   planning_horizon?: number;
   auto_chapters?: number;
+  background?: boolean;   // 后台线程连续推进；接口立即返回，前端轮询会话
 }
 
 export interface AgentChoiceRequest {
@@ -447,10 +404,222 @@ export interface AgentSessionResponse {
   state: Record<string, unknown> & {
     current_chapter?: number | null;
     chapters_generated?: number;
+    auto_chapters?: number;
     last_run_id?: string | null;
+    last_error?: string | null;
   };
   story_map: StoryMap;
   error?: string | null;
+  running_in_background?: boolean;
+}
+
+// 参考书拆解 + 换皮改写（Reference Blueprint）；字段与后端 data_json 一一对应。
+export type ReferenceBookRole = 'all' | 'structure' | 'style' | 'setting';
+export type ReferenceBlueprintStatus = 'analyzing' | 'analyzed' | 'failed' | 'applied';
+export type ReferencePolarity = '+' | '-' | '±';
+export type ReferenceTurningPoint = 'action' | 'revelation';
+
+export interface ReferenceBookInput {
+  title: string;
+  text: string;
+  role?: ReferenceBookRole;
+}
+
+export interface ReferenceAnalyzeRequest {
+  books: ReferenceBookInput[];
+  blueprint_chapters?: number;   // 5–30，默认 20
+}
+
+export interface ReferenceBookInfo {
+  index: number;
+  title: string;
+  role: ReferenceBookRole;
+  chars: number;
+  chapters_total: number;
+}
+
+export interface ReferenceProgress {
+  stage: string;                 // structure | style | archetype | done
+  done: number;
+  total: number;
+}
+
+export interface ReferenceMetrics {
+  avg_chapter_chars: number | null;
+  avg_sentence_chars: number | null;
+  dialogue_ratio: number | null;
+  avg_paragraph_chars: number | null;
+}
+
+export interface ReferenceStyleProfile {
+  narrative_pov: string;
+  sentence_rhythm: string;
+  dialogue_style: string;
+  chapter_end_habit: string;
+  payoff_pattern: string;
+  techniques: string[];
+  avoid: string[];
+}
+
+export interface ReferenceStyleAnchor {
+  key: string;
+  book_index: number;
+  chapter_no: number | null;
+  emotion: string;
+  title: string;
+  content: string;               // 已脱敏摘录
+  chars: number;
+}
+
+export interface ReferenceCharacterSlot {
+  slot: string;                  // protagonist | rival | ally | mentor | love_interest | antagonist | other
+  function: string;
+  lie: string;
+  want: string;
+  need: string;
+  tension: string;
+}
+
+export interface ReferenceSettingArchetype {
+  world_type: string;
+  power_ladder: string[];
+  conflict_engine: string;
+  opening_situation: string;
+  growth_loop: string;
+}
+
+export interface ReferenceChapterBeat {
+  index: number;
+  function: string;
+  polarity: ReferencePolarity | null;
+  turning_point: ReferenceTurningPoint | null;
+  opening_hook_type: string;
+  hook_type: string;
+  target_emotion: string;
+  beats: string[];
+  summary: string;
+}
+
+export interface ReferenceAdaptationSetting {
+  premise: string;
+  world_setting: string;
+  power_system: string;
+  protagonist: string;
+  main_conflict: string;
+  opening_hook: string;
+  target_audience: string;
+  tone: string;
+  power_ranks: string[];
+}
+
+export interface ReferenceAdaptationCharacter {
+  slot: string;
+  name: string;                  // 新名字；为空时应用不建人物
+  identity: string;
+  lie: string;
+  want: string;
+  need: string;
+  relation: string;
+}
+
+export interface ReferenceChapterGoal {
+  index: number;
+  goal: string;
+}
+
+export interface ReferenceAdaptation {
+  title: string;
+  summary: string;
+  setting: ReferenceAdaptationSetting;
+  characters: ReferenceAdaptationCharacter[];
+  chapter_goals: ReferenceChapterGoal[];
+}
+
+export interface ReferenceApplyReport {
+  setting_keys: string[];
+  power_ranks: number;
+  entities_created: number;
+  entities_reused: number;
+  character_cards: number;
+  style_anchors: number;
+  skipped: string[];
+  start_chapter: number;
+}
+
+export interface ReferenceAppliedInfo {
+  adaptation_index: number | null;
+  start_chapter: number;
+  applied_at: string | null;
+  report: ReferenceApplyReport | null;
+}
+
+export interface ReferenceDegraded {
+  structure: boolean;
+  style: boolean;
+  archetype: boolean;
+  adaptation: boolean;
+  reasons: Record<string, string | null>;
+}
+
+export interface ReferenceBlueprint {
+  id: string;
+  status: ReferenceBlueprintStatus;
+  error: string | null;
+  created_at: string | null;
+  updated_at: string | null;
+  content_language: string;
+  blueprint_chapters: number;
+  progress: ReferenceProgress | null;
+  books: ReferenceBookInfo[];
+  metrics: ReferenceMetrics;
+  style_profile: ReferenceStyleProfile;
+  style_anchors: ReferenceStyleAnchor[];
+  character_slots: ReferenceCharacterSlot[];
+  setting_archetype: ReferenceSettingArchetype;
+  chapters: ReferenceChapterBeat[];
+  adaptations: ReferenceAdaptation[];
+  rewrite_hints: string | null;
+  applied: ReferenceAppliedInfo | null;
+  degraded: ReferenceDegraded;
+}
+
+export interface ReferenceAdaptRequest {
+  rewrite_hints?: string | null;   // ≤2000
+}
+
+export interface ReferenceApplyRequest {
+  adaptation_index?: number | null;
+  adaptation?: ReferenceAdaptation | null;   // 编辑后的完整方案；与 index 同传时替换该套
+  rights_confirmed?: boolean;
+}
+
+export interface ReferenceApplyResponse {
+  blueprint: ReferenceBlueprint;
+  report: ReferenceApplyReport;
+}
+
+// meta_kv["reference_blueprint_json"]：已应用蓝图（后端规划/起草的读取入口，前端只作类型参考）。
+export interface AppliedReferenceBlueprint {
+  id: string;
+  applied_at: string;
+  content_language: string;
+  start_chapter: number;
+  style_profile: ReferenceStyleProfile;
+  metrics: ReferenceMetrics;
+  setting_archetype: ReferenceSettingArchetype;
+  characters: ReferenceAdaptationCharacter[];
+  chapters: Array<{
+    index: number;
+    chapter: number;               // = start_chapter + index - 1
+    goal: string;
+    function: string;
+    polarity: ReferencePolarity | null;
+    turning_point: ReferenceTurningPoint | null;
+    opening_hook_type: string;
+    hook_type: string;
+    target_emotion: string;
+    beats: string[];
+  }>;
 }
 
 export interface CandidateInfo {
@@ -466,13 +635,6 @@ export interface CandidateInfo {
   contract_score?: number | null;
   arc_progress_score?: number | null;
   quality_score?: number | null;
-}
-
-export interface NextChapterSuggestion {
-  next_chapter: number;
-  last_completed_chapter: number;
-  suggested_goal: string;
-  sources: string[];
 }
 
 // P2#13 卷级 Objective/KR
@@ -538,31 +700,6 @@ export interface VolumeWizardResponse {
   plan?: VolumePlanResponse | null;
   tier_used?: string | null;
   degraded: boolean;
-}
-
-// POST-v15 P2#7 三层摘要看板
-export interface SummaryChapterItem {
-  chapter: number;
-  summary: string;
-  volume_no?: number | null;
-  title?: string | null;
-  word_count?: number | null;
-  created_at?: string | null;
-}
-
-export interface SummaryVolumeItem {
-  volume_no: number;
-  title: string;
-  rolling_summary?: string | null;
-  start_chapter?: number | null;
-  end_chapter?: number | null;
-  status: string;
-}
-
-export interface SummaryBoardResponse {
-  global_synopsis?: string | null;
-  volumes: SummaryVolumeItem[];
-  chapters: SummaryChapterItem[];
 }
 
 // 项目级记忆管线设置。env_overrides 中的字段由服务端环境变量接管，
@@ -775,7 +912,7 @@ export interface ChapterDraft {
 
 export interface ChapterDraftUpdateRequest {
   draft_text: string;
-  base_revision_id: string;
+  base_revision_id: string | null;
 }
 
 export interface PlanningWindowGenerateRequest {
@@ -825,11 +962,6 @@ export interface ChapterReplanResponse {
   applied?: AppliedPlanWindow | null;
 }
 
-export interface VolumePlanRequest {
-  from_chapter?: number | null;
-  to_chapter?: number | null;
-}
-
 export interface VolumePlanResponse {
   volume_no: number;
   from_chapter: number;
@@ -837,114 +969,6 @@ export interface VolumePlanResponse {
   planned: ChapterCard[];
   skipped: number[];
   error?: string | null;
-}
-
-export interface ChapterCardUpdateRequest {
-  title?: string | null;
-  goal?: string | null;
-  hook_text?: string | null;
-  target_emotion?: string | null;
-  opening_hook_type?: string | null;
-  hook_type?: string | null;
-  expectation_score?: number | null;
-}
-
-export interface AutopilotStartRequest {
-  from_chapter: number;
-  to_chapter: number;
-  chapter_goals?: Record<string, string>;
-  mode?: 'auto_promote' | 'hybrid';
-  budget_max_tokens_per_chapter?: number | null;
-  budget_max_usd_per_chapter?: number | null;
-  budget_session_max_tokens?: number | null;
-  budget_session_max_usd?: number | null;
-  auto_degrade_after_consecutive_issues?: number;
-  quality_check?: boolean;
-  n_candidates?: number;
-  // v22/F6：每次长输出调用起草的章数；缺省 = 自动（模型容量），1 = 逐章
-  batch_size?: number | null;
-}
-
-export interface ChapterStat {
-  chapter: number;
-  word_count?: number | null;
-  quality_score?: number | null;
-  finished_at?: string | null;
-  tokens_spent?: number | null;   // 逐章成本（v11）
-  usd_spent?: number | null;
-  payoff_closed?: boolean;        // P1#10: 本章有确定性爽点闭环证据
-  quality_low?: boolean | null;   // v22/F4: 未过分维度质量门（null=未评分）
-  quality_gate_reasons?: string[]; // v22/F4: 未过线项，如 "hook 4<5"
-  judge_disagreement?: boolean | null; // v22/F4: 评委正反两序胜者不一致（null=未做两序校验）
-}
-
-export interface PipelineStats {
-  series: ChapterStat[];
-  chapters_completed: number;
-  total_words: number;
-  avg_quality_score?: number | null;
-  low_quality_count: number;
-  min_score_threshold: number;
-  total_tokens_spent: number;     // 成本曲线汇总（v11）
-  total_usd_spent: number;
-  payoff_loop_rate?: number | null;  // P1#10: 闭环章/完成章
-  judge_runs?: number;               // v22/F4: 做过正反两序校验的章数
-  judge_disagreements?: number;      // v22/F4: 两序不一致 → 确定性回落的章数
-  judge_disagreement_rate?: number | null;
-}
-
-export interface ForeshadowHealth {
-  open_count: number;
-  overdue_count: number;
-  oldest_overdue_chapter?: number | null;
-  due_soon: { label: string; due_chapter: number }[];
-  status: 'green' | 'yellow' | 'red' | string;
-  dormant_count?: number;  // v22/F1: 已休眠的读者可见长/短线承诺数
-}
-
-// M8: Autopilot 进度 SSE 事件
-// POST-v15 P0#1：reason='degrade_alert' 为降级预警（连续失败自动转人审并暂停）
-export interface AutopilotSessionEvent {
-  event: 'session';
-  reason: 'snapshot' | 'chapter_done' | 'finished' | 'canceled' | 'circuit_broken'
-    | 'degrade_alert' | string;
-  session: AutopilotSessionInfo;
-  chapter?: number;
-  consecutive_hard_issues?: number;
-}
-
-export interface AutopilotStageEvent {
-  event: 'stage';
-  chapter: number;
-  stage: string;
-  status: string;
-  detail: Record<string, unknown>;
-}
-
-export type AutopilotSSEEvent = AutopilotSessionEvent | AutopilotStageEvent;
-
-export interface AutopilotStreamHandlers {
-  onSession?: (e: AutopilotSessionEvent) => void;
-  onStage?: (e: AutopilotStageEvent) => void;
-}
-
-export interface AutopilotSessionInfo {
-  session_id: string;
-  project_id: string;
-  from_chapter: number;
-  to_chapter: number;
-  current_chapter: number;
-  status: 'running' | 'degraded' | 'paused' | 'circuit_broken' | 'completed' | 'error' | 'canceled' | 'interrupted' | string;
-  policy_mode: string;
-  chapters_done: number;
-  chapters_total: number;
-  budget_tokens_total: number;
-  budget_usd_total: number;
-  pending_reviews: number;
-  consecutive_hard_issues: number;
-  last_error?: string | null;
-  started_at: string;
-  finished_at?: string | null;
 }
 
 // SSE 事件类型
@@ -985,163 +1009,6 @@ export interface PipelineStreamHandlers {
   onError?: (e: SSEErrorEvent) => void;
 }
 
-// ── v22/F6 多章连写（/pipeline/batch, /pipeline/batch/stream）────────────────
-
-export interface BatchRunRequest {
-  start_chapter?: number | null;          // 缺省 = 下一章
-  chapters?: number | null;               // 1..30；缺省 = 后端 cfg.batch.max_chapters
-  chapter_goals?: Record<string, string>; // {章号: 目标}；缺省逐章自动拼装
-  interaction_mode?: 'guided' | 'copilot' | 'autonomous' | null;
-  mode?: 'human_gate' | 'auto_promote' | 'hybrid' | null;
-  budget_max_tokens?: number | null;
-  budget_max_usd?: number | null;
-  n_candidates?: number | null;           // 仅顺序模式（非长输出模型）生效
-  quality_check?: boolean | null;
-}
-
-export interface BatchChapterResult {
-  chapter: number;
-  ok: boolean;
-  run_id?: string | null;
-  batch_id?: string | null;
-  issues: number;
-  blocks: number;
-  quality_score?: number | null;
-  tokens: number;
-  usd: number;
-  state_degraded: boolean;
-  error?: string | null;
-}
-
-export interface BatchDiscardedChapter {
-  chapter: number;
-  batch_id?: string | null;
-  reason?: string | null;
-}
-
-export type BatchMode = 'batch' | 'sequential';
-export type BatchStatus = 'completed' | 'partial' | 'failed' | 'canceled';
-
-export interface BatchRunResponse {
-  batch_id?: string | null;
-  batch_ids: string[];
-  mode: BatchMode;
-  status: BatchStatus;
-  requested: number[];
-  chapters: BatchChapterResult[];
-  discarded: BatchDiscardedChapter[];
-  regenerations: number;
-  next_chapter: number;
-  tokens: number;
-  usd: number;
-  batch_tokens: number;
-  batch_usd: number;
-  capacity: number;
-  error?: string | null;
-}
-
-export interface DraftBatchChapterInfo {
-  chapter: number;
-  seq: number;
-  status: 'pending' | 'accepted' | 'rejected' | 'discarded' | string;
-  run_id?: string | null;
-  reason?: string | null;
-  length: number;
-  draft_text?: string | null;
-  updated_at?: string | null;
-}
-
-export interface DraftBatchInfo {
-  batch_id: string;
-  start_chapter: number;
-  end_chapter: number;
-  status: 'running' | 'completed' | 'partial' | 'failed' | 'canceled' | string;
-  origin: string;
-  model_id?: string | null;
-  tokens_spent: number;
-  usd_spent: number;
-  created_at: string;
-  updated_at?: string | null;
-  detail: Record<string, unknown>;
-  counts: Record<string, number>;
-}
-
-export interface DraftBatchDetail extends DraftBatchInfo {
-  chapters: DraftBatchChapterInfo[];
-}
-
-export interface SSEBatchStartEvent {
-  event: 'batch_start';
-  batch_id?: string | null;
-  mode: BatchMode;
-  chapters: number[];
-  capacity: number;
-}
-
-export interface SSEBatchDraftEvent {
-  event: 'batch_draft';
-  batch_id: string;
-  from_chapter: number;
-  to_chapter: number;
-  parsed: number[];
-  rejected: Record<string, string>;
-  tokens: number;
-  usd: number;
-  error?: string | null;      // 连写调用本身失败（成本照常通报）
-}
-
-export interface SSEBatchStageEvent {
-  event: 'stage';
-  chapter: number;
-  stage: string;
-  status: string;
-  detail: Record<string, unknown>;
-}
-
-export interface SSEChapterDoneEvent extends BatchChapterResult {
-  event: 'chapter_done';
-}
-
-export interface SSEBatchDiscardedEvent {
-  event: 'batch_discarded';
-  batch_id: string;
-  from_chapter: number;
-  chapters: number[];
-  reason?: string | null;
-}
-
-export interface SSEBatchRegenerateEvent {
-  event: 'batch_regenerate';
-  batch_id: string;
-  from_chapter: number;
-  attempt: number;
-}
-
-export interface SSEBatchDoneEvent extends BatchRunResponse {
-  event: 'batch_done';
-}
-
-export type SSEBatchEvent =
-  | SSEBatchStartEvent
-  | SSEBatchDraftEvent
-  | SSEBatchStageEvent
-  | SSEChapterDoneEvent
-  | SSEBatchDiscardedEvent
-  | SSEBatchRegenerateEvent
-  | SSEBatchDoneEvent
-  | SSEErrorEvent;
-
-export interface BatchStreamHandlers {
-  onStart?: (e: SSEBatchStartEvent) => void;
-  onDraft?: (e: SSEBatchDraftEvent) => void;
-  onStage?: (e: SSEBatchStageEvent) => void;
-  onChapterDone?: (e: SSEChapterDoneEvent) => void;
-  onDiscarded?: (e: SSEBatchDiscardedEvent) => void;
-  onRegenerate?: (e: SSEBatchRegenerateEvent) => void;
-  onDone?: (e: SSEBatchDoneEvent) => void;
-  onError?: (e: SSEErrorEvent) => void;
-}
-
 export interface ReviewQueueItem {
   candidate_id: string;
   fact_type: string;
@@ -1168,4 +1035,66 @@ export interface ApproveResponse {
 export interface RejectRequest {
   actor: string;
   reason?: string;
+}
+
+// ── Cold-Start Manuscript Import (novelforge/app/models.py) ───────────────────
+
+export interface ColdStartChapterInput {
+  chapter_no: number;
+  text: string;
+}
+
+export interface ColdStartImportRequest {
+  full_text?: string | null;
+  chapters?: ColdStartChapterInput[] | null;
+  auto_promote_low_risk?: boolean;
+  max_concurrency?: number;
+  dry_run?: boolean;
+  actor?: string;
+}
+
+export interface ColdStartSplitChapter {
+  chapter_no: number;
+  title: string;
+  chars: number;
+}
+
+export interface ColdStartSplitPreview {
+  chapters_total: number;
+  chapters: ColdStartSplitChapter[];
+}
+
+export interface ColdStartJobInfo {
+  job_id: string;
+  project_id: string;
+  status: 'running' | 'completed' | 'error' | string;
+  chapters_total: number;
+  chapters_done: number;
+  proposals_extracted: number;
+  dedup_dropped: number;
+  candidates_created: number;
+  auto_promoted: number;
+  staged_low: number;
+  queued_review: number;
+  error?: string | null;
+  started_at: string;
+  finished_at?: string | null;
+}
+
+// ── Markdown / TXT Export ─────────────────────────────────────────────────────
+
+export type ExportFormat = 'md' | 'txt';
+export type ExportScope = 'book' | 'chapter' | 'bible';
+
+export interface ExportProjectParams {
+  format: ExportFormat;
+  scope: ExportScope;
+  chapter_no?: number;
+  include_bible?: boolean;
+}
+
+export interface ExportDownloadResult {
+  blob: Blob;
+  filename: string;
+  contentType: string;
 }

@@ -838,7 +838,13 @@ def _run_windows(
                 outcome = make_orchestrator().generate_chapter(
                     chapter,
                     conn,
-                    chapter_goal=goals[chapter],
+                    chapter_goal=(
+                        goals[chapter]
+                        if chapter == window[0]
+                        # 窗口内后续章：前章此时已落盘，重新解析目标才能去掉计划里的
+                        # 「承接上一章钩子」（召回包里已有真实章尾）；显式 chapter_goals 优先
+                        else _resolve_goal(conn, chapter, chapter_goals)
+                    ),
                     interaction_mode=interaction_mode,
                     progress_cb=stage_cb(chapter),
                     predrafted_text=draft.drafts[chapter],

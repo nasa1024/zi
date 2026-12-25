@@ -1179,8 +1179,14 @@ class AgentStartRequest(BaseModel):
     actor: str = Field(default="agent:web", max_length=200)
     governance_mode: Literal["human_gate", "auto_promote", "hybrid"] = "human_gate"
     hints: str | None = Field(default=None, max_length=2000)
-    planning_horizon: int = Field(default=5, ge=1, le=10)
+    # 30 = LONG_OUTPUT_PLANNING_HORIZON; the runtime clamps to the configured
+    # model's max_planning_horizon (10 unless it reports long_output).
+    planning_horizon: int = Field(default=5, ge=1, le=30)
     auto_chapters: int = Field(default=1, ge=1, le=50)
+    # Return right after the session and its first checkpoint are written and
+    # drive the state machine in a background thread; poll the session until
+    # running_in_background turns false.
+    background: bool = False
 
 
 class AgentChoiceRequest(BaseModel):
@@ -1200,3 +1206,191 @@ class AgentSessionResponse(BaseModel):
     state: dict = Field(default_factory=dict)
     story_map: dict = Field(default_factory=dict)
     error: str | None = None
+    running_in_background: bool = False
+
+
+# ── Reference blueprint（参考书拆解与换皮改写，docs/NovelForge/24）─────────────
+# 请求只放宽松上限防巨型 body；本数/字数等细致校验在 validate_books（HTTP 400 中文原因）。
+# 响应字段全部带默认值、类型从宽：蓝图 data_json 来自分析/兜底，个别字段缺失不能让整个 GET 500。
+
+
+class ReferenceBookInput(BaseModel):
+    title: str = Field(max_length=500)
+    # 比 validate_books 的 300 万字（去首尾空白后计）宽 20 万：首尾空行多的合法书
+    # 和略超限的书都由它给出中文 400，而不是英文 422
+    text: str = Field(max_length=3_200_000)
+    role: Literal["all", "structure", "style", "setting"] = "all"
+
+
+class ReferenceAnalyzeRequest(BaseModel):
+    books: list[ReferenceBookInput] = Field(max_length=3)
+    blueprint_chapters: int = 20  # 5–30，越界由 API 返回 400
+
+
+class ReferenceAdaptRequest(BaseModel):
+    rewrite_hints: str | None = Field(default=None, max_length=2000)
+
+
+class ReferenceAdaptationSetting(BaseModel):
+    premise: str | None = None
+    world_setting: str | None = None
+    power_system: str | None = None
+    protagonist: str | None = None
+    main_conflict: str | None = None
+    opening_hook: str | None = None
+    target_audience: str | None = None
+    tone: str | None = None
+    power_ranks: list[str] = Field(default_factory=list)
+
+
+class ReferenceAdaptationCharacter(BaseModel):
+    slot: str = "other"
+    name: str | None = None  # 为空时 apply 不建人物实体
+    identity: str | None = None
+    lie: str | None = None
+    want: str | None = None
+    need: str | None = None
+    relation: str | None = None
+
+
+class ReferenceChapterGoal(BaseModel):
+    index: int
+    goal: str | None = None
+
+
+class ReferenceAdaptation(BaseModel):
+    title: str | None = None
+    summary: str | None = None
+    setting: ReferenceAdaptationSetting = Field(default_factory=ReferenceAdaptationSetting)
+    characters: list[ReferenceAdaptationCharacter] = Field(default_factory=list)
+    chapter_goals: list[ReferenceChapterGoal] = Field(default_factory=list)
+
+
+class ReferenceApplyRequest(BaseModel):
+    adaptation_index: int | None = None
+    # 编辑后的完整方案；与 adaptation_index 同传时同时替换蓝图里的该套方案
+    adaptation: ReferenceAdaptation | None = None
+    rights_confirmed: bool = False
+
+
+class ReferenceApplyReport(BaseModel):
+    setting_keys: list[str] = Field(default_factory=list)
+    power_ranks: int = 0
+    entities_created: int = 0
+    entities_reused: int = 0
+    character_cards: int = 0
+    style_anchors: int = 0
+    skipped: list[str] = Field(default_factory=list)
+    start_chapter: int = 1
+
+
+class ReferenceProgress(BaseModel):
+    stage: str = "structure"  # structure | style | archetype | done
+    done: int = 0
+    total: int = 0
+
+
+class ReferenceBookInfo(BaseModel):
+    index: int = 0
+    title: str = ""
+    role: str = "all"
+    chars: int = 0
+    chapters_total: int = 0
+
+
+class ReferenceMetrics(BaseModel):
+    avg_chapter_chars: float | None = None
+    avg_sentence_chars: float | None = None
+    dialogue_ratio: float | None = None
+    avg_paragraph_chars: float | None = None
+
+
+class ReferenceStyleProfile(BaseModel):
+    narrative_pov: str = ""
+    sentence_rhythm: str = ""
+    dialogue_style: str = ""
+    chapter_end_habit: str = ""
+    payoff_pattern: str = ""
+    techniques: list[str] = Field(default_factory=list)
+    avoid: list[str] = Field(default_factory=list)
+
+
+class ReferenceStyleAnchor(BaseModel):
+    key: str = ""
+    book_index: int = 0
+    chapter_no: int | None = None
+    emotion: str = ""
+    title: str = ""
+    content: str = ""  # 已脱敏摘录
+    chars: int = 0
+
+
+class ReferenceCharacterSlot(BaseModel):
+    slot: str = "other"
+    function: str = ""
+    lie: str = ""
+    want: str = ""
+    need: str = ""
+    tension: str = ""
+
+
+class ReferenceSettingArchetype(BaseModel):
+    world_type: str = ""
+    power_ladder: list[str] = Field(default_factory=list)
+    conflict_engine: str = ""
+    opening_situation: str = ""
+    growth_loop: str = ""
+
+
+class ReferenceChapterBeat(BaseModel):
+    index: int = 0
+    function: str = ""
+    polarity: str | None = None  # + | - | ±
+    turning_point: str | None = None  # action | revelation
+    opening_hook_type: str = "other"
+    hook_type: str = "other"
+    target_emotion: str = ""
+    beats: list[str] = Field(default_factory=list)
+    summary: str = ""
+
+
+class ReferenceAppliedInfo(BaseModel):
+    adaptation_index: int | None = None
+    start_chapter: int = 1
+    applied_at: str | None = None
+    report: ReferenceApplyReport | None = None
+
+
+class ReferenceDegraded(BaseModel):
+    structure: bool = False
+    style: bool = False
+    archetype: bool = False
+    adaptation: bool = False
+    reasons: dict[str, str | None] = Field(default_factory=dict)
+
+
+class ReferenceBlueprintResponse(BaseModel):
+    id: str = ""
+    status: str = "failed"  # analyzing | analyzed | failed | applied
+    error: str | None = None
+    created_at: str | None = None
+    updated_at: str | None = None
+    content_language: str = "zh-CN"
+    blueprint_chapters: int = 20
+    progress: ReferenceProgress | None = None
+    books: list[ReferenceBookInfo] = Field(default_factory=list)
+    metrics: ReferenceMetrics = Field(default_factory=ReferenceMetrics)
+    style_profile: ReferenceStyleProfile = Field(default_factory=ReferenceStyleProfile)
+    style_anchors: list[ReferenceStyleAnchor] = Field(default_factory=list)
+    character_slots: list[ReferenceCharacterSlot] = Field(default_factory=list)
+    setting_archetype: ReferenceSettingArchetype = Field(default_factory=ReferenceSettingArchetype)
+    chapters: list[ReferenceChapterBeat] = Field(default_factory=list)
+    adaptations: list[ReferenceAdaptation] = Field(default_factory=list)
+    rewrite_hints: str | None = None
+    applied: ReferenceAppliedInfo | None = None
+    degraded: ReferenceDegraded = Field(default_factory=ReferenceDegraded)
+
+
+class ReferenceApplyResponse(BaseModel):
+    blueprint: ReferenceBlueprintResponse
+    report: ReferenceApplyReport

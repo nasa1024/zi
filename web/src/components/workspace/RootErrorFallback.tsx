@@ -1,3 +1,5 @@
+import type { JSX } from 'react';
+
 export interface RootErrorFallbackProps {
   onReload?: () => void;
 }
@@ -12,8 +14,8 @@ export default function RootErrorFallback({ onReload }: RootErrorFallbackProps):
   };
 
   return (
-    <main className="root-error-fallback" role="alert">
-      <div className="workspace-error-state">
+    <main className="root-error-fallback">
+      <div className="workspace-error-state" role="alert">
         <span className="workspace-error-badge">页面异常</span>
         <h1>应用暂时遇到一点问题</h1>
         <p>页面渲染时发生意外中断。你可以重新加载当前页面，或返回项目书架继续创作。</p>

@@ -183,6 +183,7 @@ test('CreateProjectModal traps focus, toggles advanced drawer, supports Radix Ta
   const tablist = dialog.getByRole('tablist', { name: '设定模式' });
   const manualTab = tablist.getByRole('tab', { name: /自己填/ });
   const generateTab = tablist.getByRole('tab', { name: /系统生成选项/ });
+  const referenceTab = tablist.getByRole('tab', { name: /参考书开局/ });
 
   await expect(generateTab).toHaveAttribute('aria-selected', 'true');
   const generatePanelId = await generateTab.getAttribute('aria-controls');
@@ -198,8 +199,8 @@ test('CreateProjectModal traps focus, toggles advanced drawer, supports Radix Ta
   await expect(dialog.locator(`[id="${manualPanelId}"][role="tabpanel"]`)).toBeVisible();
 
   await page.keyboard.press('End');
-  await expect(generateTab).toBeFocused();
-  await expect(generateTab).toHaveAttribute('aria-selected', 'true');
+  await expect(referenceTab).toBeFocused();
+  await expect(referenceTab).toHaveAttribute('aria-selected', 'true');
 
   await page.keyboard.press('Home');
   await expect(manualTab).toBeFocused();
