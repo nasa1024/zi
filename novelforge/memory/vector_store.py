@@ -11,26 +11,63 @@ scene_vec 表契约与调用方签名保持不变。
 from __future__ import annotations
 
 import hashlib
+import heapq
 import json
+import math
 import sqlite3
+import sys
+from array import array
 from collections.abc import Iterable, Sequence
+from operator import itemgetter
 
-from .embedding import Embedder, cosine
+from .embedding import Embedder
+
+_IS_LITTLE_ENDIAN = sys.byteorder == "little"
 
 _UPSERT_SCENE_VEC_SQL = (
-    "INSERT INTO scene_vec(scene_id, chapter, dim, vec_json, model, version, content_hash)"
-    " VALUES(?,?,?,?,?,?,?)"
+    "INSERT INTO scene_vec("
+    "scene_id, chapter, dim, vec_json, vec_blob, model, version, content_hash)"
+    " VALUES(?,?,?,?,?,?,?,?)"
     " ON CONFLICT(scene_id) DO UPDATE SET"
-    "   chapter=excluded.chapter, dim=excluded.dim, vec_json=excluded.vec_json,"
+    "   chapter=excluded.chapter, dim=excluded.dim,"
+    "   vec_json=excluded.vec_json, vec_blob=excluded.vec_blob,"
     "   model=excluded.model, version=excluded.version,"
     "   content_hash=excluded.content_hash,"
     "   created_at=datetime('now')"
+)
+
+_SEARCH_SCENE_VEC_SQL = (
+    "SELECT v.scene_id, v.vec_blob,"
+    " CASE WHEN v.vec_blob IS NULL THEN v.vec_json END"
+    " FROM scene_vec v JOIN l2_scenes s ON s.id = v.scene_id"
+    " WHERE v.model = ?"
+    "   AND v.version = ?"
+    "   AND v.dim = ?"
+    "   AND v.chapter <= ?"
+    "   AND s.indexed_at IS NOT NULL"
+    "   AND s.indexed_at != ''"
+    "   AND s.embedding_model = v.model"
+    "   AND s.embedding_version = v.version"
+    "   AND s.embedding_dim = v.dim"
 )
 
 _UPDATE_SCENE_META_SQL = (
     "UPDATE l2_scenes SET embedding_model=?, embedding_dim=?,"
     " embedding_version=?, indexed_at=datetime('now') WHERE id=?"
 )
+
+
+def _pack_normalized_f32(vec: Sequence[float]) -> bytes:
+    """将向量归一化为单位 L2 长度并编码为小端 float32 字节串；零向量保持全零。"""
+    norm = math.sqrt(math.sumprod(vec, vec))
+    if norm == 0.0:
+        arr = array("f", [0.0] * len(vec))
+    else:
+        inv_norm = 1.0 / norm
+        arr = array("f", (x * inv_norm for x in vec))
+    if not _IS_LITTLE_ENDIAN:
+        arr.byteswap()
+    return arr.tobytes()
 
 
 def scene_content_hash(text: str) -> str:
@@ -81,6 +118,7 @@ class SceneVectorStore:
                     chapter,
                     dim,
                     json.dumps(list(vec)),
+                    _pack_normalized_f32(vec),
                     model,
                     version,
                     content_hash,
@@ -134,32 +172,56 @@ class SceneVectorStore:
         """返回 [(scene_id, cosine_score), ...]，按分数降序，最多 limit 条。
 
         只检索 chapter<=as_of 的场景（防剧透，与硬召回 as-of 语义一致）。
-        维度不匹配的旧向量（换过 embedder）跳过，不污染结果。
+        维度、模型或版本不匹配的旧向量以及元数据过期的行在 SQL 层过滤，不污染结果。
         """
+        if limit <= 0:
+            return []
         qvec = self._emb.embed([query])[0]
-        rows = self._conn.execute(
-            "SELECT v.scene_id, v.dim, v.vec_json, v.model, v.version,"
-            " s.embedding_model, s.embedding_dim, s.embedding_version, s.indexed_at"
-            " FROM scene_vec v JOIN l2_scenes s ON s.id=v.scene_id"
-            " WHERE v.chapter<=?",
-            (as_of,),
-        ).fetchall()
+        dim = self._emb.dim
+        if dim <= 0 or len(qvec) != dim:
+            return []
+
+        qnorm = math.sqrt(math.sumprod(qvec, qvec))
+        if qnorm == 0.0:
+            q_unit: list[float] | None = None
+        else:
+            inv_qnorm = 1.0 / qnorm
+            q_unit = [x * inv_qnorm for x in qvec]
+
+        expected_bytes = dim * 4
+        sumprod = math.sumprod
+        sqrt = math.sqrt
+        cursor = self._conn.execute(
+            _SEARCH_SCENE_VEC_SQL,
+            (self._emb.name, self._emb.version, dim, as_of),
+        )
         scored: list[tuple[str, float]] = []
-        for r in rows:
-            if (
-                r["dim"] != self._emb.dim
-                or (r["model"] or "") != self._emb.name
-                or (r["version"] or "") != self._emb.version
-                or r["embedding_dim"] != r["dim"]
-                or (r["embedding_model"] or "") != (r["model"] or "")
-                or (r["embedding_version"] or "") != (r["version"] or "")
-                or not r["indexed_at"]
-            ):
+        for scene_id, vec_blob, vec_json in cursor:
+            if vec_blob is not None:
+                if len(vec_blob) != expected_bytes:
+                    continue
+                if q_unit is None:
+                    score = 0.0
+                else:
+                    vec = array("f")
+                    vec.frombytes(vec_blob)
+                    if not _IS_LITTLE_ENDIAN:
+                        vec.byteswap()
+                    score = sumprod(q_unit, vec)
+                scored.append((scene_id, score))
                 continue
+
             try:
-                vec = json.loads(r["vec_json"])
+                vec_list = json.loads(vec_json)
             except Exception:
                 continue
-            scored.append((r["scene_id"], cosine(qvec, vec)))
-        scored.sort(key=lambda x: x[1], reverse=True)
-        return scored[:limit]
+            if not isinstance(vec_list, list) or len(vec_list) != dim:
+                continue
+            if q_unit is None:
+                score = 0.0
+            else:
+                vnorm = sqrt(sumprod(vec_list, vec_list))
+                score = 0.0 if vnorm == 0.0 else sumprod(q_unit, vec_list) / vnorm
+            scored.append((scene_id, score))
+
+        return heapq.nlargest(limit, scored, key=itemgetter(1))

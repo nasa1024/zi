@@ -99,12 +99,11 @@ def cosine(a: list[float], b: list[float]) -> float:
     """余弦相似度。任一为零向量 → 0.0。"""
     if len(a) != len(b):
         raise ValueError("向量维度不一致")
-    dot = sum(x * y for x, y in zip(a, b))
-    na = math.sqrt(sum(x * x for x in a))
-    nb = math.sqrt(sum(x * x for x in b))
+    na = math.sqrt(math.sumprod(a, a))
+    nb = math.sqrt(math.sumprod(b, b))
     if na == 0.0 or nb == 0.0:
         return 0.0
-    return dot / (na * nb)
+    return math.sumprod(a, b) / (na * nb)
 
 
 class _UrllibEmbeddingsResource:

@@ -5,11 +5,19 @@
 
 from __future__ import annotations
 
+import math
+import sys
+from array import array
+
 import pytest
 
 from novelforge.db.connection import connect, init_db_from_conn
-from novelforge.memory.embedding import HashEmbedder
-from novelforge.memory.vector_store import SceneVectorStore, scene_content_hash
+from novelforge.memory.embedding import HashEmbedder, OpenAIEmbedder, cosine
+from novelforge.memory.vector_store import (
+    _SEARCH_SCENE_VEC_SQL,
+    SceneVectorStore,
+    scene_content_hash,
+)
 
 
 @pytest.fixture
@@ -251,3 +259,152 @@ class TestSceneVectorStore:
 
         with pytest.raises(ValueError, match="空向量"):
             store.upsert_precomputed_batch([("l2_1", 1, "h", [])])
+
+    def test_upsert_writes_normalized_little_endian_float32_blob_and_keeps_json(self, conn):
+        emb = HashEmbedder(dim=4)
+        store = SceneVectorStore(conn, emb)
+        _seed_scene(conn, "l2_1", 1, 0, "场景1")
+        raw = [3.0, 4.0, 0.0, 0.0]
+        store.upsert_precomputed_batch([("l2_1", 1, "h1", raw)])
+        row = conn.execute(
+            "SELECT vec_json, vec_blob FROM scene_vec WHERE scene_id='l2_1'"
+        ).fetchone()
+        assert row["vec_json"] == "[3.0, 4.0, 0.0, 0.0]"
+        blob = row["vec_blob"]
+        assert isinstance(blob, bytes)
+        assert len(blob) == 4 * 4
+        arr = array("f")
+        arr.frombytes(blob)
+        if sys.byteorder != "little":
+            arr.byteswap()
+        assert list(arr) == pytest.approx([0.6, 0.8, 0.0, 0.0], abs=1e-6)
+        assert math.sqrt(math.sumprod(arr, arr)) == pytest.approx(1.0, abs=1e-6)
+
+    def test_search_sql_filters_mismatches_and_uses_lookup_index(self, conn):
+        emb = HashEmbedder(dim=4)
+        store = SceneVectorStore(conn, emb)
+        for seq, (sid, ch) in enumerate(
+            (
+                ("l2_ok", 1),
+                ("l2_bad_model", 1),
+                ("l2_bad_ver", 1),
+                ("l2_bad_dim", 1),
+                ("l2_future", 5),
+                ("l2_unindexed", 1),
+                ("l2_stale_meta", 1),
+            )
+        ):
+            _seed_scene(conn, sid, ch, seq, sid)
+            store.upsert_precomputed_batch([(sid, ch, f"h_{sid}", [1.0, 0.0, 0.0, 0.0])])
+
+        conn.execute("UPDATE scene_vec SET model='other' WHERE scene_id='l2_bad_model'")
+        conn.execute("UPDATE scene_vec SET version='v9' WHERE scene_id='l2_bad_ver'")
+        conn.execute("UPDATE scene_vec SET dim=8 WHERE scene_id='l2_bad_dim'")
+        conn.execute("UPDATE l2_scenes SET indexed_at=NULL WHERE id='l2_unindexed'")
+        conn.execute("UPDATE l2_scenes SET embedding_model='other' WHERE id='l2_stale_meta'")
+        conn.commit()
+
+        # Verify SQL query itself returns only l2_ok
+        sql_rows = conn.execute(_SEARCH_SCENE_VEC_SQL, ("hash", "v1", 4, 2)).fetchall()
+        assert [r["scene_id"] for r in sql_rows] == ["l2_ok"]
+
+        plan = " ".join(
+            r["detail"]
+            for r in conn.execute(
+                f"EXPLAIN QUERY PLAN {_SEARCH_SCENE_VEC_SQL}", ("hash", "v1", 4, 2)
+            ).fetchall()
+        )
+        assert "idx_scene_vec_lookup" in plan
+
+        hits = store.search("任意文本", as_of=2, limit=10)
+        assert [sid for sid, _ in hits] == ["l2_ok"]
+
+    def test_search_blob_and_json_fallback_parity_including_zero_and_mixed_rows(self, conn):
+        class FixedEmbedder:
+            name = "fixed"
+            version = "v1"
+            dim = 4
+
+            def __init__(self, qvec: list[float]):
+                self._qvec = qvec
+
+            def embed(self, texts: list[str]) -> list[list[float]]:
+                return [list(self._qvec) for _ in texts]
+
+        query_vec = [2.0, 1.0, -1.0, 0.5]
+        emb = FixedEmbedder(query_vec)
+        store = SceneVectorStore(conn, emb)
+
+        vectors = {
+            "l2_blob_a": [1.0, 2.0, -0.5, 0.25],
+            "l2_blob_b": [3.0, 0.5, -2.0, 1.0],
+            "l2_blob_zero": [0.0, 0.0, 0.0, 0.0],
+            "l2_legacy_a": [1.0, 2.0, -0.5, 0.25],
+            "l2_legacy_b": [-1.0, 0.0, 1.0, 0.0],
+            "l2_legacy_zero": [0.0, 0.0, 0.0, 0.0],
+        }
+        for idx, (sid, vec) in enumerate(vectors.items()):
+            _seed_scene(conn, sid, 1, idx, sid)
+            store.upsert_precomputed_batch([(sid, 1, f"h_{sid}", vec)])
+
+        # Simulate legacy rows migrated from v24 where vec_blob IS NULL
+        conn.execute(
+            "UPDATE scene_vec SET vec_blob=NULL"
+            " WHERE scene_id IN ('l2_legacy_a', 'l2_legacy_b', 'l2_legacy_zero')"
+        )
+        # Corrupted legacy JSON and wrong-length blob should be skipped gracefully
+        _seed_scene(conn, "l2_corrupt_json", 1, 90, "bad json")
+        store.upsert_precomputed_batch([("l2_corrupt_json", 1, "hc", [1.0, 0.0, 0.0, 0.0])])
+        conn.execute(
+            "UPDATE scene_vec SET vec_blob=NULL, vec_json='not-json' WHERE scene_id='l2_corrupt_json'"
+        )
+        _seed_scene(conn, "l2_corrupt_blob", 1, 91, "bad blob")
+        store.upsert_precomputed_batch([("l2_corrupt_blob", 1, "hb", [1.0, 0.0, 0.0, 0.0])])
+        conn.execute("UPDATE scene_vec SET vec_blob=X'0001' WHERE scene_id='l2_corrupt_blob'")
+        conn.commit()
+
+        hits = store.search("query", as_of=1, limit=10)
+        hit_map = dict(hits)
+        assert set(hit_map) == set(vectors)
+        # Scores descending
+        scores = [s for _, s in hits]
+        assert scores == sorted(scores, reverse=True)
+        # Parity between vec_blob and vec_json fallback + exact cosine baseline
+        for sid, vec in vectors.items():
+            expected = cosine(query_vec, vec)
+            assert hit_map[sid] == pytest.approx(expected, abs=1e-5)
+        assert hit_map["l2_blob_a"] == pytest.approx(hit_map["l2_legacy_a"], abs=1e-5)
+        assert hit_map["l2_blob_zero"] == 0.0
+        assert hit_map["l2_legacy_zero"] == 0.0
+
+        # Zero query vector returns 0.0 for all valid rows
+        zero_store = SceneVectorStore(conn, FixedEmbedder([0.0, 0.0, 0.0, 0.0]))
+        zero_hits = zero_store.search("", as_of=1, limit=10)
+        assert set(dict(zero_hits)) == set(vectors)
+        assert all(score == 0.0 for _, score in zero_hits)
+
+    def test_search_resolves_lazy_openai_embedder_dim_before_sql_filter(self, conn):
+        class FakeClient:
+            class _Emb:
+                def create(self, *, model, input, **kw):
+                    data = [
+                        type("D", (), {"embedding": [float(len(t)), 1.0, 2.0]})() for t in input
+                    ]
+                    return type("R", (), {"data": data})()
+
+            embeddings = _Emb()
+
+        # Index with one instance
+        writer_emb = OpenAIEmbedder(model="text-embedding-3-small", client=FakeClient())
+        _seed_scene(conn, "l2_lazy", 1, 0, "场景文本")
+        SceneVectorStore(conn, writer_emb).upsert("l2_lazy", 1, "场景文本")
+        conn.commit()
+
+        # Search with a fresh lazy instance whose dim is initially 0
+        reader_emb = OpenAIEmbedder(model="text-embedding-3-small", client=FakeClient())
+        assert reader_emb.dim == 0
+        hits = SceneVectorStore(conn, reader_emb).search("查询文本", as_of=1, limit=5)
+        assert reader_emb.dim == 3
+        assert len(hits) == 1
+        assert hits[0][0] == "l2_lazy"
+        assert hits[0][1] == pytest.approx(1.0, abs=1e-5)
