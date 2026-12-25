@@ -4,6 +4,7 @@ import type { BibleRenderResponse, SearchFactsResponse, WorldStateSnapshot } fro
 import WorkspaceErrorState from '../../components/workspace/WorkspaceErrorState';
 import { resolveWorkspaceViewState } from '../../components/workspace/workspaceLoadState';
 import { useWorkspaceOutlet } from '../../components/workspace/WorkspaceShell';
+import { useDocumentTitle } from '../../hooks/useDocumentTitle';
 import {
   factTypeLabel,
   searchModeLabel,
@@ -171,6 +172,7 @@ export function WorldWorkspaceBody({
 
 export default function WorldWorkspacePage(): JSX.Element {
   const { project } = useWorkspaceOutlet();
+  useDocumentTitle(`世界档案室 · ${project.name} · zi`);
   const [asOf, setAsOf] = useState(Math.max(1, project.chapter_count || 1));
   const [bible, setBible] = useState<BibleRenderResponse | null>(null);
   const [state, setState] = useState<WorldStateSnapshot | null>(null);
@@ -221,7 +223,7 @@ export default function WorldWorkspacePage(): JSX.Element {
   };
 
   return (
-    <main className="routed-workspace-page world-route-page">
+    <main id="main-content" tabIndex={-1} className="routed-workspace-page world-route-page">
       <header className="route-page-head">
         <div><span>已确认设定 · 查看某章状态</span><h1>世界档案室</h1></div>
         <p>计划放在规划室；这里只查看已经生效的设定与指定章节时点的世界状态。</p>

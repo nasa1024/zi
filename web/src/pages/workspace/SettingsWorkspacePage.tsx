@@ -9,7 +9,9 @@ import type {
   WritingProfileCatalogItem,
 } from '../../api/types';
 import MemoryPanel from '../../components/studio/MemoryPanel';
+import { LoadingStatus, StatusBanner } from '../../components/ui/StatusBanner';
 import { useWorkspaceOutlet } from '../../components/workspace/WorkspaceShell';
+import { useDocumentTitle } from '../../hooks/useDocumentTitle';
 import {
   audienceRatingLabel,
   contentLanguageLabel,
@@ -84,6 +86,7 @@ function parseMappedList(
 
 export default function SettingsWorkspacePage(): JSX.Element {
   const { project, refetchProjects } = useWorkspaceOutlet();
+  useDocumentTitle(`项目设置 · ${project.name} · zi`);
   const [current, setCurrent] = useState<ProjectWritingProfileResponse | null>(null);
   const [profiles, setProfiles] = useState<WritingProfileCatalogItem[]>([]);
   const [genres, setGenres] = useState<GenreCatalogItem[]>([]);
@@ -284,7 +287,7 @@ export default function SettingsWorkspacePage(): JSX.Element {
   };
 
   return (
-    <main className="routed-workspace-page settings-route-page">
+    <main id="main-content" tabIndex={-1} className="routed-workspace-page settings-route-page">
       <header className="route-page-head">
         <div><span>项目配置 · 仅影响本作品</span><h1>项目设置</h1></div>
         <p>写作配置按版本保存，只影响生效章节之后的生成；已有正文与已确认设定不会被改写。</p>
@@ -296,9 +299,16 @@ export default function SettingsWorkspacePage(): JSX.Element {
           {!loading && current && !editing && <button type="button" className="nf-btn" onClick={() => { setEditing(true); setSavedMessage(null); }}>修改未来章节配置</button>}
         </div>
 
-        {error && <div className="nf-msg err" role="alert"><span>⚠</span><span>{error}</span><button type="button" className="nf-btn-sm" onClick={() => void load()}>重试</button></div>}
-        {savedMessage && <div className="nf-msg"><span>✓</span><span>{savedMessage}</span></div>}
-        {loading ? <div className="workspace-loading"><span className="nf-spin" /> 正在读取写作配置…</div> : current && (
+        {error && (
+          <StatusBanner
+            tone="err"
+            actions={<button type="button" className="nf-btn-sm" onClick={() => void load()}>重试</button>}
+          >
+            {error}
+          </StatusBanner>
+        )}
+        {savedMessage && <StatusBanner tone="plain" icon="✓">{savedMessage}</StatusBanner>}
+        {loading ? <LoadingStatus className="workspace-loading">正在读取写作配置…</LoadingStatus> : current && (
           <>
             <div className="profile-current-card">
               <div><span>作品语言</span><b>{contentLanguageLabel(current.content_language, true)}</b><small>{canEditLanguage ? '尚无正文，可直接修改作品语言' : '已有正文；当前版本暂不支持自动迁移作品语言'}</small></div>

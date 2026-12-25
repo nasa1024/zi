@@ -1174,17 +1174,34 @@ export const api = {
     );
   },
 
-  listPipelineRuns(id: string, limit = 30): Promise<PipelineRunRecord[]> {
+  listPipelineRuns(id: string, limit = 30, chapter?: number): Promise<PipelineRunRecord[]> {
+    const params = new URLSearchParams({ limit: String(limit) });
+    if (chapter != null) params.set('chapter', String(chapter));
     return request<PipelineRunRecord[]>(
       'GET',
-      `/v1/${encodeURIComponent(id)}/pipeline/runs?limit=${limit}`,
+      `/v1/${encodeURIComponent(id)}/pipeline/runs?${params.toString()}`,
     );
   },
 
-  async getPipelineRun(id: string, runId: string): Promise<PipelineRunDetail> {
+  async getPipelineRun(
+    id: string,
+    runId: string,
+    options?: {
+      includeDraftText?: boolean;
+      candidateExcerptChars?: number;
+    },
+  ): Promise<PipelineRunDetail> {
+    const params = new URLSearchParams();
+    if (options?.includeDraftText === false) {
+      params.set('include_draft_text', 'false');
+    }
+    if (options?.candidateExcerptChars != null) {
+      params.set('candidate_excerpt_chars', String(options.candidateExcerptChars));
+    }
+    const query = params.toString();
     const response = await request<unknown>(
       'GET',
-      `/v1/${encodeURIComponent(id)}/pipeline/runs/${encodeURIComponent(runId)}`,
+      `/v1/${encodeURIComponent(id)}/pipeline/runs/${encodeURIComponent(runId)}${query ? `?${query}` : ''}`,
     );
     return normalizePipelineRunDetail(response);
   },

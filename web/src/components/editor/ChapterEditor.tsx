@@ -161,7 +161,7 @@ export default function ChapterEditor({
   const chapterLabel = `第 ${chapter} 章`;
 
   return (
-    <main className="manuscript-desk">
+    <main id="main-content" tabIndex={-1} className="manuscript-desk">
       <header className="manuscript-head">
         <div className="manuscript-number" aria-hidden="true">{String(chapter).padStart(2, '0')}</div>
         <div className="manuscript-title">

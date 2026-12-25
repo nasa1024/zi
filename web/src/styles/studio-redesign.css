@@ -388,7 +388,7 @@
 .shelf-no-results button { margin-top: 18px; padding: 10px 14px; border: 2px solid var(--ink); border-radius: 999px; background: var(--lime); color: var(--ink); font: 400 .8rem/1 var(--font-cn); cursor: pointer; }
 
 .shelf-empty h2 { font-size: clamp(1.8rem, 4vw, 2.55rem); }
-.shelf-load-error > span { color: var(--orange); }
+.shelf-load-error > span { color: var(--orange-text); }
 
 .shelf-hero-btn-group {
   display: flex;

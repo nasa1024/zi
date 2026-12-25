@@ -7,6 +7,8 @@ import CreateProjectModal from '../components/studio/CreateProjectModal';
 import ImportManuscriptModal from '../components/studio/ImportManuscriptModal';
 import type { ImportResumeTarget } from '../components/studio/ImportManuscriptModal';
 import ExportMenu from '../components/ui/ExportMenu';
+import SkipLink from '../components/ui/SkipLink';
+import { useDocumentTitle } from '../hooks/useDocumentTitle';
 import {
   contentLanguageLabel,
   genreLabel,
@@ -248,6 +250,7 @@ function StudioNav(): JSX.Element {
 }
 
 export default function StudioPage(): JSX.Element {
+  useDocumentTitle('创作书架 · zi');
   const navigate = useNavigate();
   const [modalOpen, setModalOpen] = useState(false);
   const [importModalOpen, setImportModalOpen] = useState(false);
@@ -397,8 +400,9 @@ export default function StudioPage(): JSX.Element {
 
   return (
     <>
+      <SkipLink />
       <StudioNav />
-      <main className="studio-picker-page shelf-redesign">
+      <main id="main-content" tabIndex={-1} className="studio-picker-page shelf-redesign">
         <header className="shelf-hero">
           <div className="shelf-hero-copy">
             <span className="shelf-eyebrow">你的创作书桌 · {projects.length} 本作品</span>

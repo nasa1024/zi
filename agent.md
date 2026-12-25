@@ -39,6 +39,8 @@ cd web
 npm ci
 npm run lint
 npm run check
+# First-time setup if Chromium is not installed: npx playwright install chromium
+npm run test:e2e
 ```
 
 ## Pre-commit hooks

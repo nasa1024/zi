@@ -5,4 +5,4 @@
 """
 
 __version__ = "0.1.0"
-SCHEMA_VERSION = "23"  # +scene_vec.content_hash 增量向量跳过
+SCHEMA_VERSION = "24"  # +pipeline_run 复合索引（project_id, [chapter], started_at DESC）
