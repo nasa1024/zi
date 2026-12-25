@@ -412,6 +412,10 @@ class PipelineRunDetail(PipelineRunRecord):
     """pipeline_run 详情（含完整正文）。"""
 
     draft_text: str = ""
+    draft_id: str | None = None
+    draft_sha256: str | None = None
+    draft_matches_current: bool | None = None
+    candidates_truncated: bool = False
     candidates: list[CandidateInfo] = Field(default_factory=list)  # M6: 多候选时的全部候选
     winner_index: int | None = None
     selected_by: str | None = None  # "auto" | "human"

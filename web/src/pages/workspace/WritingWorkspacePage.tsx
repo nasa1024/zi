@@ -22,6 +22,7 @@ import type {
 } from '../../api/types';
 import CandidateProofs from '../../components/editor/CandidateProofs';
 import ChapterEditor from '../../components/editor/ChapterEditor';
+import type { AutosaveState } from '../../components/editor/ChapterEditor';
 import AlignmentReportPanel from '../../components/planning/AlignmentReportPanel';
 import ContractInspector from '../../components/planning/ContractInspector';
 import PlanVersionTimeline from '../../components/planning/PlanVersionTimeline';
@@ -34,12 +35,43 @@ import StorySpine from '../../components/workspace/StorySpine';
 import WorkspaceErrorState from '../../components/workspace/WorkspaceErrorState';
 import { resolveWorkspaceViewState } from '../../components/workspace/workspaceLoadState';
 import { useWorkspaceOutlet } from '../../components/workspace/WorkspaceShell';
+import { useDocumentTitle } from '../../hooks/useDocumentTitle';
+import {
+  clearDraftBackup,
+  readDraftBackup,
+  writeDraftBackup,
+} from '../../utils/draftBackup';
+import type { LocalDraftBackup } from '../../utils/draftBackup';
 import { sessionStatusLabel, userFacingError } from '../../utils/uiText';
 
 export const INITIAL_WRITING_SAVE_MESSAGE = '正在同步章节状态…';
 export const FAILED_WRITING_SAVE_MESSAGE = '章节加载失败，尚未与服务端同步';
 
 const EMPTY_MAP: StoryMap = { plan: null, arcs: [], volumes: [], chapters: [] };
+const AUTOSAVE_DEBOUNCE_MS = 2000;
+const CHAPTER_RUNS_LIMIT = 10;
+const CANDIDATE_EXCERPT_CHARS = 220;
+
+function isRunDetailHistorical(
+  currentDraft: ChapterDraft | null,
+  detail: PipelineRunDetail | null,
+  afterSave = false,
+): boolean {
+  if (!detail || !currentDraft?.draft_text) return false;
+  if (detail.draft_text) {
+    return currentDraft.draft_text !== detail.draft_text;
+  }
+  if (currentDraft.sha256 && detail.draft_sha256) {
+    return currentDraft.sha256 !== detail.draft_sha256;
+  }
+  if (!afterSave && detail.draft_matches_current != null) {
+    return !detail.draft_matches_current;
+  }
+  if (currentDraft.revision_id && detail.draft_id) {
+    return currentDraft.revision_id !== detail.draft_id;
+  }
+  return afterSave;
+}
 
 async function optional<T>(promise: Promise<T>): Promise<T | null> {
   try {
@@ -188,6 +220,7 @@ export default function WritingWorkspacePage(): JSX.Element {
   const navigate = useNavigate();
   const location = useLocation();
   const chapter = Math.max(1, Number.parseInt(chapterParam, 10) || 1);
+  useDocumentTitle(`写作台 · 第 ${chapter} 章 · ${project.name} · zi`);
   const chapterKey = `${project.project_id}:${chapter}`;
   const editorRef = useRef<HTMLTextAreaElement>(null);
   const generationAbortRef = useRef<AbortController | null>(null);
@@ -195,6 +228,9 @@ export default function WritingWorkspacePage(): JSX.Element {
   const generationBaselineRunIdsRef = useRef<Set<string>>(new Set());
   const generationReconcileTokenRef = useRef(0);
   const generationReconcileRef = useRef<GenerationReconcile | null>(null);
+  const loadRequestIdRef = useRef(0);
+  const currentDraftRef = useRef<ChapterDraft | null>(null);
+  const fullDetailInFlightRef = useRef<string | null>(null);
 
   const [storyMap, setStoryMap] = useState<StoryMap>(EMPTY_MAP);
   const [cards, setCards] = useState<ChapterCard[]>([]);
@@ -210,6 +246,9 @@ export default function WritingWorkspacePage(): JSX.Element {
   const [actionError, setActionError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [saveMessage, setSaveMessage] = useState(INITIAL_WRITING_SAVE_MESSAGE);
+  const [autosaveState, setAutosaveState] = useState<AutosaveState>('idle');
+  const [autosaveConflict, setAutosaveConflict] = useState(false);
+  const [pendingBackup, setPendingBackup] = useState<LocalDraftBackup | null>(null);
   const hasLoaded = loadedKey === chapterKey;
   const [generating, setGenerating] = useState(false);
   const [awaitingGenerationSettlement, setAwaitingGenerationSettlement] = useState(false);
@@ -222,10 +261,41 @@ export default function WritingWorkspacePage(): JSX.Element {
   const [inspectorTab, setInspectorTab] = useState<'contract' | 'alignment'>('contract');
   const [replanOpen, setReplanOpen] = useState(false);
   const stayButtonRef = useRef<HTMLButtonElement | null>(null);
+  const autosaveTimerRef = useRef<number | null>(null);
+  const lastSyncedTextRef = useRef('');
+  const latestTextRef = useRef('');
+  const revisionIdRef = useRef<string | null>(null);
+  const savingRef = useRef(false);
+  const chapterKeyRef = useRef(`${project.project_id}:${chapter}`);
+  const saveRef = useRef<(options?: { manual?: boolean }) => Promise<void>>(async () => undefined);
+
+  chapterKeyRef.current = `${project.project_id}:${chapter}`;
+  revisionIdRef.current = draft?.revision_id ?? null;
+
+  const clearAutosaveTimer = useCallback((): void => {
+    if (autosaveTimerRef.current != null) {
+      window.clearTimeout(autosaveTimerRef.current);
+      autosaveTimerRef.current = null;
+    }
+  }, []);
+
+  const scheduleAutosave = useCallback((): void => {
+    clearAutosaveTimer();
+    autosaveTimerRef.current = window.setTimeout(() => {
+      autosaveTimerRef.current = null;
+      void saveRef.current({ manual: false });
+    }, AUTOSAVE_DEBOUNCE_MS);
+  }, [clearAutosaveTimer]);
 
   const load = useCallback(async (): Promise<boolean> => {
+    clearAutosaveTimer();
+    const requestId = loadRequestIdRef.current + 1;
+    loadRequestIdRef.current = requestId;
+    fullDetailInFlightRef.current = null;
     setLoading(true);
     setRunDetail(null);
+    setAutosaveConflict(false);
+    setPendingBackup(null);
     try {
       const [map, chapterCards, serverDraft, serverContract, report, planVersions, runs] = await Promise.all([
         api.storyMap(project.project_id),
@@ -234,8 +304,9 @@ export default function WritingWorkspacePage(): JSX.Element {
         optional(api.getChapterContract(project.project_id, chapter)),
         optional(api.getChapterAlignment(project.project_id, chapter)),
         optional(api.getChapterPlanVersions(project.project_id, chapter)),
-        api.listPipelineRuns(project.project_id, 100),
+        api.listPipelineRuns(project.project_id, CHAPTER_RUNS_LIMIT, chapter),
       ]);
+      if (loadRequestIdRef.current !== requestId) return false;
       knownRunIdsRef.current = new Set(runs.map((run) => run.run_id));
 
       const activeRun = runs.find((run) => (
@@ -264,35 +335,52 @@ export default function WritingWorkspacePage(): JSX.Element {
 
       let recoveredDraft = serverDraft;
       const latestRun = runs.find((run) => run.chapter === chapter && run.status === 'completed');
-      if (latestRun) {
-        const detail = await api.getPipelineRun(project.project_id, latestRun.run_id);
+      const shouldDeferRunDetail = Boolean(latestRun && recoveredDraft?.draft_text);
+      if (latestRun && !shouldDeferRunDetail) {
+        const detail = await api.getPipelineRun(project.project_id, latestRun.run_id, {
+          includeDraftText: true,
+          candidateExcerptChars: CANDIDATE_EXCERPT_CHARS,
+        });
+        if (loadRequestIdRef.current !== requestId) return false;
         if (!recoveredDraft?.draft_text && detail.draft_text) {
           recoveredDraft = {
             chapter,
             draft_text: detail.draft_text,
             word_count: detail.word_count,
+            sha256: detail.draft_sha256,
           };
         }
         setRunDetail(detail);
-        setCandidatesHistorical(Boolean(
-          recoveredDraft?.draft_text
-          && detail.draft_text
-          && recoveredDraft.draft_text !== detail.draft_text
-        ));
+        setCandidatesHistorical(isRunDetailHistorical(recoveredDraft, detail));
       } else {
         setCandidatesHistorical(false);
       }
 
       const mapWithChapters = map.chapters.length > 0 ? map : { ...map, chapters: mapCards(chapterCards) };
       const card = chapterCards.find((item) => item.chapter === chapter);
+      const serverText = recoveredDraft?.draft_text ?? '';
+      const localBackup = readDraftBackup(project.project_id, chapter);
+      if (localBackup && localBackup.text.trim().length > 0 && localBackup.text !== serverText) {
+        setPendingBackup(localBackup);
+      } else {
+        if (localBackup && localBackup.text === serverText) {
+          clearDraftBackup(project.project_id, chapter);
+        }
+        setPendingBackup(null);
+      }
+      currentDraftRef.current = recoveredDraft;
       setStoryMap(mapWithChapters);
       setCards(chapterCards);
       setDraft(recoveredDraft);
-      setText(recoveredDraft?.draft_text ?? '');
+      revisionIdRef.current = recoveredDraft?.revision_id ?? null;
+      lastSyncedTextRef.current = serverText;
+      latestTextRef.current = serverText;
+      setText(serverText);
       setContract(serverContract ?? fallbackContract(chapter, card, mapWithChapters));
       setAlignment(report);
       setVersions(planVersions ?? []);
       setDirty(false);
+      setAutosaveState(recoveredDraft?.revision_id ? 'saved' : 'idle');
       setLoadError(null);
       setLoadedKey(chapterKey);
       setSaveMessage(
@@ -301,18 +389,34 @@ export default function WritingWorkspacePage(): JSX.Element {
           : recoveredDraft?.revision_id
             ? '正文已与服务端同步'
             : recoveredDraft?.draft_text
-              ? '已恢复旧稿；生成候选后会建立可编辑修订'
-              : '尚无正文修订；先生成候选再编辑保存',
+              ? '已恢复旧稿；继续编辑并停顿 2 秒后将建立可编辑修订'
+              : '空白章节已解锁，可直接写作，停顿 2 秒后自动保存',
       );
+
+      if (latestRun && shouldDeferRunDetail) {
+        void api.getPipelineRun(project.project_id, latestRun.run_id, {
+          includeDraftText: false,
+          candidateExcerptChars: CANDIDATE_EXCERPT_CHARS,
+        }).then((detail) => {
+          if (loadRequestIdRef.current !== requestId) return;
+          setRunDetail(detail);
+          setCandidatesHistorical(isRunDetailHistorical(currentDraftRef.current, detail));
+        }).catch(() => {
+          // Keep the chapter editor interactive if optional candidate metadata fails.
+        });
+      }
       return true;
     } catch (err) {
+      if (loadRequestIdRef.current !== requestId) return false;
       setLoadError(errorMessage(err, '写作工作区加载失败，请稍后重试。'));
       setSaveMessage(FAILED_WRITING_SAVE_MESSAGE);
       return false;
     } finally {
-      setLoading(false);
+      if (loadRequestIdRef.current === requestId) {
+        setLoading(false);
+      }
     }
-  }, [chapter, chapterKey, project.project_id]);
+  }, [chapter, chapterKey, clearAutosaveTimer, project.project_id]);
 
   useEffect(() => {
     setLoadError(null);
@@ -322,28 +426,46 @@ export default function WritingWorkspacePage(): JSX.Element {
   }, [load]);
 
   useEffect(() => {
+    if (generating || awaitingGenerationSettlement || selecting != null || autosaveConflict || loading) {
+      clearAutosaveTimer();
+    }
+  }, [awaitingGenerationSettlement, autosaveConflict, clearAutosaveTimer, generating, loading, selecting]);
+
+  useEffect(() => {
     if (location.hash === '#proofread' || location.hash === '#continue') {
       setInspectorTab('alignment');
     }
   }, [location.hash]);
 
   useEffect(() => () => {
+    clearAutosaveTimer();
+    loadRequestIdRef.current += 1;
     generationReconcileTokenRef.current += 1;
     generationAbortRef.current?.abort();
-  }, []);
+  }, [clearAutosaveTimer]);
 
   const syncLatestDraft = useCallback(async (fallbackText = ''): Promise<ChapterDraft> => {
+    clearAutosaveTimer();
     const latest = await api.getChapterDraft(project.project_id, chapter);
+    const nextText = latest.draft_text || fallbackText;
+    currentDraftRef.current = latest;
     setDraft(latest);
-    setText(latest.draft_text || fallbackText);
+    revisionIdRef.current = latest.revision_id ?? null;
+    lastSyncedTextRef.current = nextText;
+    latestTextRef.current = nextText;
+    setText(nextText);
     setDirty(false);
+    setAutosaveConflict(false);
+    setPendingBackup(null);
+    clearDraftBackup(project.project_id, chapter);
+    setAutosaveState(latest.revision_id ? 'saved' : 'idle');
     setSaveMessage(
       latest.revision_id
         ? `已同步修订 ${latest.revision_round ?? ''}`.trim()
         : '正文已落盘，但服务端尚未返回可编辑修订版本',
     );
     return latest;
-  }, [chapter, project.project_id]);
+  }, [chapter, clearAutosaveTimer, project.project_id]);
 
   const revisionId = draft?.revision_id ?? null;
   const workspaceSearch = new URLSearchParams(location.search).get('session') ? location.search : '';
@@ -365,55 +487,231 @@ export default function WritingWorkspacePage(): JSX.Element {
     navigate({ pathname: location.pathname, search: location.search, hash }, { replace: true });
   }, [location.pathname, location.search, navigate]);
 
-  const save = async (): Promise<void> => {
-    if (!dirty || saving) return;
-    if (!revisionId) {
-      setActionError('当前正文还没有可用于安全保存的修订版本。请先生成候选，或刷新页面同步最新修订后再保存。');
-      setSaveMessage('缺少修订版本，未发送保存请求');
+  const save = useCallback(async ({ manual = false }: { manual?: boolean } = {}): Promise<void> => {
+    clearAutosaveTimer();
+    if (savingRef.current) return;
+    if (generating || awaitingGenerationSettlement || selecting != null || loading) return;
+    if (!manual && autosaveConflict) return;
+
+    const textToSave = latestTextRef.current;
+    if (!textToSave.trim()) {
       return;
     }
+    if (textToSave === lastSyncedTextRef.current) {
+      setDirty(false);
+      clearDraftBackup(project.project_id, chapter);
+      setAutosaveState(revisionIdRef.current ? 'saved' : 'idle');
+      setSaveMessage(revisionIdRef.current ? '正文已与服务端同步' : '空白章节已解锁，可直接写作，停顿 2 秒后自动保存');
+      return;
+    }
+
+    const requestChapterKey = chapterKeyRef.current;
+    savingRef.current = true;
     setSaving(true);
+    setAutosaveState('saving');
     setActionError(null);
+    setSaveMessage(manual ? '正在保存修订…' : '正在自动保存到服务端…');
     try {
       const saved = await api.updateChapterDraft(project.project_id, chapter, {
-        draft_text: text,
-        base_revision_id: revisionId,
+        draft_text: textToSave,
+        base_revision_id: revisionIdRef.current,
       });
+      if (chapterKeyRef.current !== requestChapterKey) return;
+      currentDraftRef.current = saved;
       setDraft(saved);
-      setText(saved.draft_text);
-      setDirty(false);
-      setCandidatesHistorical(Boolean(runDetail && saved.draft_text !== runDetail.draft_text));
-      setSaveMessage(
-        saved.revision_round == null
-          ? '正文修订已保存'
-          : `第 ${saved.revision_round} 次修订已保存`,
-      );
+      revisionIdRef.current = saved.revision_id ?? null;
+      lastSyncedTextRef.current = saved.draft_text;
+      setAutosaveConflict(false);
+      setPendingBackup(null);
+      setCandidatesHistorical(isRunDetailHistorical(saved, runDetail, true));
+
+      if (latestTextRef.current === saved.draft_text) {
+        setText(saved.draft_text);
+        setDirty(false);
+        clearDraftBackup(project.project_id, chapter);
+        setAutosaveState('saved');
+        setSaveMessage(
+          saved.revision_round == null
+            ? '正文修订已保存'
+            : manual
+              ? `第 ${saved.revision_round} 次修订已保存`
+              : `第 ${saved.revision_round} 次修订已自动同步`,
+        );
+      } else {
+        setDirty(true);
+        const backedUp = writeDraftBackup(project.project_id, chapter, {
+          text: latestTextRef.current,
+          updatedAt: new Date().toISOString(),
+          baseRevisionId: saved.revision_id ?? null,
+        });
+        setAutosaveState('dirty');
+        setSaveMessage(
+          backedUp
+            ? '已保存前序改动；最新输入已写入本地备份，停顿 2 秒后继续自动保存…'
+            : '已保存前序改动；最新输入将在停顿 2 秒后继续自动保存…',
+        );
+        if (latestTextRef.current.trim()) {
+          scheduleAutosave();
+        }
+      }
       const [nextAlignment, nextVersions] = await Promise.all([
         optional(api.getChapterAlignment(project.project_id, chapter)),
         optional(api.getChapterPlanVersions(project.project_id, chapter)),
       ]);
+      if (chapterKeyRef.current !== requestChapterKey) return;
       setAlignment(nextAlignment);
       setVersions(nextVersions ?? []);
     } catch (saveError) {
+      if (chapterKeyRef.current !== requestChapterKey) return;
+      const backedUp = writeDraftBackup(project.project_id, chapter, {
+        text: latestTextRef.current,
+        updatedAt: new Date().toISOString(),
+        baseRevisionId: revisionIdRef.current,
+      });
       let hint = saveError instanceof ApiError && saveError.status === 404
         ? '正文保存接口尚未启用；生成流水线仍可落盘正文。'
         : errorMessage(saveError, '正文保存失败');
       if (saveError instanceof ApiError && saveError.status === 409) {
-        hint = '服务端已产生更新的正文修订。当前修改仍保留在编辑器中；请核对后再次保存。';
+        setAutosaveConflict(true);
+        setAutosaveState('conflict');
+        clearAutosaveTimer();
+        hint = '服务端已产生更新的正文修订，自动保存已暂停。当前修改仍保留在编辑器中，请核对后手动保存。';
         try {
           const latest = await api.getChapterDraft(project.project_id, chapter);
-          setDraft(latest);
+          if (chapterKeyRef.current === requestChapterKey) {
+            currentDraftRef.current = latest;
+            setDraft(latest);
+            revisionIdRef.current = latest.revision_id ?? null;
+            lastSyncedTextRef.current = latest.draft_text;
+          }
         } catch {
-          setDraft(null);
-          hint += ' 最新修订版本同步失败，请刷新页面。';
+          if (chapterKeyRef.current === requestChapterKey) {
+            currentDraftRef.current = null;
+            setDraft(null);
+            revisionIdRef.current = null;
+            hint += ' 最新修订版本同步失败，请刷新页面。';
+          }
         }
+        setActionError(hint);
+        setSaveMessage('版本冲突：自动保存已暂停，本地正文已保留');
+      } else {
+        setAutosaveState(backedUp ? 'offline_backup' : 'dirty');
+        setActionError(hint);
+        setSaveMessage(
+          backedUp
+            ? '服务端保存失败，已保留本地离线备份'
+            : '保存失败，正文仍保留在当前页面',
+        );
       }
-      setActionError(hint);
-      setSaveMessage('保存失败，正文仍保留在当前页面');
     } finally {
+      savingRef.current = false;
       setSaving(false);
     }
-  };
+  }, [
+    awaitingGenerationSettlement,
+    autosaveConflict,
+    chapter,
+    clearAutosaveTimer,
+    generating,
+    loading,
+    project.project_id,
+    runDetail,
+    scheduleAutosave,
+    selecting,
+  ]);
+
+  saveRef.current = save;
+
+  const handleTextChange = useCallback((value: string): void => {
+    latestTextRef.current = value;
+    setText(value);
+    setPendingBackup(null);
+
+    if (value === lastSyncedTextRef.current && !autosaveConflict) {
+      clearAutosaveTimer();
+      setDirty(false);
+      clearDraftBackup(project.project_id, chapter);
+      setAutosaveState(revisionIdRef.current ? 'saved' : 'idle');
+      setSaveMessage(
+        revisionIdRef.current
+          ? '正文已与服务端同步'
+          : '空白章节已解锁，可直接写作，停顿 2 秒后自动保存',
+      );
+      return;
+    }
+
+    setDirty(true);
+    const backedUp = writeDraftBackup(project.project_id, chapter, {
+      text: value,
+      updatedAt: new Date().toISOString(),
+      baseRevisionId: revisionIdRef.current,
+    });
+
+    if (!value.trim()) {
+      clearAutosaveTimer();
+      setAutosaveState(autosaveConflict ? 'conflict' : 'dirty');
+      setSaveMessage('正文仅含空白，暂不自动保存');
+      return;
+    }
+
+    if (autosaveConflict) {
+      clearAutosaveTimer();
+      setAutosaveState('conflict');
+      setSaveMessage('版本冲突：自动保存已暂停，本地正文已更新备份');
+      return;
+    }
+
+    setAutosaveState('dirty');
+    setSaveMessage(
+      backedUp
+        ? '已写入本地备份，停顿 2 秒后自动保存…'
+        : '有未保存修改，停顿 2 秒后自动保存…',
+    );
+    if (!generating && !awaitingGenerationSettlement && selecting == null) {
+      scheduleAutosave();
+    }
+  }, [
+    awaitingGenerationSettlement,
+    autosaveConflict,
+    chapter,
+    clearAutosaveTimer,
+    generating,
+    project.project_id,
+    scheduleAutosave,
+    selecting,
+  ]);
+
+  const restoreLocalBackup = useCallback((): void => {
+    if (!pendingBackup) return;
+    const restoredText = pendingBackup.text;
+    setPendingBackup(null);
+    latestTextRef.current = restoredText;
+    setText(restoredText);
+    setDirty(true);
+    setActionError(null);
+    setAutosaveState('dirty');
+    setSaveMessage('已恢复本地草稿，停顿 2 秒后自动保存到服务端…');
+    if (restoredText.trim() && !autosaveConflict && !generating && !awaitingGenerationSettlement && selecting == null) {
+      scheduleAutosave();
+    }
+  }, [
+    awaitingGenerationSettlement,
+    autosaveConflict,
+    generating,
+    pendingBackup,
+    scheduleAutosave,
+    selecting,
+  ]);
+
+  const discardLocalBackup = useCallback((): void => {
+    clearDraftBackup(project.project_id, chapter);
+    setPendingBackup(null);
+    setSaveMessage(
+      revisionIdRef.current
+        ? '已忽略本地备份，当前显示服务端正文'
+        : '已忽略本地备份，可直接开始写作',
+    );
+  }, [chapter, project.project_id]);
 
   const reconcileGeneration = useCallback<GenerationReconcile>(async (
     token: number,
@@ -427,7 +725,7 @@ export default function WritingWorkspacePage(): JSX.Element {
       await wait(1500);
       if (generationReconcileTokenRef.current !== token) return;
       try {
-        const runs = await api.listPipelineRuns(project.project_id, 100);
+        const runs = await api.listPipelineRuns(project.project_id, CHAPTER_RUNS_LIMIT, chapter);
         const newRun = targetRunId
           ? runs.find((run) => run.chapter === chapter && run.run_id === targetRunId)
           : runs.find((run) => run.chapter === chapter && !baselineRunIds.has(run.run_id));
@@ -525,15 +823,25 @@ export default function WritingWorkspacePage(): JSX.Element {
             // The pipeline has persisted a new revision. Invalidate the old
             // optimistic-lock token until the authoritative draft is fetched.
             setDraft(null);
-            setText(done.draft_text ?? '');
+            revisionIdRef.current = null;
+            const generatedText = done.draft_text ?? '';
+            lastSyncedTextRef.current = generatedText;
+            latestTextRef.current = generatedText;
+            setText(generatedText);
             setDirty(false);
+            setPendingBackup(null);
+            clearDraftBackup(project.project_id, chapter);
             setSaveMessage('生成稿已落盘，正在同步最新修订版本…');
             if (done.alignment_report) setAlignment(done.alignment_report);
             const syncRun = async (): Promise<void> => {
+              loadRequestIdRef.current += 1;
               try {
                 let fallbackText = done.draft_text ?? '';
                 if (done.run_id) {
-                  const detail = await api.getPipelineRun(project.project_id, done.run_id);
+                  const detail = await api.getPipelineRun(project.project_id, done.run_id, {
+                    includeDraftText: !fallbackText,
+                    candidateExcerptChars: CANDIDATE_EXCERPT_CHARS,
+                  });
                   setRunDetail(detail);
                   knownRunIdsRef.current.add(done.run_id);
                   fallbackText = detail.draft_text || fallbackText;
@@ -543,6 +851,7 @@ export default function WritingWorkspacePage(): JSX.Element {
                 setCandidatesHistorical(false);
                 navigateToStage('#candidates');
               } catch (syncError) {
+                currentDraftRef.current = null;
                 setDraft(null);
                 setSaveMessage('生成稿已落盘，但最新修订版本同步失败；刷新后再编辑保存');
                 setGenerationError(errorMessage(syncError, '生成完成，但正文修订同步失败'));
@@ -602,8 +911,14 @@ export default function WritingWorkspacePage(): JSX.Element {
       const latestDraft = await api.getChapterDraft(project.project_id, chapter);
       if (latestDraft.revision_id !== revisionId) {
         setDraft(latestDraft);
+        revisionIdRef.current = latestDraft.revision_id ?? null;
+        lastSyncedTextRef.current = latestDraft.draft_text;
+        latestTextRef.current = latestDraft.draft_text;
         setText(latestDraft.draft_text);
         setDirty(false);
+        setPendingBackup(null);
+        clearDraftBackup(project.project_id, chapter);
+        setAutosaveState(latestDraft.revision_id ? 'saved' : 'idle');
         setCandidatesHistorical(true);
         setSaveMessage('检测到更新的服务端修订；历史候选已切换为只读');
         throw new Error('服务端正文已更新，未采用旧候选。请先核对最新正文。');
@@ -612,8 +927,13 @@ export default function WritingWorkspacePage(): JSX.Element {
       setRunDetail(detail);
       setCandidatesHistorical(false);
       setDraft(null);
+      revisionIdRef.current = null;
+      lastSyncedTextRef.current = detail.draft_text;
+      latestTextRef.current = detail.draft_text;
       setText(detail.draft_text);
       setDirty(false);
+      setPendingBackup(null);
+      clearDraftBackup(project.project_id, chapter);
       setSaveMessage('人工选稿已落盘，正在同步最新修订版本…');
       try {
         await syncLatestDraft(detail.draft_text);
@@ -640,6 +960,34 @@ export default function WritingWorkspacePage(): JSX.Element {
     }
   };
 
+  const ensureFullRunDetail = useCallback(async (): Promise<void> => {
+    if (!runDetail) return;
+    const needsFull = Boolean(
+      runDetail.candidates_truncated
+      || runDetail.candidates.some((candidate) => candidate.length > candidate.draft_text.length),
+    );
+    if (!needsFull) return;
+    const targetRunId = runDetail.run_id;
+    if (fullDetailInFlightRef.current === targetRunId) return;
+    fullDetailInFlightRef.current = targetRunId;
+    const requestId = loadRequestIdRef.current;
+    try {
+      const fullDetail = await api.getPipelineRun(project.project_id, targetRunId, {
+        includeDraftText: false,
+      });
+      if (loadRequestIdRef.current !== requestId) return;
+      setRunDetail((previous) => (
+        previous?.run_id === targetRunId ? fullDetail : previous
+      ));
+    } catch {
+      // Keep excerpt view interactive if full candidate expansion fails.
+    } finally {
+      if (fullDetailInFlightRef.current === targetRunId) {
+        fullDetailInFlightRef.current = null;
+      }
+    }
+  }, [project.project_id, runDetail]);
+
   const card = cards.find((item) => item.chapter === chapter);
   const title = contract?.title || card?.title || `第 ${chapter} 章`;
   const candidateReadOnlyReason = generating
@@ -651,7 +999,8 @@ export default function WritingWorkspacePage(): JSX.Element {
         : candidatesHistorical
           ? '这些候选来自较早的生成记录；当前正文已有更新修订，为避免覆盖只保留对照阅读。'
           : null;
-  const canEdit = Boolean(revisionId) && !generating && !awaitingGenerationSettlement && selecting == null;
+  const canEdit = !generating && !awaitingGenerationSettlement && selecting == null;
+  const canSave = canEdit && text.trim().length > 0;
   const canContinue = Boolean(
     revisionId
     && text.trim()
@@ -687,9 +1036,13 @@ export default function WritingWorkspacePage(): JSX.Element {
               text={text}
               textareaRef={editorRef}
               dirty={dirty}
-              canSave={Boolean(revisionId)}
+              canSave={canSave}
               saving={saving}
               saveMessage={saveMessage}
+              autosaveState={autosaveState}
+              pendingBackup={pendingBackup}
+              onRestoreBackup={restoreLocalBackup}
+              onDiscardBackup={discardLocalBackup}
               generating={generating}
               awaitingGenerationSettlement={awaitingGenerationSettlement}
               generationFinished={generationFinished}
@@ -700,8 +1053,8 @@ export default function WritingWorkspacePage(): JSX.Element {
               canContinue={canContinue}
               canEdit={canEdit}
               onContinue={() => navigate(`/studio/${encodeURIComponent(project.project_id)}/write/${chapter + 1}${workspaceSearch}`)}
-              onChange={(value) => { setText(value); setDirty(true); setSaveMessage('有未保存修改'); }}
-              onSave={() => void save()}
+              onChange={handleTextChange}
+              onSave={() => void save({ manual: true })}
               onGenerate={() => void generate()}
             />
           )}
@@ -711,6 +1064,7 @@ export default function WritingWorkspacePage(): JSX.Element {
               contentLanguage={project.content_language}
               selecting={selecting}
               readOnlyReason={candidateReadOnlyReason}
+              onEnsureFullCandidates={ensureFullRunDetail}
               onSelect={(index) => void selectCandidate(index)}
             />
           )}

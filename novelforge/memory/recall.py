@@ -563,7 +563,7 @@ def _fetch_global_synopsis(conn) -> str:
 
 def _fts_search(query: str, as_of: int, limit: int, conn) -> list[dict]:
     from ..db.connection import project_tokenizer_context
-    from ..db.l0 import load_draft_text_by_id
+    from ..db.l0 import load_draft_texts_by_ids
     from ..tokenizer import tokenize
 
     try:
@@ -593,10 +593,16 @@ def _fts_search(query: str, as_of: int, limit: int, conn) -> list[dict]:
             " ORDER BY bm25_score LIMIT ?",
             (match_query, as_of, limit),
         )
+        if not rows:
+            return []
+        draft_texts = load_draft_texts_by_ids(conn, (row["draft_id"] for row in rows))
+        lines_by_draft = {
+            draft_id: text.replace("\r\n", "\n").replace("\r", "\n").split("\n")
+            for draft_id, text in draft_texts.items()
+        }
         for row in rows:
-            text = load_draft_text_by_id(conn, row["draft_id"])
-            if text is not None:
-                lines = text.replace("\r\n", "\n").replace("\r", "\n").split("\n")
+            lines = lines_by_draft.get(row["draft_id"])
+            if lines is not None:
                 start = max(1, int(row.get("line_start") or 1))
                 end = max(start, int(row.get("line_end") or start))
                 row["snippet"] = "\n".join(lines[start - 1 : end]).strip()

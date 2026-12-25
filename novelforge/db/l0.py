@@ -10,6 +10,7 @@ import hashlib
 import os
 import sqlite3
 import tempfile
+from collections.abc import Iterable
 from pathlib import Path
 
 
@@ -111,6 +112,44 @@ def load_draft_text_by_id(
         )
     except Exception:
         return None
+
+
+def load_draft_texts_by_ids(
+    conn: sqlite3.Connection,
+    draft_ids: Iterable[str | None],
+    *,
+    db_path: str | Path | None = None,
+) -> dict[str, str]:
+    """按 draft_id 批量读取 L0 正文；缺失、不可读或越界文件静默跳过。"""
+    unique_ids = list(dict.fromkeys(draft_id for draft_id in draft_ids if draft_id))
+    if not unique_ids:
+        return {}
+
+    db_file = Path(db_path).resolve() if db_path else database_file(conn)
+    texts: dict[str, str] = {}
+    chunk_size = 500
+    for offset in range(0, len(unique_ids), chunk_size):
+        chunk = unique_ids[offset : offset + chunk_size]
+        placeholders = ",".join("?" for _ in chunk)
+        try:
+            rows = conn.execute(
+                f"SELECT id, file_path FROM draft_index WHERE id IN ({placeholders})",
+                chunk,
+            ).fetchall()
+        except Exception:
+            return texts
+        for row in rows:
+            draft_id = row[0]
+            file_path = row[1]
+            if not draft_id or not file_path:
+                continue
+            try:
+                texts[draft_id] = resolve_draft_path(conn, file_path, db_path=db_file).read_text(
+                    encoding="utf-8"
+                )
+            except Exception:
+                continue
+    return texts
 
 
 def load_latest_draft_text(

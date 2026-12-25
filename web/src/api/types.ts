@@ -296,6 +296,10 @@ export type PatchStats = Record<string, PatchStatsEntry>;
 
 export interface PipelineRunDetail extends PipelineRunRecord {
   draft_text: string;
+  draft_id?: string | null;
+  draft_sha256?: string | null;
+  draft_matches_current?: boolean | null;
+  candidates_truncated?: boolean;
   candidates: CandidateInfo[];
   winner_index?: number | null;
   selected_by?: 'auto' | 'human' | string | null;
@@ -765,12 +769,13 @@ export interface ChapterDraft {
   revision_round?: number | null;
   draft_text: string;
   word_count?: number | null;
+  sha256?: string | null;
   updated_at?: string | null;
 }
 
 export interface ChapterDraftUpdateRequest {
   draft_text: string;
-  base_revision_id: string;
+  base_revision_id: string | null;
 }
 
 export interface PlanningWindowGenerateRequest {
