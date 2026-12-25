@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
+import type { JSX } from 'react';
 import { ApiError, api } from '../../api/client';
 import type {
   GenreCatalogItem,

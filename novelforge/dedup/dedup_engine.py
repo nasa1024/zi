@@ -7,10 +7,13 @@
 from __future__ import annotations
 
 import json
+import logging
 import sqlite3
 from dataclasses import dataclass
 
 from ..contracts import FactCandidate
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass
@@ -143,7 +146,19 @@ class DeduplicationEngine:
                 system=self._ARBITER_SYSTEM,
                 max_tokens=1024,  # 思考型模型推理计入预算，128 会截断 JSON
             )
-            result = json.loads(resp.text.strip())
+            # 宽容解析：容忍 ```json 围栏 / 前后说明文字；整段 json.loads 会把围栏输出静默判成 store
+            from ..skills.continuity_check_skill import extract_llm_json
+
+            text = resp.text.strip()
+            result = extract_llm_json(text, dict)
+            if result is None:
+                if text:
+                    logger.warning(
+                        "dedup arbiter: unparseable LLM output, fail-open store (len=%d): %.200r",
+                        len(text),
+                        text,
+                    )
+                return DedupVerdict(action="store", reason="arbiter_error:unparseable")
             action = result.get("action", "store")
             reason = result.get("reason", "")
             target = hit.get("fact_id") or hit.get("candidate_id")

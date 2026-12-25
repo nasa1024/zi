@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import type { JSX } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { ApiError, api } from '../api/client';
 import { useHealth, useProjects } from '../api/hooks';
 import type { AgentSessionResponse, ProjectResponse } from '../api/types';
 import CreateProjectModal from '../components/studio/CreateProjectModal';
+import type { CreateProjectCreatedOptions } from '../components/studio/CreateProjectModal';
 import {
   contentLanguageLabel,
   genreLabel,
@@ -301,11 +303,11 @@ export default function StudioPage(): JSX.Element {
     return () => { alive = false; };
   }, [projects, sessionRefreshKey]);
 
-  const handleCreated = useCallback((project: ProjectResponse) => {
+  const handleCreated = useCallback((project: ProjectResponse, options?: CreateProjectCreatedOptions) => {
     addProject(project);
     setModalOpen(false);
     refetch();
-    navigate(`/studio/${encodeURIComponent(project.project_id)}/plan`);
+    navigate(`/studio/${encodeURIComponent(project.project_id)}/plan${options?.reference ? '#reference' : ''}`);
   }, [addProject, navigate, refetch]);
 
   const cards = useMemo(() => projects.map((project, index) => {

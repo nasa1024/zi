@@ -1,6 +1,6 @@
 import * as Tabs from '@radix-ui/react-tabs';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import type { FormEvent } from 'react';
+import type { FormEvent, JSX } from 'react';
 import { api } from '../../api/client';
 import type {
   ContentLanguage,
@@ -26,13 +26,17 @@ import {
 import SettingOptionCards from './SettingOptionCards';
 import AccessibleModal, { AccessibleModalTitle } from '../ui/AccessibleModal';
 
+export interface CreateProjectCreatedOptions {
+  reference?: boolean;
+}
+
 export interface CreateProjectModalProps {
   open: boolean;
   onClose: () => void;
-  onCreated: (project: ProjectResponse) => void;
+  onCreated: (project: ProjectResponse, options?: CreateProjectCreatedOptions) => void;
 }
 
-type Mode = 'manual' | 'generate';
+type Mode = 'manual' | 'generate' | 'reference';
 type TextKey =
   | 'premise'
   | 'world_setting'
@@ -580,7 +584,17 @@ export default function CreateProjectModal({
     setError(null);
 
     let request: ProjectCreateRequest;
-    if (!advancedUsed) {
+    if (mode === 'reference') {
+      // 参考书开局：设定由之后应用的改写方案写入，只提交题材，不带上在其他模式里填过、此时已隐藏的字段。
+      const cleaned = emptyDraft(effectiveGenre);
+      request = {
+        name: trimmedName,
+        genre: effectiveGenre,
+        power_system: cleaned.power_system ?? null,
+        setting: cleaned,
+        ...writingConfig(),
+      };
+    } else if (!advancedUsed) {
       request = {
         name: trimmedName,
         content_language: contentLanguage,
@@ -606,7 +620,8 @@ export default function CreateProjectModal({
     }
 
     try {
-      onCreated(await api.createProject(request));
+      const project = await api.createProject(request);
+      onCreated(project, mode === 'reference' ? { reference: true } : undefined);
     } catch (createError) {
       setError(errorMessage(createError, '创建项目失败'));
       setSubmitting(false);
@@ -973,9 +988,10 @@ export default function CreateProjectModal({
                 <Tabs.Root className="wizard-tabs" value={mode} onValueChange={(value) => { setAdvancedUsed(true); setMode(value as Mode); }}>
                   <div className="nf-field full">
                     <label>情节设定<span className="setting-optional">（均为选填）</span></label>
-                    <Tabs.List className="setup-mode-seg" aria-label="设定模式">
+                    <Tabs.List className="setup-mode-seg setup-mode-seg-3" aria-label="设定模式">
                       <Tabs.Trigger value="manual" className={mode === 'manual' ? 'active' : ''} disabled={busy}>✍️ 自己填</Tabs.Trigger>
                       <Tabs.Trigger value="generate" className={mode === 'generate' ? 'active' : ''} disabled={busy}>✨ 系统生成选项</Tabs.Trigger>
+                      <Tabs.Trigger value="reference" className={mode === 'reference' ? 'active' : ''} disabled={busy}>📚 参考书开局</Tabs.Trigger>
                     </Tabs.List>
                   </div>
 
@@ -1000,6 +1016,13 @@ export default function CreateProjectModal({
                       <div className="setting-picked"><span>✓ 已选候选 {selectedIdx + 1}（下方可编辑）</span><button type="button" className="nf-btn-sm" onClick={() => setSelectedIdx(null)} disabled={busy}>重新挑选</button></div>
                     )}
                     {showEditor && renderPlotEditor()}
+                  </Tabs.Content>
+
+                  <Tabs.Content value="reference" className="wizard-tab-panel">
+                    <div className="setup-reference-note full">
+                      <b>先建书，再用参考书定开局</b>
+                      <p>创建后在规划室上传 1–3 本参考书，拆解它们的结构节奏与写法，再生成三套换成你自己人物与世界的改写方案；这里的设定字段可以全部留空。</p>
+                    </div>
                   </Tabs.Content>
                 </Tabs.Root>
               </section>
@@ -1028,7 +1051,7 @@ export default function CreateProjectModal({
         <div className="nf-actions wizard-actions">
           <div className="nf-actions-main">
             <button type="submit" className="nf-btn pink" disabled={busy}>
-              {submitting ? <><span className="nf-spin" /> 创建中…</> : hasQuickInput ? '⚡ 创建作品' : '✨ 零输入开始创作'}
+              {submitting ? <><span className="nf-spin" /> 创建中…</> : mode === 'reference' ? '📚 创建并上传参考书' : hasQuickInput ? '⚡ 创建作品' : '✨ 零输入开始创作'}
             </button>
             <button type="button" className="nf-btn ghost" onClick={onClose} disabled={busy}>取消</button>
           </div>

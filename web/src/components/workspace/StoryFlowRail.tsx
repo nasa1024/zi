@@ -1,4 +1,5 @@
 import { useEffect, useRef } from 'react';
+import type { JSX } from 'react';
 import { Link } from 'react-router-dom';
 import '../../styles/story-flow.css';
 

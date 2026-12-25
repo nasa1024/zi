@@ -1,3 +1,4 @@
+import type { JSX } from 'react';
 import { Link, NavLink, Outlet, useLocation, useOutletContext, useParams } from 'react-router-dom';
 import { type ProjectErrorKind, useHealth, useProject } from '../../api/hooks';
 import type { ProjectResponse } from '../../api/types';

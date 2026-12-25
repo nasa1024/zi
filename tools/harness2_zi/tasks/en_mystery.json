@@ -1,0 +1,102 @@
+{
+  "task_id": "en_mystery",
+  "domain": "en",
+  "title": "The Lantern Street Archive",
+  "writing": {
+    "content_language": "en-US",
+    "target_market": "global_english",
+    "publication_format": "web_serial",
+    "writing_profile_id": "en_mystery_thriller_v1",
+    "primary_genre": "mystery",
+    "story_tags": ["amateur sleuth", "archive", "cold case"],
+    "writing_profile_overrides": {"chapter_word_range": [1400, 2200]}
+  },
+  "target_length": {"unit": "words", "value": 1800},
+  "setting": {
+    "premise": "Night-shift archivist Nora Quill finds a coroner's report filed under the wrong year and realizes it describes a death that has not happened yet.",
+    "world_setting": "Harrowgate is a rain-soaked harbor city; the Lantern Street Archive holds a century of municipal records and runs on a skeleton night crew. The city police closed the Ashby drowning case twenty years ago as an accident.",
+    "protagonist": "Nora Quill, thirty-one, night archivist with a perfect memory for catalog numbers and a habit of noticing what is misfiled; wry, careful, distrustful of the police since her brother's case was dropped.",
+    "main_conflict": "Nora must work out who filed the impossible report and why before its date arrives, while someone inside the archive is removing the records she needs.",
+    "opening_hook": "At 3 a.m. Nora reshelves a coroner's report dated next Thursday, signed by a coroner who retired a decade ago.",
+    "target_audience": "Mystery and thriller readers",
+    "tone": "Atmospheric, precise, fair-play"
+  },
+  "entities": [
+    {"name": "Nora Quill", "type": "character", "aliases": ["Nora"]},
+    {"name": "Detective Sam Ortega", "type": "character", "aliases": ["Ortega", "Sam"]},
+    {"name": "Felix Brandt", "type": "character", "aliases": ["Felix"]},
+    {"name": "Dr. Hollis Reed", "type": "character", "aliases": ["Hollis Reed"]},
+    {"name": "Lantern Street Archive", "type": "location"},
+    {"name": "Misfiled Coroner's Report", "type": "item"},
+    {"name": "Ashby Drowning", "type": "concept"}
+  ],
+  "facts": [
+    {"op": "add", "fact_type": "character_trait", "entity": "Nora Quill",
+     "new": {"subject": "Nora Quill", "predicate": "skill and habit", "object": "Remembers every catalog number she has handled and logs each misfiled record in a red notebook"},
+     "valid_from_chapter": 0, "risk_tier": "low"},
+    {"op": "add", "fact_type": "world_rule", "entity": "Lantern Street Archive",
+     "new": {"subject": "Lantern Street Archive", "predicate": "procedure", "object": "Every record leaving a stack is logged on a paper call slip; the night crew is Nora and one security guard"},
+     "valid_from_chapter": 0, "risk_tier": "low"},
+    {"op": "add", "fact_type": "character_trait", "entity": "Felix Brandt",
+     "new": {"subject": "Felix Brandt", "predicate": "role and manner", "object": "The archive's night security guard, cheerful, sixty, has worked the building for twenty-five years"},
+     "valid_from_chapter": 0, "risk_tier": "low"},
+    {"op": "add", "fact_type": "character_trait", "entity": "Dr. Hollis Reed",
+     "new": {"subject": "Dr. Hollis Reed", "predicate": "history", "object": "City coroner who retired ten years ago and signed the Ashby drowning report"},
+     "valid_from_chapter": 0, "risk_tier": "low"},
+    {"op": "add", "fact_type": "relationship", "entity": "Detective Sam Ortega",
+     "new": {"subject": "Detective Sam Ortega", "predicate": "relationship with Nora", "object": "A homicide detective who once handled her brother's missing-person file and still owes her an apology"},
+     "valid_from_chapter": 0, "risk_tier": "low"},
+    {"op": "add", "fact_type": "knowledge", "entity": "Ashby Drowning",
+     "new": {"subject": "Ashby Drowning", "predicate": "official finding", "object": "Twenty years ago dockworker Lyle Ashby drowned off Pier Nine; ruled an accident with no witnesses"},
+     "valid_from_chapter": 0, "risk_tier": "low"}
+  ],
+  "contracts": [
+    {
+      "chapter": 1,
+      "title": "Next Thursday",
+      "goal": "On her night shift Nora finds a coroner's report dated next Thursday, signed by the retired Dr. Hollis Reed and describing a drowning at Pier Nine, and the call slip trail shows it was filed tonight.",
+      "must_advance": ["Nora establishes that the impossible report was filed during her own shift"],
+      "must_include_entities": ["Nora Quill", "Felix Brandt", "Misfiled Coroner's Report"],
+      "must_not_reveal": ["Felix Brandt witnessed the Ashby drowning", "The future victim named in the report is Nora's brother"],
+      "must_not_resolve": ["Who filed the report"],
+      "success_criteria": ["Every clue Nora uses is shown on the page so the reader can follow her reasoning", "The prose shows the archive at night with concrete sensory detail", "The chapter ends on a clue or threat that raises the stakes"],
+      "hook_text": "The victim's name had been typed, then blotted out with a single stroke of ink, but the height and the old scar on the left hand were her brother's.",
+      "target_emotion": "Curiosity tightening into dread",
+      "opening_hook_type": "anomaly",
+      "hook_type": "mystery",
+      "expectation_score": 4,
+      "polarity": "-",
+      "turning_point": "revelation",
+      "beats": [
+        {"seq": 1, "beat_type": "setup", "summary": "Nora reshelved coroner's files at 3 a.m. and pulled one with a catalog number that did not exist yet", "value_axis": "Routine to anomaly"},
+        {"seq": 2, "beat_type": "turn", "summary": "The report was dated next Thursday and signed by Dr. Hollis Reed, who retired ten years ago", "value_axis": "Order to impossibility", "constraint_level": "hard"},
+        {"seq": 3, "beat_type": "tension_point", "summary": "Nora checked the call slips and found the record had been logged in an hour ago in handwriting she did not know, while Felix swore no one had come in", "value_axis": "Safe to watched", "constraint_level": "hard"},
+        {"seq": 4, "beat_type": "hook", "summary": "The blotted victim description matched her brother", "value_axis": "Dread"}
+      ]
+    },
+    {
+      "chapter": 2,
+      "title": "Pier Nine",
+      "goal": "Nora brings the report to Detective Ortega, who dismisses it until she shows him that its typewriter matches the twenty-year-old Ashby drowning file; when she returns to the archive, the Ashby file is gone.",
+      "must_advance": ["Nora links the impossible report to the Ashby drowning through a physical clue"],
+      "must_include_entities": ["Nora Quill", "Detective Sam Ortega", "Ashby Drowning"],
+      "must_not_reveal": ["Felix Brandt witnessed the Ashby drowning", "The future victim named in the report is Nora's brother"],
+      "must_not_resolve": ["Who removed the Ashby file"],
+      "success_criteria": ["The typewriter comparison is shown concretely enough for the reader to check it", "Ortega's change from dismissal to interest is earned on the page", "The chapter ends on a new threat or missing evidence"],
+      "hook_text": "Where the Ashby file should have been, someone had left a fresh call slip with one line on it: Stop reading, Miss Quill.",
+      "target_emotion": "Vindication followed by menace",
+      "opening_hook_type": "dialogue",
+      "hook_type": "new_threat",
+      "expectation_score": 4,
+      "polarity": "±",
+      "turning_point": "revelation",
+      "beats": [
+        {"seq": 1, "beat_type": "setup", "summary": "Nora caught Ortega outside the precinct at dawn, and he called the report a prank before reading past the first line", "value_axis": "Dismissed"},
+        {"seq": 2, "beat_type": "turn", "summary": "Nora laid the report beside a photocopy of the Ashby file and showed that the same typewriter dropped the same crooked letter e", "value_axis": "Doubt to evidence", "witnesses": ["Detective Sam Ortega"], "constraint_level": "hard"},
+        {"seq": 3, "beat_type": "payoff_beat", "summary": "Ortega pulled his own notes on the Ashby case and admitted the accident ruling had been rushed", "value_axis": "Alone to allied"},
+        {"seq": 4, "beat_type": "aftermath", "summary": "Nora returned to the archive to pull the original Ashby file while Felix greeted her too warmly", "value_axis": "Unease"},
+        {"seq": 5, "beat_type": "hook", "summary": "The Ashby file was gone, replaced by a warning call slip", "value_axis": "New threat"}
+      ]
+    }
+  ]
+}

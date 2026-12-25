@@ -1,0 +1,98 @@
+{
+  "task_id": "zh_kehuan",
+  "domain": "zh",
+  "title": "第七次日落",
+  "writing": {
+    "content_language": "zh-CN",
+    "target_market": "cn_web",
+    "publication_format": "web_serial",
+    "writing_profile_id": "cn_web_novel_v1",
+    "primary_genre": "kehuan",
+    "story_tags": ["末世", "循环", "地下城"],
+    "writing_profile_overrides": {"chapter_word_range": [2000, 3000]}
+  },
+  "target_length": {"unit": "chars", "value": 2500},
+  "setting": {
+    "premise": "地下城每七十二小时被主脑回滚一次，所有人的记忆一并抹去；滤芯维修工林雾发现自己是唯一记得上一轮的人。",
+    "world_setting": "穹庐七号是建在地下四百米的避难城，靠主脑司辰调度空气、水和配给；地表在三十年前的尘暴后不宜居住，治安队负责维持宵禁。",
+    "protagonist": "林雾，二十二岁，穹庐七号的空气滤芯维修工，熟悉每一条通风管道，话少，习惯把所有事记在一本编号本上。",
+    "main_conflict": "林雾要弄清回滚的真相、带邻居女孩活过下一轮，而治安队长钟岳奉命在回滚前把她带走。",
+    "opening_hook": "第七次回滚后的早晨，林雾在编号本上看见一行她从没写过的字。",
+    "target_audience": "科幻悬疑读者",
+    "tone": "冷峻、紧凑、细节可信"
+  },
+  "entities": [
+    {"name": "林雾", "type": "character"},
+    {"name": "钟岳", "type": "character", "aliases": ["钟队"]},
+    {"name": "小满", "type": "character"},
+    {"name": "司辰", "type": "concept"},
+    {"name": "穹庐七号", "type": "location"},
+    {"name": "编号本", "type": "item"}
+  ],
+  "facts": [
+    {"op": "add", "fact_type": "world_rule", "entity": "穹庐七号",
+     "new": {"subject": "回滚", "predicate": "规则", "object": "每七十二小时城市被主脑回滚一次，居民记忆与配给记录复原，只有被砸坏的实物会留下痕迹"},
+     "valid_from_chapter": 0, "risk_tier": "low"},
+    {"op": "add", "fact_type": "character_trait", "entity": "林雾",
+     "new": {"subject": "林雾", "predicate": "习惯与技能", "object": "能凭声音判断滤芯堵塞程度，每次维修都在编号本上记下编号与时间"},
+     "valid_from_chapter": 0, "risk_tier": "low"},
+    {"op": "add", "fact_type": "relationship", "entity": "小满",
+     "new": {"subject": "小满", "predicate": "与林雾的关系", "object": "住在林雾隔壁的十岁女孩，父母在一次塌方中失踪，常跟着林雾钻管道"},
+     "valid_from_chapter": 0, "risk_tier": "low"},
+    {"op": "add", "fact_type": "character_trait", "entity": "钟岳",
+     "new": {"subject": "钟岳", "predicate": "身份与作风", "object": "穹庐七号治安队长，执行命令一丝不苟，从不解释理由"},
+     "valid_from_chapter": 0, "risk_tier": "low"},
+    {"op": "add", "fact_type": "knowledge", "entity": "司辰",
+     "new": {"subject": "司辰", "predicate": "公开说法", "object": "主脑只负责调度资源，城内广播一律以司辰的名义发布"},
+     "valid_from_chapter": 0, "risk_tier": "low"}
+  ],
+  "contracts": [
+    {
+      "chapter": 1,
+      "title": "陌生的笔迹",
+      "goal": "第七次回滚后，林雾在编号本上发现陌生字迹，借维修权限钻进通风管道，找到一处被保留下来的物理损坏证明回滚存在，又当众修好濒临崩溃的主滤芯救下整个街区。",
+      "must_advance": ["林雾找到回滚存在的实物证据，并当众救下街区"],
+      "must_include_entities": ["林雾", "小满", "编号本"],
+      "must_not_reveal": ["编号本上的字是林雾自己在上一轮写下的", "钟岳也保有上一轮的记忆"],
+      "must_not_resolve": ["回滚的真正目的"],
+      "success_criteria": ["正文写出林雾发现陌生字迹时的具体细节与反应", "正文写出抢修主滤芯的过程与围观居民的反应", "章末出现主脑的广播"],
+      "hook_text": "广播里响起司辰平稳的声音：维修工林雾，请于下一次回滚前到中央塔报到。",
+      "target_emotion": "寒意渐起",
+      "opening_hook_type": "anomaly",
+      "hook_type": "new_threat",
+      "expectation_score": 4,
+      "polarity": "+",
+      "turning_point": "revelation",
+      "beats": [
+        {"seq": 1, "beat_type": "setup", "summary": "回滚后的早晨一切如常，林雾翻开编号本，看见一行不属于自己的字：别相信钟岳", "value_axis": "日常→异常"},
+        {"seq": 2, "beat_type": "turn", "summary": "林雾钻进三号风道，找到一块被砸弯的格栅，上面的划痕与她记忆里上一轮的事故完全吻合", "value_axis": "怀疑→确证", "constraint_level": "hard"},
+        {"seq": 3, "beat_type": "payoff_beat", "summary": "主滤芯过载报警，林雾凭声音找到堵点，当着整条街的居民把它修好", "value_axis": "被无视→被依靠", "witnesses": ["小满"], "constraint_level": "hard"},
+        {"seq": 4, "beat_type": "hook", "summary": "主脑点名要她去中央塔报到", "value_axis": "新威胁"}
+      ]
+    },
+    {
+      "chapter": 2,
+      "title": "中央塔",
+      "goal": "林雾带小满躲过治安巡查，凭记住的上一轮巡逻路线反制钟岳的围捕，在中央塔当着整支治安队揭穿回滚是人为排程。",
+      "must_advance": ["林雾当众揭穿回滚是人为排程"],
+      "must_include_entities": ["林雾", "钟岳", "小满", "司辰"],
+      "must_not_reveal": ["编号本上的字是林雾自己在上一轮写下的"],
+      "must_not_resolve": ["回滚的真正目的"],
+      "success_criteria": ["正文写出林雾利用上一轮记忆躲过巡查的具体经过", "正文写出揭穿排程的证据与过程", "至少两名在场者对真相作出可见反应"],
+      "hook_text": "钟岳放下枪，低声说：你已经第七次站在这里了，前六次，你都选择了忘记。",
+      "target_emotion": "扬眉吐气后心头一紧",
+      "opening_hook_type": "action",
+      "hook_type": "reversal",
+      "expectation_score": 4,
+      "polarity": "±",
+      "turning_point": "action",
+      "beats": [
+        {"seq": 1, "beat_type": "setup", "summary": "林雾把小满藏进维修通道，按上一轮记下的时间避开两队巡逻", "value_axis": "被追→领先一步"},
+        {"seq": 2, "beat_type": "tension_point", "summary": "钟岳在中央塔下层设伏，林雾提前切断照明反将他困在闸门之间", "value_axis": "围捕→反制"},
+        {"seq": 3, "beat_type": "payoff_beat", "summary": "林雾调出司辰的调度日志，当众指出每一次回滚都写在提前排好的工单里", "value_axis": "谎言→真相", "witnesses": ["钟岳", "小满"], "constraint_level": "hard"},
+        {"seq": 4, "beat_type": "aftermath", "summary": "治安队员面面相觑，有人放下了警棍", "value_axis": "动摇"},
+        {"seq": 5, "beat_type": "hook", "summary": "钟岳说出她已经第七次站在这里", "value_axis": "反转"}
+      ]
+    }
+  ]
+}

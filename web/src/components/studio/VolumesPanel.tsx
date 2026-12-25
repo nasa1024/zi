@@ -4,6 +4,7 @@
 // - 「从设定生成首卷」向导：锁定的情节设定 → 建卷 + 预填前几章细纲
 
 import { useCallback, useEffect, useState } from 'react';
+import type { JSX } from 'react';
 import { api } from '../../api/client';
 import type { KeyResult, VolumeInfo, VolumeWizardResponse } from '../../api/types';
 import {
