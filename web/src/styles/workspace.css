@@ -168,6 +168,11 @@
   text-align: center;
   background: var(--cream-2);
 }
+.workspace-route-alert {
+  display: grid;
+  justify-items: center;
+  gap: 14px;
+}
 .workspace-route-state h1 { font-family: var(--font-cn); font-size: 2.2rem; }
 .workspace-route-state p { max-width: 520px; color: var(--ink-soft); }
 .workspace-route-mark {

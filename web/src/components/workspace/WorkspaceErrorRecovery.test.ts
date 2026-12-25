@@ -51,6 +51,8 @@ describe('WorkspaceErrorState & RootErrorFallback', () => {
   it('renders localized root error fallback with reload and studio return actions', () => {
     const markup = renderToStaticMarkup(createElement(RootErrorFallback));
 
+    expect(markup).toContain('<main class="root-error-fallback">');
+    expect(markup).not.toMatch(/<main[^>]*role="alert"/);
     expect(markup).toContain('role="alert"');
     expect(markup).toContain('重新加载页面');
     expect(markup).toContain('href="/studio"');
@@ -85,6 +87,8 @@ describe('WorkspaceShellRouteFallback', () => {
       }),
     );
 
+    expect(markup).toContain('<main class="workspace-route-state">');
+    expect(markup).not.toMatch(/<main[^>]*role="alert"/);
     expect(markup).toContain('role="alert"');
     expect(markup).toContain('加载失败');
     expect(markup).not.toContain('未找到');

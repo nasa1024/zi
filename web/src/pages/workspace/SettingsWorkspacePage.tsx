@@ -7,6 +7,7 @@ import type {
   WritingProfileCatalogItem,
 } from '../../api/types';
 import MemoryPanel from '../../components/studio/MemoryPanel';
+import { LoadingStatus, StatusBanner } from '../../components/ui/StatusBanner';
 import { useWorkspaceOutlet } from '../../components/workspace/WorkspaceShell';
 import {
   audienceRatingLabel,
@@ -270,9 +271,16 @@ export default function SettingsWorkspacePage(): JSX.Element {
           {!loading && current && !editing && <button type="button" className="nf-btn" onClick={() => { setEditing(true); setSavedMessage(null); }}>修改未来章节配置</button>}
         </div>
 
-        {error && <div className="nf-msg err" role="alert"><span>⚠</span><span>{error}</span><button type="button" className="nf-btn-sm" onClick={() => void load()}>重试</button></div>}
-        {savedMessage && <div className="nf-msg"><span>✓</span><span>{savedMessage}</span></div>}
-        {loading ? <div className="workspace-loading"><span className="nf-spin" /> 正在读取写作配置…</div> : current && (
+        {error && (
+          <StatusBanner
+            tone="err"
+            actions={<button type="button" className="nf-btn-sm" onClick={() => void load()}>重试</button>}
+          >
+            {error}
+          </StatusBanner>
+        )}
+        {savedMessage && <StatusBanner tone="plain" icon="✓">{savedMessage}</StatusBanner>}
+        {loading ? <LoadingStatus className="workspace-loading">正在读取写作配置…</LoadingStatus> : current && (
           <>
             <div className="profile-current-card">
               <div><span>作品语言</span><b>{contentLanguageLabel(current.content_language, true)}</b><small>{canEditLanguage ? '尚无正文，可直接修改作品语言' : '已有正文；当前版本暂不支持自动迁移作品语言'}</small></div>
