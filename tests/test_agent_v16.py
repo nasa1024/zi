@@ -759,7 +759,7 @@ class TestMigrationV17:
 
         conn = init_db(tmp_path / "agent-v16.db")
         try:
-            assert SCHEMA_VERSION == "24"
+            assert SCHEMA_VERSION == "25"
             for table in (
                 "story_plans",
                 "story_arcs",

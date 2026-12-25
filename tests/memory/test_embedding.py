@@ -7,6 +7,8 @@ from __future__ import annotations
 
 import math
 
+import pytest
+
 from novelforge.memory.embedding import HashEmbedder, cosine, get_default_embedder
 
 
@@ -66,3 +68,7 @@ class TestCosine:
 
     def test_orthogonal_is_zero(self):
         assert abs(cosine([1.0, 0.0], [0.0, 1.0])) < 1e-9
+
+    def test_dimension_mismatch_raises(self):
+        with pytest.raises(ValueError, match="向量维度不一致"):
+            cosine([1.0, 0.0], [1.0, 0.0, 0.0])

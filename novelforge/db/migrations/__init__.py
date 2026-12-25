@@ -80,6 +80,7 @@ def migrate(conn: sqlite3.Connection) -> tuple[str, str]:
         v22,
         v23,
         v24,
+        v25,
     )
 
     current = get_meta(conn, "schema_version") or "1"

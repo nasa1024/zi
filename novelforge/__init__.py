@@ -5,4 +5,4 @@
 """
 
 __version__ = "0.1.0"
-SCHEMA_VERSION = "24"  # +pipeline_run 复合索引（project_id, [chapter], started_at DESC）
+SCHEMA_VERSION = "25"  # +scene_vec.vec_blob 与 (model, version, dim, chapter) 复合索引
