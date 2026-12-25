@@ -329,7 +329,7 @@ class _Doc:
         w, q, n = self.work, self.inq, len(self.work)
         if w[p] not in _STOP:
             return False
-        return not q[p] or (p + 1 < n and q[p + 1] and (p + 2 >= n or not q[p + 2]))
+        return not q[p] or (p + 1 < n and bool(q[p + 1]) and (p + 2 >= n or not q[p + 2]))
 
     def example(self, a: int, b: int) -> str:
         """包含 [a, b) 的整句，逐字取自原文，≤120 字；引号内部的句读不断句。"""

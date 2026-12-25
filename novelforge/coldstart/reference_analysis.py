@@ -372,16 +372,18 @@ def normalize_names(raw: Any) -> list[dict[str, str]]:
     out: list[dict[str, str]] = []
     seen: set[str] = set()
     for item in _name_items(raw):
+        raw_name: Any
+        raw_kind: Any
         if isinstance(item, str):
-            name, kind = item, "other"
+            raw_name, raw_kind = item, "other"
         elif isinstance(item, Mapping):
-            name, kind = item.get("name"), item.get("kind")
+            raw_name, raw_kind = item.get("name"), item.get("kind")
         else:
             continue
-        name = " ".join(str(name or "").split())
+        name = " ".join(str(raw_name or "").split())
         if not 2 <= len(name) <= 20 or name.casefold() in _GENERIC_NAMES or name in seen:
             continue
-        kind = str(kind or "other").strip().lower()
+        kind = str(raw_kind or "other").strip().lower()
         kind = kind if kind in NAME_KINDS else _KIND_ALIASES.get(kind, "other")
         seen.add(name)
         out.append({"name": name, "kind": kind})
@@ -462,8 +464,9 @@ def _parse_structure(expected: list[int], language: str) -> Callable[[str], dict
         for position, item in enumerate(raw):
             if not isinstance(item, Mapping):
                 continue
+            raw_index = item.get("index")
             try:
-                index = int(item.get("index"))
+                index = int(raw_index) if raw_index is not None else -1
             except (TypeError, ValueError):
                 index = -1
             if index not in expected:
@@ -1399,11 +1402,8 @@ def _writing_config(conn: sqlite3.Connection) -> dict[str, Any]:
 
 
 def _blueprint_summary(blueprint: Mapping[str, Any], chapters: list[dict]) -> dict[str, Any]:
-    style = (
-        blueprint.get("style_profile")
-        if isinstance(blueprint.get("style_profile"), Mapping)
-        else {}
-    )
+    raw_style = blueprint.get("style_profile")
+    style: Mapping[str, Any] = raw_style if isinstance(raw_style, Mapping) else {}
     return {
         "style_profile": {k: v for k, v in style.items() if v},
         "character_slots": blueprint.get("character_slots") or [],

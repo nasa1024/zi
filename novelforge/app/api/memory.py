@@ -234,8 +234,8 @@ def recall(
     conn = registry.open_conn(project_id)
     try:
         keyword_query = _sanitize_keyword_query(req.keyword_query)
-        entity_ids = [_resolve_entity(e, conn) for e in req.entities if e]
-        entity_ids = [e for e in entity_ids if e]
+        raw_entity_ids = [_resolve_entity(e, conn) for e in req.entities if e]
+        entity_ids = [e for e in raw_entity_ids if e]
         cfg = _memory_cfg(project_id, registry, conn)
         embedder = None
         if cfg.recall.enable_vector and keyword_query:
@@ -435,7 +435,11 @@ def bible(
 ):
     conn = registry.open_conn(project_id)
     try:
-        content, stats = render_bible(conn, as_of_chapter=as_of_chapter, fmt=fmt)
+        content, stats = render_bible(
+            conn,
+            as_of_chapter=as_of_chapter,
+            fmt="json" if fmt == "json" else "markdown",
+        )
         return BibleRenderResponse(
             content=content,
             rendered_from=stats,

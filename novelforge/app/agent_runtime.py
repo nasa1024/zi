@@ -15,7 +15,7 @@ import json
 import logging
 import sqlite3
 import threading
-from typing import Any, Literal, TypedDict
+from typing import Any, Literal, TypedDict, cast
 
 from ..control_plane.llm.runtime import build_project_config, max_planning_horizon
 from ..ids import new_id
@@ -648,7 +648,7 @@ def _prepare_node(state: AgentState) -> dict[str, Any]:
                     else f"第 {current_chapter} 章采用哪一稿？"
                 )
                 scope_type = "draft"
-                scope_id = state.get("last_run_id")
+                draft_scope_id: str | None = state.get("last_run_id")
                 winner = next(
                     (i for i, o in enumerate(options) if o.impact.get("is_current_winner")), 0
                 )
@@ -657,7 +657,7 @@ def _prepare_node(state: AgentState) -> dict[str, Any]:
                     session_id=state["session_id"],
                     stage=stage,
                     scope_type=scope_type,
-                    scope_id=scope_id,
+                    scope_id=draft_scope_id,
                     question=question,
                     options=options,
                     context={"run_id": state.get("last_run_id")},
@@ -768,9 +768,12 @@ def _choose_node(
     ``None`` pauses the session at this node; :meth:`AgentRuntime.resume`
     re-enters it with the author's ``answer``.
     """
+    pending_decision_id = state.get("pending_decision_id")
+    if not pending_decision_id:
+        raise ValueError("pending_decision_id is required")
     conn = _connect(state["db_path"])
     try:
-        decision = load_decision(conn, state["pending_decision_id"])
+        decision = load_decision(conn, pending_decision_id)
     finally:
         conn.close()
     if (
@@ -1010,6 +1013,12 @@ def _is_finished(state: AgentState) -> bool:
     return state.get("status") == "finished" or state.get("stage") == "finished"
 
 
+def _merge_state(state: AgentState, updates: dict[str, Any]) -> AgentState:
+    merged: dict[str, Any] = dict(state)
+    merged.update(updates)
+    return cast(AgentState, merged)
+
+
 def run_agent_session(
     store: AgentCheckpointStore,
     session_id: str,
@@ -1033,7 +1042,7 @@ def run_agent_session(
         if node is None:
             return state, None
         if node == "prepare":
-            state = {**state, **_prepare_node(state)}
+            state = _merge_state(state, _prepare_node(state))
             node = None if _is_finished(state) else "choose"
             store.save(session_id, state, node)
         elif node == "choose":
@@ -1041,10 +1050,10 @@ def run_agent_session(
             if update is None:
                 return state, "choose"
             answer = None
-            state = {**state, **update}
+            state = _merge_state(state, update)
             node = "apply"
         elif node == "apply":
-            state = {**state, **_apply_node(state)}
+            state = _merge_state(state, _apply_node(state))
             node = None if _is_finished(state) else "prepare"
             store.save(session_id, state, node)
         else:
@@ -1085,9 +1094,9 @@ class AgentRuntime:
         self,
         project_id: str,
         *,
-        interaction_mode: str,
+        interaction_mode: Literal["guided", "copilot", "autonomous"],
         actor: str,
-        governance_mode: str,
+        governance_mode: Literal["human_gate", "auto_promote", "hybrid"],
         hints: str | None,
         planning_horizon: int,
         auto_chapters: int,

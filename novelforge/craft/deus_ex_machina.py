@@ -994,6 +994,8 @@ class _History:
         return None if unknown else False
 
     def _scan_text(self, name: str) -> bool | None:
+        if self.conn is None:
+            return None
         compact = name.replace(" ", "")
         if not self.english and len(compact) > 2 and self.bigram_index():
             # 回退分词把正文存成"单字+bigram"重叠串（玄天老祖 → 玄玄天天天老老老祖祖），

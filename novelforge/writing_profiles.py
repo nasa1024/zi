@@ -691,13 +691,15 @@ def normalize_explicit_writing_profile(
 
 
 def resolve_writing_profile(
-    conn: sqlite3.Connection,
+    conn: sqlite3.Connection | None,
     writing_profile: Mapping[str, Any] | None = None,
     *,
     chapter: int | None = None,
 ) -> dict[str, Any]:
     if writing_profile is not None:
         return normalize_explicit_writing_profile(writing_profile)
+    if conn is None:
+        return {"content_language": "zh-CN", "prompt_rules": {}, "quality_rules": {}}
     try:
         return get_project_writing_profile(conn, chapter=chapter)
     except Exception:

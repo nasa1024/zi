@@ -169,8 +169,8 @@ def _excerpt(text: str, start: int, end: int) -> str:
         left = m.end()
     nl = text.find("\n", end)
     limit = len(text) if nl < 0 else nl
-    m = _SENT_END_RE.search(text, end, limit)
-    right = m.start() + 1 if m else limit
+    match = _SENT_END_RE.search(text, end, limit)
+    right = match.start() + 1 if match else limit
     while right < limit and text[right] in "\"”’')]":
         right += 1
     if right - left > _EXAMPLE_MAX:

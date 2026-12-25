@@ -5,12 +5,19 @@ from __future__ import annotations
 import json
 import sqlite3
 from collections.abc import Iterable
-from typing import Any
+from typing import Any, Literal
 
 from ..ids import new_id
 from .actuals import find_evidence_span, text_match_score
 from .context import PlanContext
-from .models import AlignmentFinding, ChapterActuals, EvidenceSpan, PlanAlignmentReport
+from .models import (
+    AlignmentFinding,
+    ChapterActuals,
+    DivergenceLevel,
+    EvidenceSpan,
+    PlanAction,
+    PlanAlignmentReport,
+)
 
 EVALUATOR_VERSION = "weighted-evidence-v1"
 _ALIGNMENT_WEIGHTS = {
@@ -236,7 +243,7 @@ def _volume_targets(context: dict[str, Any], contract: dict[str, Any]) -> list[s
 
 
 def _finding(
-    category: str,
+    category: Literal["goal", "beat", "arc", "volume", "reveal"],
     target: str,
     score: float,
     span: EvidenceSpan | None,
@@ -255,7 +262,7 @@ def _finding(
     )
 
 
-def divergence_level(score: float) -> str:
+def divergence_level(score: float) -> DivergenceLevel:
     if score <= 0.15:
         return "normal"
     if score <= 0.30:
@@ -270,7 +277,7 @@ def recommend_plan_action(
     *,
     interaction_mode: str = "guided",
     hard_reveal: bool | None = None,
-) -> str:
+) -> PlanAction:
     """Map evidence-backed divergence to the mode-specific next action."""
     if isinstance(divergence, PlanAlignmentReport):
         report = divergence

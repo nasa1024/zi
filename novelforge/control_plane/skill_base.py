@@ -17,10 +17,20 @@ class SkillContext:
     mode: str  # "human_gate" | "auto_promote" | "hybrid"
     as_of_chapter: int  # 用于 get_world_state 的时间截面
     budget: Any  # BudgetLedger
-    llm: LLMGateway
-    conn: sqlite3.Connection
+    llm: LLMGateway | None
+    conn: sqlite3.Connection | None
     workspace: dict = field(default_factory=dict)  # 章内共享黑板
     extra: dict = field(default_factory=dict)  # skill 自定义扩展
+
+    def require_llm(self) -> LLMGateway:
+        if self.llm is None:
+            raise RuntimeError("SkillContext.llm is required")
+        return self.llm
+
+    def require_conn(self) -> sqlite3.Connection:
+        if self.conn is None:
+            raise RuntimeError("SkillContext.conn is required")
+        return self.conn
 
 
 @dataclass

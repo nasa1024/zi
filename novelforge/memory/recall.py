@@ -267,7 +267,7 @@ class RecallPack:
         )
         for rows, title, fmt, keys in sections:
             if rows:
-                body = "\n".join(fmt(r, True) for r in rows) if fmt else _fmt_rows(rows, keys)
+                body = "\n".join(fmt(r, True) for r in rows) if fmt else _fmt_rows(rows, keys or [])
                 parts.append(f"## {title}\n" + body)
         return "\n\n".join(parts)
 

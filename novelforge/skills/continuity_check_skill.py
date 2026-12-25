@@ -111,6 +111,8 @@ def _run_hard_validators(
         )
 
         draft_text = ctx.workspace.get("draft_text", "")
+        if ctx.conn is None:
+            return []
         raw_claims = extract_claims_rule(draft_text, ctx.target_chapter, ctx.conn)
         # KNOWLEDGE：正则抽取的自由文本主语/信息词归一到账本（失败丢弃防误报）；
         # POWER：rank 词前文窗口绑定主语（无主语的 power claim 等于白跑）
@@ -259,7 +261,7 @@ If there is no exact evidence, omit the finding. Return [] when clean. JSON only
 
 
 def _run_soft_check(draft_text: str, proposals: list[dict], ctx: SkillContext) -> list[dict]:
-    if not draft_text:
+    if not draft_text or ctx.llm is None:
         return []
     try:
         from ..control_plane.llm.provider import CacheHint, Message

@@ -190,12 +190,13 @@ class ColdExtractSkill:
             profile,
             english_system=_EN_SYSTEM,
         )
+        llm = ctx.require_llm()
         if is_english:
             # English projects need value-level validation, not just an English
             # prompt.  A syntactically valid proposal whose entity/new/evidence
             # prose is Chinese must be retried at the stronger tier and must
             # never enter staging when every attempt fails.
-            result = ctx.llm.generate_validated(
+            result = llm.generate_validated(
                 ModelTier.MID,
                 messages,
                 parse=lambda text: _parse_proposals_validated(
@@ -218,7 +219,7 @@ class ColdExtractSkill:
                     "english_proposal_parse_or_language_validation_failed"
                 )
         else:
-            resp = ctx.llm.generate(
+            resp = llm.generate(
                 ModelTier.MID,
                 messages,
                 system=system,
@@ -288,7 +289,7 @@ def _parse_proposals_validated(
     except (AttributeError, TypeError, ValueError):
         return None
 
-    if str(content_language or "").startswith("en"):
+    if content_language and content_language.startswith("en"):
         if not all(
             _english_proposal_values_match(
                 p,

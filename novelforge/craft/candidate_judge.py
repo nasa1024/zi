@@ -81,7 +81,7 @@ def select_best(
     plan_fidelity_scores = [1.0] * n
     quality_scores = [None] * n
     english = _is_english_profile(writing_profile)
-    report = {
+    report: dict[str, Any] = {
         "winner": 0,
         "scores": [None] * n,
         "hard_blocks": [0] * n,
@@ -697,5 +697,6 @@ def _parse_verdict(raw: str) -> tuple[int, list, str] | None:
         winner = int(data["winner"])
     except (TypeError, ValueError):
         return None
-    scores = data.get("scores") if isinstance(data.get("scores"), list) else []
+    raw_scores = data.get("scores")
+    scores = raw_scores if isinstance(raw_scores, list) else []
     return winner, scores, str(data.get("reason", ""))

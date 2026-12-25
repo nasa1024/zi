@@ -588,9 +588,9 @@ def _attribute(
         pools = [[m for m in sentence_mentions if m.end <= cue.start]]
         pools += [mentions for _, mentions in history]
         for pool in pools:
-            others = _non_protagonist(pool)
-            if others:
-                return others[-1:], 0.6, clause
+            non_protagonists = _non_protagonist(pool)
+            if non_protagonists:
+                return non_protagonists[-1:], 0.6, clause
         return [], 0.0, clause
 
     # D. 承前省略主语："王长老看着林凡，脸色大变"。
@@ -1558,7 +1558,8 @@ def craft_checks(ctx: Any) -> list[dict]:
 
     roster: list[tuple[list[str], dict[str, list[str]]]] = []
     for item in pending:
-        names, extra = item.witnesses, item.alias_map()
+        names: list[str] | tuple[str, ...] = item.witnesses
+        extra = item.alias_map()
         if not names:  # 与 _pending_payoffs 同口径：本章出场的具名角色也算反应者
             if not roster:
                 roster.append(_entity_roster(_character_index(conn), protagonist, draft_text))

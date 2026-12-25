@@ -62,7 +62,10 @@ class FakeProvider:
             with self._lock:
                 text = self._responses.pop(0) if self._responses else ""
         else:
-            text = f"[fake:{model}] " + (messages[-1].content if messages else "")
+            last_content = messages[-1].content if messages else ""
+            text = f"[fake:{model}] " + (
+                last_content if isinstance(last_content, str) else str(last_content)
+            )
         usage = Usage(input=100, output=len(text) // 4 + 1, provider="fake", model=model)
         return Response(text=text, usage=usage)
 

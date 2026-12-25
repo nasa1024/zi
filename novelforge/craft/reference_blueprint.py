@@ -22,7 +22,7 @@ import re
 import sqlite3
 import time
 import uuid
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from typing import Annotated, Any
 
 from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, ValidationError, field_validator
@@ -258,16 +258,12 @@ def _hook_menu_text(key: str, english: bool) -> str:
 # ── 宽容模型（分析解析器与 apply 共用；不合法字段降级而不是整体失败）──────────
 
 
-def _text_type(limit: int):
-    return Annotated[str, BeforeValidator(lambda v, _limit=limit: clip(v, _limit))]
-
-
 Text20 = Annotated[str, BeforeValidator(lambda v: clip(v, 20, ellipsis=False))]
 Text40 = Annotated[str, BeforeValidator(lambda v: clip(v, 40, ellipsis=False))]
-Text120 = _text_type(120)
-Text200 = _text_type(200)
-Text300 = _text_type(300)
-Text600 = _text_type(600)
+Text120 = Annotated[str, BeforeValidator(lambda v: clip(v, 120))]
+Text200 = Annotated[str, BeforeValidator(lambda v: clip(v, 200))]
+Text300 = Annotated[str, BeforeValidator(lambda v: clip(v, 300))]
+Text600 = Annotated[str, BeforeValidator(lambda v: clip(v, 600))]
 Text2000 = Annotated[str, BeforeValidator(lambda v: clip(v, 2000, ellipsis=False))]
 
 
@@ -380,7 +376,7 @@ def function_goal(chapter: Mapping[str, Any], language: str) -> str:
 def normalize_adaptation(
     raw: Any,
     *,
-    chapters: list[Mapping[str, Any]] | None = None,
+    chapters: Sequence[Mapping[str, Any]] | None = None,
     language: str = "zh-CN",
 ) -> dict:
     """宽容校验一套改写方案；chapter_goals 补齐到覆盖蓝图每一章 index。
@@ -539,7 +535,7 @@ def create_blueprint(
     *,
     content_language: str,
     blueprint_chapters: int,
-    books: list[Mapping[str, Any]],
+    books: Sequence[Mapping[str, Any]],
 ) -> dict:
     """插入一行 analyzing 蓝图并返回 record；``books`` 可带原文，原文不落库。"""
     ensure_table(conn)
@@ -997,7 +993,7 @@ def apply_blueprint(
     *,
     project_id: str,
     adaptation_index: int | None,
-    adaptation: dict | None,
+    adaptation: Mapping[str, Any] | BaseModel | None,
     rights_confirmed: bool,
 ) -> dict:
     """把选中/编辑后的方案写进项目（单事务），返回 ApplyReport。
@@ -1019,7 +1015,8 @@ def apply_blueprint(
     data = _load_data(row["data_json"])
     chapters = normalize_chapters(data)
     analysis_language = str(data.get("content_language") or "zh-CN")
-    adaptations = data.get("adaptations") if isinstance(data.get("adaptations"), list) else []
+    raw_adaptations = data.get("adaptations")
+    adaptations: list[Any] = raw_adaptations if isinstance(raw_adaptations, list) else []
     if adaptation is not None:
         chosen = normalize_adaptation(adaptation, chapters=chapters, language=analysis_language)
     elif adaptation_index is not None:

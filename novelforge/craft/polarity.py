@@ -856,8 +856,8 @@ def state_value(text: str) -> str | None:
         if not kind:
             continue
         window = tokens[max(0, idx - 2) : idx]
-        flips = _EN_NEGATORS if kind > 0 else _EN_RESOLVERS
-        value = -kind if any(w in flips for w in window) else kind
+        en_flips = _EN_NEGATORS if kind > 0 else _EN_RESOLVERS
+        value = -kind if any(w in en_flips for w in window) else kind
         pos, neg = (pos + 1, neg) if value > 0 else (pos, neg + 1)
     if mixed or (pos and neg):
         return "±"
@@ -1312,6 +1312,7 @@ def _load_history(conn: sqlite3.Connection, chapter: int) -> _History:
     pairs = [(int(r["chapter"]), r["polarity"]) for r in rows]
     contiguous = bool(pairs) and pairs[0][0] == chapter - 1
     trail = trailing_polarities(pairs) if contiguous else []
+    prev_level: int | None
     if contiguous:
         prev_level = int(rows[0]["tension_level"])
         prev_types = _note_types(rows[0]["notes"])

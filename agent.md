@@ -16,9 +16,10 @@ Use **uv** as the only Python package manager for this repository.
 # Create/update the locked Python environment
 uv sync --all-groups
 
-# Lint and check formatting for backend Python code
+# Lint, format-check, and type-check backend Python code
 uv run ruff check novelforge tests
 uv run ruff format --check novelforge tests
+uv run mypy novelforge
 
 # Auto-format backend Python code
 uv run ruff format novelforge tests
@@ -45,7 +46,7 @@ npm run test:e2e
 
 ## Pre-commit hooks
 
-Install the repository git hooks to run Ruff and frontend ESLint on staged changes before committing:
+Install the repository git hooks to run Ruff, mypy, and frontend ESLint on staged changes before committing:
 
 ```powershell
 uvx pre-commit install

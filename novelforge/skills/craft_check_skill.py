@@ -353,7 +353,7 @@ def _check_flat_character_llm(
     *,
     language: str | None = None,
 ) -> list[CraftIssue]:
-    if not draft_text or len(draft_text) < 200:
+    if not draft_text or len(draft_text) < 200 or ctx.llm is None:
         return []
     try:
         from ..control_plane.llm.provider import CacheHint, Message
