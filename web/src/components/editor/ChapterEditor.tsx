@@ -1,9 +1,22 @@
 import { useMemo } from 'react';
-import type { RefObject } from 'react';
+import type { ReactNode, RefObject } from 'react';
 import type { SSEStageEvent } from '../../api/types';
 import { countContentUnits } from '../../utils/contentCount';
 import { agentStageLabel, contentLanguageLabel } from '../../utils/uiText';
 import '../../styles/writing-redesign.css';
+
+export type AutosaveState =
+  | 'idle'
+  | 'dirty'
+  | 'saving'
+  | 'saved'
+  | 'offline_backup'
+  | 'conflict';
+
+export interface PendingDraftBackup {
+  text: string;
+  updatedAt: string;
+}
 
 interface ChapterEditorProps {
   chapter: number;
@@ -15,6 +28,10 @@ interface ChapterEditorProps {
   canSave: boolean;
   saving: boolean;
   saveMessage: string;
+  autosaveState?: AutosaveState;
+  pendingBackup?: PendingDraftBackup | null;
+  onRestoreBackup?: () => void;
+  onDiscardBackup?: () => void;
   generating: boolean;
   awaitingGenerationSettlement?: boolean;
   generationFinished?: boolean;
@@ -32,6 +49,7 @@ interface ChapterEditorProps {
   onChange: (value: string) => void;
   onSave: () => void;
   onGenerate: () => void;
+  exportSlot?: ReactNode;
 }
 
 const STAGE_LABELS: Record<string, string> = {
@@ -120,6 +138,10 @@ export default function ChapterEditor({
   canSave,
   saving,
   saveMessage,
+  autosaveState,
+  pendingBackup,
+  onRestoreBackup,
+  onDiscardBackup,
   generating,
   awaitingGenerationSettlement = false,
   generationFinished = false,
@@ -134,6 +156,7 @@ export default function ChapterEditor({
   onChange,
   onSave,
   onGenerate,
+  exportSlot,
 }: ChapterEditorProps): JSX.Element {
   const count = countContentUnits(text, contentLanguage);
   const numberLocale = contentLanguage?.startsWith('en') ? 'en-US' : 'zh-CN';
@@ -157,29 +180,84 @@ export default function ChapterEditor({
     ? uniqueStages
     : [{ event: 'stage', stage: 'recall', status: 'pending', detail: {} } satisfies SSEStageEvent];
   const chapterLabel = `第 ${chapter} 章`;
+  const effectiveAutosaveState: AutosaveState = autosaveState
+    ?? (saving ? 'saving' : dirty ? 'dirty' : canSave ? 'saved' : 'idle');
+
+  const draftBadge = (() => {
+    switch (effectiveAutosaveState) {
+      case 'saving':
+        return { label: '保存中…', className: 'writing-draft-state is-saving' };
+      case 'conflict':
+        return { label: '版本冲突', className: 'writing-draft-state is-conflict' };
+      case 'offline_backup':
+        return { label: '离线备份', className: 'writing-draft-state is-offline' };
+      case 'dirty':
+        return { label: '待自动保存', className: 'writing-draft-state is-dirty' };
+      case 'saved':
+        return { label: '已保存', className: 'writing-draft-state' };
+      default:
+        return { label: '空白稿纸', className: 'writing-draft-state' };
+    }
+  })();
+
+  const toplineStatus = (() => {
+    switch (effectiveAutosaveState) {
+      case 'saving':
+        return '正在自动保存到服务端…';
+      case 'conflict':
+        return '存在版本冲突 · 自动保存已暂停';
+      case 'offline_backup':
+        return '已保留本地离线备份';
+      case 'dirty':
+        return '已写入本地备份 · 停顿 2 秒后自动保存';
+      case 'saved':
+        return '已保存到服务端';
+      default:
+        return '空白稿纸 · 可直接开始写作';
+    }
+  })();
+
+  const saveButtonLabel = saving
+    ? '保存中…'
+    : effectiveAutosaveState === 'conflict'
+      ? '重新保存'
+      : dirty
+        ? '立即保存'
+        : canSave
+          ? '已保存'
+          : '待输入';
+
+  const readOnlyNote = awaitingGenerationSettlement
+    ? '后台对账中，稿纸暂时只读'
+    : generating
+      ? '候选生成中，稿纸暂时只读'
+      : '候选切换中，稿纸暂时只读';
+
+  const backupCount = pendingBackup ? countContentUnits(pendingBackup.text, contentLanguage) : null;
 
   return (
-    <main className="manuscript-desk">
+    <main id="main-content" tabIndex={-1} className="manuscript-desk">
       <header className="manuscript-head">
         <div className="manuscript-number" aria-hidden="true">{String(chapter).padStart(2, '0')}</div>
         <div className="manuscript-title">
           <div className="writing-redesign-kicker">
             <span>第 {String(chapter).padStart(2, '0')} 章 · 正文编辑中</span>
-            <span className={`writing-draft-state${dirty ? ' is-dirty' : ''}`}>
-              {dirty ? '未保存' : canSave ? '已保存' : '待起稿'}
+            <span className={draftBadge.className}>
+              {draftBadge.label}
             </span>
           </div>
           <h1>{title || `第 ${chapter} 章`}</h1>
           {goal && <p>{goal}</p>}
         </div>
         <div className="manuscript-actions">
+          {exportSlot}
           {onContinue && (
             <button
               type="button"
               className="desk-button continue"
               onClick={onContinue}
               disabled={!canContinue}
-              title={!canContinue ? '请先完成生成、选稿并保存当前正文' : undefined}
+              title={!canContinue ? '请先保存当前正文，再继续下一章' : undefined}
             >
               继续写下一章 <span aria-hidden="true">→</span>
             </button>
@@ -190,7 +268,7 @@ export default function ChapterEditor({
             onClick={onSave}
             disabled={saving || !dirty || !canSave}
           >
-            {saving ? '保存中…' : !canSave ? '等待修订' : dirty ? '保存修订' : '已保存'}
+            {saveButtonLabel}
           </button>
           <button
             type="button"
@@ -278,11 +356,31 @@ export default function ChapterEditor({
 
       {generationError && <div className="desk-alert" role="alert">{generationError}</div>}
 
+      {pendingBackup && onRestoreBackup && onDiscardBackup && (
+        <section className="writing-recovery-banner" role="region" aria-label="本地草稿恢复">
+          <div className="writing-recovery-copy">
+            <strong>检测到未同步的本地草稿备份</strong>
+            <span>
+              包含 {backupCount ? `${backupCount.value.toLocaleString(numberLocale)} ${backupCount.unit === 'words' ? '词' : '字'}` : '本地内容'}
+              ，恢复后将自动同步到服务端。
+            </span>
+          </div>
+          <div className="writing-recovery-actions">
+            <button type="button" className="restore" onClick={onRestoreBackup}>
+              恢复本地草稿
+            </button>
+            <button type="button" onClick={onDiscardBackup}>
+              忽略备份
+            </button>
+          </div>
+        </section>
+      )}
+
       <div className="manuscript-paper">
         <div className="paper-margin" aria-hidden="true">草稿 · 设定待确认</div>
         <div className="writing-paper-topline" aria-hidden="true">
           <span>{chapterLabel} · 正文</span>
-          <span>{dirty ? '有未保存修改' : canSave ? '已保存到服务端' : '先生成候选建立修订'}</span>
+          <span>{toplineStatus}</span>
         </div>
         <textarea
           ref={textareaRef}
@@ -299,11 +397,11 @@ export default function ChapterEditor({
           aria-describedby={!canEdit ? 'writing-edit-lock-note' : undefined}
           spellCheck
           placeholder={canEdit
-            ? '在这里继续修订正文。'
-            : '先使用「生成候选」建立本章修订，再进入可编辑正文。'}
+            ? '在这里直接开始写作，停顿 2 秒后自动保存，也可使用「生成候选」辅助起稿。'
+            : readOnlyNote}
         />
         <div className="writing-paper-footer">
-          <span id="writing-edit-lock-note">{!canEdit ? '当前稿纸只读；等待本章修订就绪' : dirty ? '修改尚未保存' : saveMessage}</span>
+          <span id="writing-edit-lock-note">{!canEdit ? readOnlyNote : saveMessage}</span>
           <span>{count.value.toLocaleString(numberLocale)} {count.unit === 'words' ? '词' : '字'}</span>
         </div>
       </div>

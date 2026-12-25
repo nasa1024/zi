@@ -20,6 +20,7 @@ import {
   systemCopyText,
   userFacingError,
 } from '../../utils/uiText';
+import { LoadingStatus, StatusBanner } from '../ui/StatusBanner';
 
 
 interface AgentPanelProps {
@@ -485,19 +486,18 @@ export default function AgentPanel({ projectId, contentLanguage, onChanged }: Ag
       </div>
 
       {loading ? (
-        <div className="nf-loading"><span className="nf-spin" /> 正在恢复创作现场…</div>
+        <LoadingStatus>正在恢复创作现场…</LoadingStatus>
       ) : (
         <>
           {(!session || session.status === 'finished') && (
             <section className="agent-launch">
               {session?.status === 'finished' && (
-                <div className="agent-finished">
-                  <span>✓</span>
+                <StatusBanner tone="custom" className="agent-finished" icon="✓">
                   <div>
                     <b>本次创作会话已保存</b>
                     <p>正文、选择、未来计划和当前进度都已保留，可以开始下一次会话。</p>
                   </div>
-                </div>
+                </StatusBanner>
               )}
 
               <div className="agent-mode-grid">
@@ -506,6 +506,7 @@ export default function AgentPanel({ projectId, contentLanguage, onChanged }: Ag
                     type="button"
                     key={item.value}
                     className={`agent-mode-card${mode === item.value ? ' active' : ''}`}
+                    aria-pressed={mode === item.value}
                     onClick={() => setMode(item.value)}
                     disabled={busy}
                   >
@@ -581,12 +582,14 @@ export default function AgentPanel({ projectId, contentLanguage, onChanged }: Ag
           {session && session.status !== 'finished' && (
             <section className="agent-workflow">
               <div className="agent-status-strip">
-                <span className="agent-live-dot" />
-                <b>{agentStageLabel(session.stage)}</b>
-                <span>{interactionModeLabel(session.interaction_mode)} · {sessionStatusLabel(session.status)}</span>
-                {session.state.current_chapter != null && (
-                  <span>第 {session.state.current_chapter} 章</span>
-                )}
+                <span className="agent-live-dot" aria-hidden="true" />
+                <StatusBanner as="span" tone="custom" className="agent-status-live" icon={null}>
+                  <b>{agentStageLabel(session.stage)}</b>
+                  <span>{interactionModeLabel(session.interaction_mode)} · {sessionStatusLabel(session.status)}</span>
+                  {session.state.current_chapter != null && (
+                    <span>第 {session.state.current_chapter} 章</span>
+                  )}
+                </StatusBanner>
                 <small>创作记录已保留</small>
                 <button type="button" className="nf-btn-sm" onClick={newSession} disabled={busy}>
                   新会话
@@ -644,16 +647,12 @@ export default function AgentPanel({ projectId, contentLanguage, onChanged }: Ag
                   </div>
                 </>
               ) : (
-                <div className="nf-loading"><span className="nf-spin" /> 创作助手正在推进下一阶段…</div>
+                <LoadingStatus>创作助手正在推进下一阶段…</LoadingStatus>
               )}
             </section>
           )}
 
-          {error && (
-            <div className="nf-msg err" role="alert">
-              <span>⚠</span><span>{error}</span>
-            </div>
-          )}
+          {error && <StatusBanner tone="err">{error}</StatusBanner>}
 
           <StoryMapPanel map={storyMap} />
 

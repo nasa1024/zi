@@ -351,14 +351,16 @@
 .nf-field.full {
   grid-column: 1 / -1;
 }
-.nf-field label {
+.nf-field label,
+.nf-field .nf-field-label {
   font-family: var(--font-mono);
   font-size: 0.72rem;
   letter-spacing: 0.1em;
   text-transform: uppercase;
   color: var(--ink-soft);
 }
-.nf-field label .req {
+.nf-field label .req,
+.nf-field .nf-field-label .req {
   color: var(--pink-text);
   margin-left: 0.2em;
 }
@@ -501,6 +503,12 @@
 .nf-msg.info {
   background: var(--cream-2);
   color: var(--ink);
+}
+.nf-msg-body {
+  display: inline-flex;
+  align-items: flex-start;
+  gap: 0.6em;
+  flex: 1;
 }
 .nf-inline-err {
   font-family: var(--font-mono);
@@ -958,6 +966,7 @@
 .setup-mode-seg button:disabled { opacity: 0.5; cursor: default; }
 .wizard-tabs { display: grid; gap: 18px; }
 .wizard-tab-panel:not([hidden]) { display: grid; gap: 18px; }
+.wizard-advanced-fields { display: grid; gap: 18px; }
 
 .setting-cards {
   display: flex;
@@ -1651,6 +1660,12 @@
 }
 .agent-status-strip .nf-btn-sm {
   background: var(--cream);
+}
+.agent-status-live {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 9px;
 }
 .agent-live-dot {
   width: 9px;
