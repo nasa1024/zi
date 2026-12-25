@@ -87,7 +87,7 @@ describe('WorkspaceShellRouteFallback', () => {
       }),
     );
 
-    expect(markup).toContain('<main class="workspace-route-state">');
+    expect(markup).toContain('<main id="main-content" tabindex="-1" class="workspace-route-state">');
     expect(markup).not.toMatch(/<main[^>]*role="alert"/);
     expect(markup).toContain('role="alert"');
     expect(markup).toContain('加载失败');

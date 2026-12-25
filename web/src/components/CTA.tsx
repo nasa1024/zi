@@ -11,6 +11,8 @@ export default function CTA({ onStart }: CTAProps) {
             className="cta-deco"
             style={{ top: 24, left: 30, width: 48 }}
             viewBox="0 0 48 48"
+            aria-hidden="true"
+            focusable="false"
           >
             <path
               d="M24 2l6 16 16 6-16 6-6 16-6-16-16-6 16-6z"
@@ -23,6 +25,8 @@ export default function CTA({ onStart }: CTAProps) {
             className="cta-deco"
             style={{ bottom: 24, right: 34, width: 40 }}
             viewBox="0 0 40 40"
+            aria-hidden="true"
+            focusable="false"
           >
             <circle
               cx="20"

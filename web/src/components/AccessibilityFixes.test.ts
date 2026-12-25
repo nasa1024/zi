@@ -189,7 +189,7 @@ describe('Landmark preservation on error fallbacks (RootErrorFallback, Workspace
         onRetry: () => undefined,
       }),
     );
-    expect(shellMarkup).toContain('<main class="workspace-route-state">');
+    expect(shellMarkup).toContain('<main id="main-content" tabindex="-1" class="workspace-route-state">');
     expect(shellMarkup).not.toMatch(/<main[^>]*role="alert"/);
     expect(shellMarkup).toContain('<div class="workspace-route-alert" role="alert">');
   });

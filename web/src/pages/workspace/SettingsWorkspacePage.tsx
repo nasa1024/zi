@@ -9,6 +9,7 @@ import type {
 import MemoryPanel from '../../components/studio/MemoryPanel';
 import { LoadingStatus, StatusBanner } from '../../components/ui/StatusBanner';
 import { useWorkspaceOutlet } from '../../components/workspace/WorkspaceShell';
+import { useDocumentTitle } from '../../hooks/useDocumentTitle';
 import {
   audienceRatingLabel,
   contentLanguageLabel,
@@ -83,6 +84,7 @@ function parseMappedList(
 
 export default function SettingsWorkspacePage(): JSX.Element {
   const { project, refetchProjects } = useWorkspaceOutlet();
+  useDocumentTitle(`项目设置 · ${project.name} · zi`);
   const [current, setCurrent] = useState<ProjectWritingProfileResponse | null>(null);
   const [profiles, setProfiles] = useState<WritingProfileCatalogItem[]>([]);
   const [genres, setGenres] = useState<GenreCatalogItem[]>([]);
@@ -259,7 +261,7 @@ export default function SettingsWorkspacePage(): JSX.Element {
   };
 
   return (
-    <main className="routed-workspace-page settings-route-page">
+    <main id="main-content" tabIndex={-1} className="routed-workspace-page settings-route-page">
       <header className="route-page-head">
         <div><span>项目配置 · 仅影响本作品</span><h1>项目设置</h1></div>
         <p>写作配置按版本保存，只影响生效章节之后的生成；已有正文与已确认设定不会被改写。</p>
