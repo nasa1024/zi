@@ -6,12 +6,15 @@ run_l2_window 回填窗口内缺 L2 的章。全程 FakeProvider，无网络。
 
 from __future__ import annotations
 
+import threading
+from types import SimpleNamespace
+
 import pytest
 
 from novelforge.control_plane.budget import BudgetLedger
 from novelforge.control_plane.llm.fake_provider import FakeProvider
 from novelforge.control_plane.llm.gateway import LLMGateway
-from novelforge.db.connection import connect, init_db_from_conn
+from novelforge.db.connection import connect, init_db, init_db_from_conn
 from novelforge.memory.embedding import HashEmbedder
 from novelforge.memory.l2_aggregate import (
     aggregate_chapter_scenes,
@@ -191,6 +194,183 @@ class TestAggregate:
         assert aggregate_chapter_scenes(conn, _gw(), 9, "", max_scenes=6) == 0
         n = conn.execute("SELECT COUNT(*) AS c FROM l2_scenes WHERE chapter=9").fetchone()["c"]
         assert n == 0
+
+    def test_empty_draft_skips_embedder_and_removes_stale_scenes(self, conn):
+        class CountingEmbedder(HashEmbedder):
+            def __init__(self) -> None:
+                super().__init__(dim=32)
+                self.batch_sizes: list[int] = []
+
+            def embed(self, texts: list[str]) -> list[list[float]]:
+                self.batch_sizes.append(len(texts))
+                return super().embed(texts)
+
+        emb = CountingEmbedder()
+        aggregate_chapter_scenes(
+            conn,
+            _gw(),
+            8,
+            "旧第一场足够长足够长。\n***\n旧第二场足够长足够长。",
+            embedder=emb,
+        )
+        assert emb.batch_sizes == [2]
+
+        emb.batch_sizes.clear()
+        assert aggregate_chapter_scenes(conn, _gw(), 8, "   ", embedder=emb) == 0
+        assert emb.batch_sizes == []
+        assert (
+            conn.execute("SELECT COUNT(*) AS c FROM l2_scenes WHERE chapter=8").fetchone()["c"] == 0
+        )
+        assert (
+            conn.execute("SELECT COUNT(*) AS c FROM scene_vec WHERE chapter=8").fetchone()["c"] == 0
+        )
+
+    @pytest.mark.parametrize(
+        ("vecs_factory", "match"),
+        [
+            (lambda texts: [[1.0, 0.0]] * (len(texts) - 1), "数量不匹配"),
+            (lambda texts: [[] for _ in texts], "空向量"),
+        ],
+    )
+    def test_invalid_embedding_response_marks_failed_without_partial_rows(
+        self, conn, vecs_factory, match
+    ):
+        _seed_draft(conn, 10)
+
+        class InvalidEmbedder:
+            name = "invalid"
+            version = "v1"
+            dim = 2
+
+            def embed(self, texts: list[str]) -> list[list[float]]:
+                return vecs_factory(texts)
+
+        with pytest.raises(ValueError, match=match):
+            aggregate_chapter_scenes(
+                conn,
+                _gw(),
+                10,
+                "第一场足够长足够长。\n***\n第二场足够长足够长。",
+                embedder=InvalidEmbedder(),
+            )
+        assert (
+            conn.execute("SELECT COUNT(*) AS c FROM l2_scenes WHERE chapter=10").fetchone()["c"]
+            == 0
+        )
+        assert (
+            conn.execute("SELECT COUNT(*) AS c FROM scene_vec WHERE chapter=10").fetchone()["c"]
+            == 0
+        )
+        row = conn.execute("SELECT l2_status FROM draft_index WHERE chapter=10").fetchone()
+        assert row["l2_status"] == "failed"
+
+    def test_concurrent_writer_succeeds_during_slow_io_and_embeds_in_one_batch(self, tmp_path):
+        db_path = tmp_path / "l2_concurrent.db"
+        conn = init_db(db_path)
+        _seed_draft(conn, 1)
+        conn.close()
+
+        in_llm = threading.Event()
+        release_llm = threading.Event()
+        in_embed = threading.Event()
+        release_embed = threading.Event()
+
+        class BlockingGateway:
+            def __init__(self) -> None:
+                self.calls = 0
+
+            def generate(self, tier, messages, *, system=None, max_tokens=200):
+                self.calls += 1
+                if self.calls == 1:
+                    in_llm.set()
+                    assert release_llm.wait(timeout=5.0)
+                return SimpleNamespace(text=f"场景摘要{self.calls}")
+
+        class BlockingBatchEmbedder(HashEmbedder):
+            def __init__(self) -> None:
+                super().__init__(dim=32)
+                self.batch_sizes: list[int] = []
+
+            def embed(self, texts: list[str]) -> list[list[float]]:
+                self.batch_sizes.append(len(texts))
+                in_embed.set()
+                assert release_embed.wait(timeout=5.0)
+                return super().embed(texts)
+
+        gateway = BlockingGateway()
+        embedder = BlockingBatchEmbedder()
+        draft = "\n***\n".join(
+            f"第{i}幕场景正文内容足够长以保持独立切分，角色在山门前展开行动。" for i in range(6)
+        )
+
+        result: dict[str, object] = {}
+
+        def _run_aggregate() -> None:
+            worker_conn = connect(db_path)
+            try:
+                result["count"] = aggregate_chapter_scenes(
+                    worker_conn,
+                    gateway,
+                    1,
+                    draft,
+                    max_scenes=6,
+                    embedder=embedder,
+                )
+            except BaseException as exc:
+                result["error"] = exc
+            finally:
+                worker_conn.close()
+
+        thread = threading.Thread(target=_run_aggregate)
+        thread.start()
+
+        writer_conn = connect(db_path)
+        try:
+            writer_conn.execute("PRAGMA busy_timeout = 200")
+            assert in_llm.wait(timeout=5.0)
+            writer_conn.execute(
+                "INSERT INTO meta_kv(key, value) VALUES('concurrent_llm', 'ok')"
+                " ON CONFLICT(key) DO UPDATE SET value=excluded.value"
+            )
+            writer_conn.commit()
+            release_llm.set()
+
+            assert in_embed.wait(timeout=5.0)
+            writer_conn.execute(
+                "INSERT INTO meta_kv(key, value) VALUES('concurrent_embed', 'ok')"
+                " ON CONFLICT(key) DO UPDATE SET value=excluded.value"
+            )
+            writer_conn.commit()
+            release_embed.set()
+
+            thread.join(timeout=5.0)
+            assert not thread.is_alive()
+            assert "error" not in result
+            assert result["count"] == 6
+            assert gateway.calls == 6
+            assert embedder.batch_sizes == [6]
+            assert (
+                writer_conn.execute(
+                    "SELECT COUNT(*) AS c FROM l2_scenes WHERE chapter=1"
+                ).fetchone()["c"]
+                == 6
+            )
+            assert (
+                writer_conn.execute(
+                    "SELECT COUNT(*) AS c FROM scene_vec WHERE chapter=1"
+                ).fetchone()["c"]
+                == 6
+            )
+            assert (
+                writer_conn.execute("SELECT l2_status FROM draft_index WHERE chapter=1").fetchone()[
+                    "l2_status"
+                ]
+                == "completed"
+            )
+        finally:
+            release_llm.set()
+            release_embed.set()
+            writer_conn.close()
 
 
 # ── run_l2_window + 触发判定 ──────────────────────────────────────────────────
