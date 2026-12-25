@@ -6,7 +6,7 @@ export default function Footer() {
           <div className="foot-brand">
             <a href="#top" className="brand">
               <span className="spark">
-                <svg width="18" height="18" viewBox="0 0 24 24" fill="none">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" aria-hidden="true" focusable="false">
                   <path
                     d="M12 2l2.4 6.6L21 11l-6.6 2.4L12 20l-2.4-6.6L3 11l6.6-2.4L12 2z"
                     fill="#FBF1E3"
@@ -24,21 +24,21 @@ export default function Footer() {
           </div>
           <div className="foot-cols">
             <div className="foot-col">
-              <h5>产品</h5>
+              <h2>产品</h2>
               <a href="#saga">情绪滑梯</a>
               <a href="#pillars">三大支柱</a>
               <a href="#pipeline">写作流水线</a>
               <a href="#modes">双模式</a>
             </div>
             <div className="foot-col">
-              <h5>文档</h5>
+              <h2>文档</h2>
               <a href="#">设计文档 §00–14</a>
               <a href="#">实现规格</a>
               <a href="#">接口说明（API）</a>
               <a href="#">项目说明（README）</a>
             </div>
             <div className="foot-col">
-              <h5>开发</h5>
+              <h2>开发</h2>
               <a href="#">源代码（GitHub）</a>
               <a href="#">快速开始</a>
               <a href="#">迁移指南</a>

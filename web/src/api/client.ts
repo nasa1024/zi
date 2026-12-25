@@ -10,25 +10,19 @@ import type {
   AgentStartRequest,
   ApproveRequest,
   ApproveResponse,
-  AutopilotSSEEvent,
-  AutopilotSessionInfo,
-  AutopilotStartRequest,
-  AutopilotStreamHandlers,
-  BatchRunRequest,
-  BatchRunResponse,
-  BatchStreamHandlers,
   BibleRenderResponse,
   ChapterCard,
-  ChapterCardUpdateRequest,
   ChapterContract,
   ChapterDraft,
   ChapterDraftUpdateRequest,
   ChapterPlanVersion,
   ChapterReplanRequest,
   ChapterReplanResponse,
-  DraftBatchDetail,
-  DraftBatchInfo,
-  ForeshadowHealth,
+  ColdStartImportRequest,
+  ColdStartJobInfo,
+  ColdStartSplitPreview,
+  ExportDownloadResult,
+  ExportProjectParams,
   GeneratedPlanWindow,
   GenreCatalogItem,
   HealthResponse,
@@ -37,12 +31,9 @@ import type {
   MemoryRebuildResponse,
   MemorySettings,
   MemorySettingsPatch,
-  NextChapterSuggestion,
   PipelineRunDetail,
   PipelineRunRecord,
   PipelineRunRequest,
-  PipelineRunResponse,
-  PipelineStats,
   PipelineStreamHandlers,
   PlanningWindowGenerateRequest,
   ProjectCreateRequest,
@@ -53,21 +44,14 @@ import type {
   RejectRequest,
   ReviewQueueItem,
   SearchFactsResponse,
-  SeedRequest,
-  SeedResponse,
   SettingSuggestRequest,
   SettingSuggestResponse,
   SettleKrResponse,
-  SSEBatchEvent,
   SSEPipelineEvent,
   StateQueryRequest,
   StoryMap,
-  SummaryBoardResponse,
-  SummaryChapterItem,
   VolumeCreateRequest,
   VolumeInfo,
-  VolumePlanRequest,
-  VolumePlanResponse,
   VolumeUpdateRequest,
   VolumeWizardRequest,
   VolumeWizardResponse,
@@ -115,42 +99,6 @@ export function getApiKey(): string | null {
 }
 
 type HttpMethod = 'GET' | 'POST' | 'DELETE' | 'PUT' | 'PATCH';
-
-/**
- * Split an SSE text buffer into complete `data:` payloads.
- * Returns the parsed JSON payloads and the trailing partial line (feed it back
- * with the next chunk). Comment lines (`: ping`) and malformed JSON are skipped.
- */
-export function parseSSEBuffer(buffer: string): { events: unknown[]; rest: string } {
-  const lines = buffer.split('\n');
-  const rest = lines.pop() ?? '';
-  const events: unknown[] = [];
-  for (const raw of lines) {
-    const line = raw.endsWith('\r') ? raw.slice(0, -1) : raw;
-    if (!line.startsWith('data: ')) continue;
-    try {
-      events.push(JSON.parse(line.slice(6)));
-    } catch { /* malformed line */ }
-  }
-  return { events, rest };
-}
-
-/** Route one multi-chapter batch SSE payload (v22/F6) to its handler. */
-export function dispatchBatchEvent(raw: unknown, handlers: BatchStreamHandlers): void {
-  if (!raw || typeof raw !== 'object') return;
-  const ev = raw as SSEBatchEvent;
-  switch (ev.event) {
-    case 'batch_start': handlers.onStart?.(ev); break;
-    case 'batch_draft': handlers.onDraft?.(ev); break;
-    case 'stage': handlers.onStage?.(ev); break;
-    case 'chapter_done': handlers.onChapterDone?.(ev); break;
-    case 'batch_discarded': handlers.onDiscarded?.(ev); break;
-    case 'batch_regenerate': handlers.onRegenerate?.(ev); break;
-    case 'batch_done': handlers.onDone?.(ev); break;
-    case 'error': handlers.onError?.(ev); break;
-    default: break;
-  }
-}
 
 function fastApiDetailMessage(detail: unknown): string | undefined {
   if (typeof detail === 'string') return detail;
@@ -241,6 +189,39 @@ async function request<T>(method: HttpMethod, path: string, body?: unknown): Pro
     return undefined as T;
   }
   return JSON.parse(text) as T;
+}
+
+export function parseContentDispositionFilename(
+  header: string | null,
+  fallback: string,
+): string {
+  if (!header) return fallback;
+  const utf8Match = /filename\*\s*=\s*UTF-8''([^;\r\n]+)/i.exec(header);
+  if (utf8Match?.[1]) {
+    try {
+      const decoded = decodeURIComponent(utf8Match[1].trim());
+      if (decoded) return decoded;
+    } catch {
+      // Fall back to quoted filename below.
+    }
+  }
+  const quotedMatch = /filename\s*=\s*"([^"\r\n]+)"/i.exec(header);
+  if (quotedMatch?.[1]) return quotedMatch[1].trim();
+  const bareMatch = /filename\s*=\s*([^;\r\n]+)/i.exec(header);
+  if (bareMatch?.[1]) return bareMatch[1].trim();
+  return fallback;
+}
+
+export function triggerBlobDownload(blob: Blob, filename: string): void {
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = filename;
+  link.rel = 'noopener';
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
 function record(value: unknown): Record<string, unknown> {
@@ -590,8 +571,9 @@ export const api = {
     return request<HealthResponse>('GET', '/health');
   },
 
-  listProjects(): Promise<ProjectResponse[]> {
-    return request<ProjectResponse[]>('GET', '/v1/projects');
+  listProjects(options?: { includeArchived?: boolean }): Promise<ProjectResponse[]> {
+    const query = options?.includeArchived ? '?include_archived=true' : '';
+    return request<ProjectResponse[]>('GET', `/v1/projects${query}`);
   },
 
   createProject(req: ProjectCreateRequest): Promise<ProjectResponse> {
@@ -781,8 +763,8 @@ export const api = {
     return request<void>('DELETE', `/v1/projects/${encodeURIComponent(id)}`);
   },
 
-  seed(id: string, req: SeedRequest): Promise<SeedResponse> {
-    return request<SeedResponse>('POST', `/v1/${encodeURIComponent(id)}/seed`, req);
+  restoreProject(id: string): Promise<ProjectResponse> {
+    return request<ProjectResponse>('POST', `/v1/projects/${encodeURIComponent(id)}/restore`);
   },
 
   bible(id: string, asOf?: number): Promise<BibleRenderResponse> {
@@ -839,10 +821,6 @@ export const api = {
     );
   },
 
-  runPipeline(id: string, req: PipelineRunRequest): Promise<PipelineRunResponse> {
-    return request<PipelineRunResponse>('POST', `/v1/${encodeURIComponent(id)}/pipeline/run`, req);
-  },
-
   async runPipelineStream(
     id: string,
     req: PipelineRunRequest,
@@ -897,72 +875,6 @@ export const api = {
     }
   },
 
-  // v22/F6 多章连写：长输出模型一次起草 N 章再逐章校验提交；否则逐章顺序写。
-  runBatch(id: string, req: BatchRunRequest): Promise<BatchRunResponse> {
-    return request<BatchRunResponse>('POST', `/v1/${encodeURIComponent(id)}/pipeline/batch`, req);
-  },
-
-  // 事件：batch_start → [batch_draft] → stage(带 chapter)… → chapter_done …
-  // → [batch_discarded → batch_regenerate …] → batch_done；异常推 error。
-  async runBatchStream(
-    id: string,
-    req: BatchRunRequest,
-    handlers: BatchStreamHandlers,
-    signal?: AbortSignal,
-  ): Promise<void> {
-    const headers: Record<string, string> = {
-      'Content-Type': 'application/json',
-      Accept: 'text/event-stream',
-    };
-    const key = getApiKey();
-    if (key) headers['Authorization'] = 'Bearer ' + key;
-
-    const res = await fetch(API_BASE + `/v1/${encodeURIComponent(id)}/pipeline/batch/stream`, {
-      method: 'POST',
-      headers,
-      body: JSON.stringify(req),
-      signal,
-    });
-    if (!res.ok) {
-      const text = await res.text().catch(() => res.statusText);
-      throw new ApiError(text || res.statusText, res.status);
-    }
-
-    const reader = res.body!.getReader();
-    const decoder = new TextDecoder();
-    let buffer = '';
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      buffer += decoder.decode(value, { stream: true });
-      const parsed = parseSSEBuffer(buffer);
-      buffer = parsed.rest;
-      for (const ev of parsed.events) dispatchBatchEvent(ev, handlers);
-    }
-  },
-
-  listDraftBatches(id: string, limit = 20): Promise<DraftBatchInfo[]> {
-    return request<DraftBatchInfo[]>(
-      'GET',
-      `/v1/${encodeURIComponent(id)}/pipeline/batches?limit=${limit}`,
-    );
-  },
-
-  getDraftBatch(id: string, batchId: string, includeText = false): Promise<DraftBatchDetail> {
-    return request<DraftBatchDetail>(
-      'GET',
-      `/v1/${encodeURIComponent(id)}/pipeline/batches/${encodeURIComponent(batchId)}`
-        + (includeText ? '?include_text=true' : ''),
-    );
-  },
-
-  foreshadowHealth(id: string): Promise<ForeshadowHealth> {
-    return request<ForeshadowHealth>(
-      'GET',
-      `/v1/${encodeURIComponent(id)}/foreshadow/health`,
-    );
-  },
-
   listVolumes(id: string): Promise<VolumeInfo[]> {
     return request<VolumeInfo[]>('GET', `/v1/${encodeURIComponent(id)}/volumes`);
   },
@@ -996,43 +908,6 @@ export const api = {
     );
   },
 
-  // POST-v15 P2#7: 三层摘要看板
-  summaryBoard(id: string): Promise<SummaryBoardResponse> {
-    return request<SummaryBoardResponse>('GET', `/v1/${encodeURIComponent(id)}/summaries`);
-  },
-
-  updateChapterSummary(id: string, chapter: number, summary: string): Promise<SummaryChapterItem> {
-    return request<SummaryChapterItem>(
-      'PATCH',
-      `/v1/${encodeURIComponent(id)}/summaries/chapters/${chapter}`,
-      { summary },
-    );
-  },
-
-  updateVolumeSummary(id: string, volumeNo: number, rollingSummary: string): Promise<void> {
-    return request<void>(
-      'PATCH',
-      `/v1/${encodeURIComponent(id)}/summaries/volumes/${volumeNo}`,
-      { rolling_summary: rollingSummary },
-    );
-  },
-
-  updateGlobalSynopsis(id: string, synopsis: string): Promise<void> {
-    return request<void>(
-      'PATCH',
-      `/v1/${encodeURIComponent(id)}/summaries/global`,
-      { synopsis },
-    );
-  },
-
-  planVolume(id: string, volumeNo: number, req: VolumePlanRequest): Promise<VolumePlanResponse> {
-    return request<VolumePlanResponse>(
-      'POST',
-      `/v1/${encodeURIComponent(id)}/volumes/${volumeNo}/plan`,
-      req,
-    );
-  },
-
   listChapterCards(id: string, from?: number, to?: number): Promise<ChapterCard[]> {
     const params = new URLSearchParams();
     if (from !== undefined) params.set('from_chapter', String(from));
@@ -1041,98 +916,6 @@ export const api = {
     return request<ChapterCard[]>(
       'GET',
       `/v1/${encodeURIComponent(id)}/chapter-cards${qs ? `?${qs}` : ''}`,
-    );
-  },
-
-  updateChapterCard(id: string, chapter: number, req: ChapterCardUpdateRequest): Promise<ChapterCard> {
-    return request<ChapterCard>(
-      'PATCH',
-      `/v1/${encodeURIComponent(id)}/chapter-cards/${chapter}`,
-      req,
-    );
-  },
-
-  autopilotStart(id: string, req: AutopilotStartRequest): Promise<AutopilotSessionInfo> {
-    return request<AutopilotSessionInfo>(
-      'POST',
-      `/v1/${encodeURIComponent(id)}/autopilot/start`,
-      req,
-    );
-  },
-
-  autopilotStatus(id: string): Promise<AutopilotSessionInfo[]> {
-    return request<AutopilotSessionInfo[]>(
-      'GET',
-      `/v1/${encodeURIComponent(id)}/autopilot/status`,
-    );
-  },
-
-  autopilotCancel(id: string, sessionId: string): Promise<AutopilotSessionInfo> {
-    return request<AutopilotSessionInfo>(
-      'POST',
-      `/v1/${encodeURIComponent(id)}/autopilot/${encodeURIComponent(sessionId)}/cancel`,
-    );
-  },
-
-  autopilotResume(id: string, sessionId: string): Promise<AutopilotSessionInfo> {
-    return request<AutopilotSessionInfo>(
-      'POST',
-      `/v1/${encodeURIComponent(id)}/autopilot/${encodeURIComponent(sessionId)}/resume`,
-    );
-  },
-
-  // M8: 挂机进度 SSE（与 runPipelineStream 同款 fetch 流读取）。
-  // 流正常结束（终态）后 resolve；网络/服务异常时 reject，调用方回退轮询。
-  async autopilotEvents(
-    id: string,
-    sessionId: string,
-    handlers: AutopilotStreamHandlers,
-    signal?: AbortSignal,
-  ): Promise<void> {
-    const headers: Record<string, string> = { Accept: 'text/event-stream' };
-    const key = getApiKey();
-    if (key) headers['Authorization'] = 'Bearer ' + key;
-
-    const res = await fetch(
-      API_BASE + `/v1/${encodeURIComponent(id)}/autopilot/${encodeURIComponent(sessionId)}/events`,
-      { headers, signal },
-    );
-    if (!res.ok) {
-      const text = await res.text().catch(() => res.statusText);
-      throw new ApiError(text || res.statusText, res.status);
-    }
-
-    const reader = res.body!.getReader();
-    const decoder = new TextDecoder();
-    let buffer = '';
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      buffer += decoder.decode(value, { stream: true });
-      const lines = buffer.split('\n');
-      buffer = lines.pop()!;
-      for (const line of lines) {
-        if (!line.startsWith('data: ')) continue;   // ": ping" 保活行直接忽略
-        try {
-          const ev = JSON.parse(line.slice(6)) as AutopilotSSEEvent;
-          if (ev.event === 'session') handlers.onSession?.(ev);
-          else if (ev.event === 'stage') handlers.onStage?.(ev);
-        } catch { /* malformed line */ }
-      }
-    }
-  },
-
-  pipelineNext(id: string): Promise<NextChapterSuggestion> {
-    return request<NextChapterSuggestion>(
-      'GET',
-      `/v1/${encodeURIComponent(id)}/pipeline/next`,
-    );
-  },
-
-  pipelineStats(id: string): Promise<PipelineStats> {
-    return request<PipelineStats>(
-      'GET',
-      `/v1/${encodeURIComponent(id)}/pipeline/stats`,
     );
   },
 
@@ -1200,5 +983,122 @@ export const api = {
       `/v1/${encodeURIComponent(id)}/reviews/${encodeURIComponent(candidateId)}/reject`,
       req,
     );
+  },
+
+  // ── Cold-Start Manuscript Import ──────────────────────────────────────────
+
+  coldStartImportPreview(
+    id: string,
+    req: Omit<ColdStartImportRequest, 'dry_run'>,
+  ): Promise<ColdStartSplitPreview> {
+    return request<ColdStartSplitPreview>(
+      'POST',
+      `/v1/${encodeURIComponent(id)}/cold_start/import`,
+      { ...req, dry_run: true },
+    );
+  },
+
+  coldStartImport(
+    id: string,
+    req: Omit<ColdStartImportRequest, 'dry_run'>,
+  ): Promise<ColdStartJobInfo> {
+    return request<ColdStartJobInfo>(
+      'POST',
+      `/v1/${encodeURIComponent(id)}/cold_start/import`,
+      { ...req, dry_run: false },
+    );
+  },
+
+  listColdStartJobs(id: string): Promise<ColdStartJobInfo[]> {
+    return request<ColdStartJobInfo[]>(
+      'GET',
+      `/v1/${encodeURIComponent(id)}/cold_start/jobs`,
+    );
+  },
+
+  getColdStartJob(id: string, jobId: string): Promise<ColdStartJobInfo> {
+    return request<ColdStartJobInfo>(
+      'GET',
+      `/v1/${encodeURIComponent(id)}/cold_start/jobs/${encodeURIComponent(jobId)}`,
+    );
+  },
+
+  // ── Authenticated Markdown / TXT Export ───────────────────────────────────
+
+  async exportProject(
+    id: string,
+    params: ExportProjectParams,
+  ): Promise<ExportDownloadResult> {
+    const query = new URLSearchParams({
+      format: params.format,
+      scope: params.scope,
+    });
+    if (params.chapter_no != null) {
+      query.set('chapter_no', String(params.chapter_no));
+    }
+    if (params.include_bible) {
+      query.set('include_bible', 'true');
+    }
+
+    const headers: Record<string, string> = {};
+    const key = getApiKey();
+    if (key) {
+      headers['Authorization'] = 'Bearer ' + key;
+    }
+
+    const res = await fetch(
+      `${API_BASE}/v1/${encodeURIComponent(id)}/export?${query.toString()}`,
+      { method: 'GET', headers },
+    );
+
+    if (!res.ok) {
+      let message = res.statusText || '导出失败';
+      let code: string | undefined;
+      try {
+        const text = await res.text();
+        if (text) {
+          try {
+            const data = JSON.parse(text);
+            if (data?.error?.message) {
+              message = String(data.error.message);
+              code = typeof data.error.code === 'string' ? data.error.code : undefined;
+            } else if (data && typeof data === 'object' && 'detail' in data) {
+              message = fastApiDetailMessage(data.detail) ?? text;
+            } else {
+              message = text;
+            }
+          } catch {
+            message = text;
+          }
+        }
+      } catch {
+        // Keep statusText
+      }
+      throw new ApiError(message, res.status, code);
+    }
+
+    const blob = await res.blob();
+    const suffix = params.scope === 'chapter' && params.chapter_no != null
+      ? `-ch${params.chapter_no}`
+      : params.scope === 'bible'
+        ? '-world-bible'
+        : '';
+    const fallbackName = `${id}${suffix}.${params.format}`;
+    const filename = parseContentDispositionFilename(
+      res.headers.get('Content-Disposition'),
+      fallbackName,
+    );
+    const contentType = res.headers.get('Content-Type')
+      ?? (params.format === 'md' ? 'text/markdown; charset=utf-8' : 'text/plain; charset=utf-8');
+    return { blob, filename, contentType };
+  },
+
+  async downloadProjectExport(
+    id: string,
+    params: ExportProjectParams,
+  ): Promise<string> {
+    const result = await this.exportProject(id, params);
+    triggerBlobDownload(result.blob, result.filename);
+    return result.filename;
   },
 };

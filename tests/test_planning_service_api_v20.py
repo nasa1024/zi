@@ -791,6 +791,105 @@ class TestPlanningHttpWorkflow:
         finally:
             conn.close()
 
+    def test_draft_upsert_creates_initial_revision_and_rejects_duplicate_null_base(
+        self,
+        client,
+        project,
+    ):
+        from novelforge.app.deps import get_registry
+        from novelforge.db.l0 import load_latest_draft_text
+
+        created = client.patch(
+            f"/v1/{project}/chapters/2/draft",
+            json={
+                "draft_text": "作者手动起草的第一段正文。",
+                "base_revision_id": None,
+            },
+        )
+        assert created.status_code == 200, created.text
+        payload = created.json()
+        assert payload["chapter"] == 2
+        assert payload["revision_id"]
+        assert payload["revision_round"] == 0
+        assert payload["draft_text"] == "作者手动起草的第一段正文。"
+
+        registry = get_registry()
+        conn = registry.open_conn(project)
+        try:
+            assert load_latest_draft_text(conn, 2) == "作者手动起草的第一段正文。"
+            rows = conn.execute(
+                "SELECT id, revision_round FROM draft_index WHERE chapter=2"
+            ).fetchall()
+            assert len(rows) == 1
+            assert rows[0]["id"] == payload["revision_id"]
+            assert rows[0]["revision_round"] == 0
+        finally:
+            conn.close()
+
+        conflict = client.patch(
+            f"/v1/{project}/chapters/2/draft",
+            json={
+                "draft_text": "另一个标签页以为仍是空白章的写入。",
+                "base_revision_id": None,
+            },
+        )
+        assert conflict.status_code == 409, conflict.text
+        error_detail = conflict.json()["error"]["details"]
+        assert error_detail["current_revision_id"] == payload["revision_id"]
+        assert error_detail["expected_revision_id"] is None
+
+    def test_concurrent_blank_chapter_upserts_accept_only_one_writer(
+        self,
+        project,
+        monkeypatch,
+    ):
+        import novelforge.control_plane.orchestrator as orchestrator_module
+        from novelforge.app.api.planning import DraftUpdateRequest, update_chapter_draft
+        from novelforge.app.deps import get_registry
+
+        registry = get_registry()
+        original_persist = orchestrator_module._persist_draft
+        both_passed_preflight = threading.Barrier(2)
+
+        def synchronized_persist(*args, **kwargs):
+            both_passed_preflight.wait(timeout=5)
+            return original_persist(*args, **kwargs)
+
+        monkeypatch.setattr(orchestrator_module, "_persist_draft", synchronized_persist)
+
+        def save(text: str):
+            try:
+                result = update_chapter_draft(
+                    project,
+                    3,
+                    DraftUpdateRequest(
+                        draft_text=text,
+                        base_revision_id=None,
+                    ),
+                    registry,
+                )
+                return (200, result["revision_id"])
+            except HTTPException as exc:
+                return (exc.status_code, exc.detail)
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            results = list(pool.map(save, ["空白章并发写入 A", "空白章并发写入 B"]))
+
+        assert sorted(status for status, _ in results) == [200, 409]
+        accepted = next(value for status, value in results if status == 200)
+        rejected = next(value for status, value in results if status == 409)
+        assert rejected["current_revision_id"] == accepted
+        assert rejected["expected_revision_id"] is None
+
+        conn = registry.open_conn(project)
+        try:
+            revisions = conn.execute(
+                "SELECT revision_round, id FROM draft_index WHERE chapter=3 ORDER BY revision_round"
+            ).fetchall()
+            assert [(r["revision_round"], r["id"]) for r in revisions] == [(0, accepted)]
+        finally:
+            conn.close()
+
     def test_concurrent_decision_selection_accepts_exactly_one_option(self, tmp_path):
         """Both requests may read a pending decision; only one may own it."""
         from novelforge.db.connection import init_db
