@@ -4,7 +4,17 @@ from __future__ import annotations
 
 import json
 import sqlite3
-from typing import Any
+from typing import Any, Literal
+
+ReplanMode = Literal["patch", "replan"]
+_VALID_REPLAN_MODES = ("patch", "replan")
+
+
+def _normalize_replan_mode(mode: str | None) -> ReplanMode:
+    resolved = mode or "patch"
+    if resolved not in _VALID_REPLAN_MODES:
+        raise ValueError(f"unsupported replan mode: {resolved}")
+    return resolved  # type: ignore[return-value]
 
 
 def build_replan_context(
@@ -13,7 +23,9 @@ def build_replan_context(
     source_chapter: int,
     horizon: int,
     reason: str | None,
+    mode: ReplanMode = "patch",
 ) -> dict[str, Any]:
+    normalized_mode = _normalize_replan_mode(mode)
     start = source_chapter + 1
     end = source_chapter + max(1, horizon)
     versions = []
@@ -71,6 +83,7 @@ def build_replan_context(
         ).fetchall()
     ]
     return {
+        "mode": normalized_mode,
         "source_chapter": source_chapter,
         "range": [start, end],
         "reason": reason,
@@ -82,12 +95,29 @@ def build_replan_context(
     }
 
 
-def render_replan_hints(context: dict[str, Any]) -> str:
+def render_replan_hints(context: dict[str, Any], *, mode: ReplanMode | None = None) -> str:
     """Render the complete replan contract for the route generator."""
+    effective_mode = _normalize_replan_mode(mode if mode is not None else context.get("mode"))
+    payload = (
+        context if context.get("mode") == effective_mode else {**context, "mode": effective_mode}
+    )
+    if effective_mode == "patch":
+        mode_guidance = (
+            "修订模式：patch（局部补丁）。请以 original_plans 为基线，尽量保留原有章节主线、"
+            "核心目标与结构节奏，仅对受偏航影响的局部章节与过渡节点做最小必要修改，"
+            "避免无故推翻未受影响的后续规划。"
+        )
+    else:
+        mode_guidance = (
+            "修订模式：replan（完整重排）。请跳出 original_plans 的原有框架，"
+            "围绕当前实际剧情与全书/本卷目标，对未锁定的未来窗口章节进行完整重排与结构重组，"
+            "提出差异化的新路线方案。"
+        )
     return (
         "请基于以下偏航对账修订未来窗口。已经发生的正文与 Canon 不得改写；"
         "immutable_chapters 中的章节不得修改。新路线必须解释如何吸收实际新增内容，"
-        "同时继续服务全书与当前卷目标。\n" + json.dumps(context, ensure_ascii=False, indent=2)
+        f"同时继续服务全书与当前卷目标。\n{mode_guidance}\n"
+        + json.dumps(payload, ensure_ascii=False, indent=2)
     )
 
 
