@@ -1,7 +1,10 @@
 import { useCallback, useEffect, useState } from 'react';
+import type { JSX } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { ApiError, api } from '../../api/client';
 import type {
+  ExportFormat,
+  ExportScope,
   GenreCatalogItem,
   ProjectWritingProfilePatch,
   ProjectWritingProfileResponse,
@@ -112,6 +115,12 @@ export default function SettingsWorkspacePage(): JSX.Element {
   const [contentWarningsText, setContentWarningsText] = useState('');
   const [effectiveFromChapter, setEffectiveFromChapter] = useState(project.chapter_count + 1);
   const [changeReason, setChangeReason] = useState('');
+  const [exportFormat, setExportFormat] = useState<ExportFormat>('md');
+  const [exportScope, setExportScope] = useState<Exclude<ExportScope, 'chapter'>>('book');
+  const [exportIncludeBible, setExportIncludeBible] = useState(true);
+  const [exporting, setExporting] = useState(false);
+  const [exportMessage, setExportMessage] = useState<string | null>(null);
+  const [exportError, setExportError] = useState<string | null>(null);
 
   const applyCurrent = useCallback((profile: ProjectWritingProfileResponse) => {
     setCurrent(profile);
@@ -299,6 +308,24 @@ export default function SettingsWorkspacePage(): JSX.Element {
     });
   };
 
+  const handleExportDownload = async () => {
+    setExporting(true);
+    setExportError(null);
+    setExportMessage(null);
+    try {
+      const filename = await api.downloadProjectExport(project.project_id, {
+        format: exportFormat,
+        scope: exportScope,
+        include_bible: exportScope === 'book' ? exportIncludeBible : false,
+      });
+      setExportMessage(`已开始下载：${filename}`);
+    } catch (err) {
+      setExportError(userFacingError(err, '导出失败，请稍后重试。'));
+    } finally {
+      setExporting(false);
+    }
+  };
+
   return (
     <main id="main-content" tabIndex={-1} className="routed-workspace-page settings-route-page">
       <header className="route-page-head">
@@ -370,6 +397,67 @@ export default function SettingsWorkspacePage(): JSX.Element {
             </div>
           </>
         )}
+      </section>
+
+      <section className="writing-profile-panel settings-export-panel">
+        <div className="panel-head">
+          <div>
+            <span>备份 · 迁移 · 离线编辑</span>
+            <h2>导出作品与世界观</h2>
+            <p>只读导出最新章节正文与已确认 Story Bible，不会修改任何章节或世界观数据。</p>
+          </div>
+        </div>
+        {exportError && <div className="nf-msg err" role="alert"><span>⚠</span><span>{exportError}</span></div>}
+        {exportMessage && <div className="nf-msg"><span>✓</span><span>{exportMessage}</span></div>}
+        <div className="settings-export-controls">
+          <div className="nf-field">
+            <label htmlFor="settings-export-scope">导出范围</label>
+            <select
+              id="settings-export-scope"
+              className="nf-select"
+              value={exportScope}
+              onChange={(event) => setExportScope(event.target.value as Exclude<ExportScope, 'chapter'>)}
+              disabled={exporting}
+            >
+              <option value="book">全书正文（全部已写章节）</option>
+              <option value="bible">仅世界观设定集（Story Bible）</option>
+            </select>
+          </div>
+          <div className="nf-field">
+            <label htmlFor="settings-export-format">导出格式</label>
+            <select
+              id="settings-export-format"
+              className="nf-select"
+              value={exportFormat}
+              onChange={(event) => setExportFormat(event.target.value as ExportFormat)}
+              disabled={exporting}
+            >
+              <option value="md">Markdown (.md)</option>
+              <option value="txt">纯文本 (.txt)</option>
+            </select>
+          </div>
+          {exportScope === 'book' && (
+            <label className="settings-export-checkbox">
+              <input
+                type="checkbox"
+                checked={exportIncludeBible}
+                onChange={(event) => setExportIncludeBible(event.target.checked)}
+                disabled={exporting}
+              />
+              <span>在全书末尾附带世界观设定集（Story Bible）</span>
+            </label>
+          )}
+          <div className="settings-export-actions">
+            <button
+              type="button"
+              className="nf-btn pink"
+              onClick={() => { void handleExportDownload(); }}
+              disabled={exporting}
+            >
+              {exporting ? '正在导出…' : `下载 .${exportFormat} 文件`}
+            </button>
+          </div>
+        </div>
       </section>
 
       <MemoryPanel projectId={project.project_id} />

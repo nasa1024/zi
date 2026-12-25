@@ -1045,3 +1045,505 @@
   .workspace-shell *,
   .studio-picker-page * { scroll-behavior: auto !important; transition: none !important; animation: none !important; }
 }
+
+/* ── Export Menu (Studio / Writing) ─────────────────────────── */
+.nf-export-menu {
+  position: relative;
+  display: inline-flex;
+}
+
+.nf-export-popover {
+  position: absolute;
+  top: calc(100% + 8px);
+  z-index: 120;
+  min-width: 248px;
+  display: grid;
+  gap: 4px;
+  padding: 8px;
+  border: 2px solid var(--ink);
+  border-radius: 14px;
+  background: var(--cream);
+  box-shadow: 6px 6px 0 var(--ink);
+}
+
+.nf-export-menu.align-right .nf-export-popover {
+  right: 0;
+}
+
+.nf-export-menu.align-left .nf-export-popover {
+  left: 0;
+}
+
+.nf-export-menu.placement-up .nf-export-popover {
+  top: auto;
+  bottom: calc(100% + 8px);
+}
+
+.nf-export-item {
+  display: grid;
+  gap: 2px;
+  width: 100%;
+  padding: 9px 11px;
+  border: 1.5px solid transparent;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--ink);
+  text-align: left;
+  cursor: pointer;
+  transition: background .12s, border-color .12s;
+}
+
+.nf-export-item:hover:not(:disabled) {
+  background: var(--cream-2);
+  border-color: var(--ink);
+}
+
+.nf-export-item:disabled {
+  opacity: .55;
+  cursor: wait;
+}
+
+.nf-export-item > span {
+  font: 600 .8rem/1.25 var(--font-body);
+}
+
+.nf-export-item > small {
+  color: var(--ink-soft);
+  font: 500 .64rem/1.25 var(--font-mono);
+}
+
+.nf-export-error {
+  margin-top: 4px;
+  padding: 8px 10px;
+  border: 1.5px solid var(--pink);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--pink) 12%, var(--cream));
+  color: var(--ink);
+  font: 500 .72rem/1.35 var(--font-body);
+}
+
+/* ── Settings Export Panel ──────────────────────────────────── */
+.settings-export-controls {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px 18px;
+  margin-top: 14px;
+}
+
+.settings-export-checkbox {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  border: 1.5px solid color-mix(in srgb, var(--ink) 35%, transparent);
+  border-radius: 10px;
+  background: var(--cream-2);
+  font-size: .84rem;
+  cursor: pointer;
+}
+
+.settings-export-checkbox input {
+  width: 16px;
+  height: 16px;
+  accent-color: var(--pink);
+}
+
+.settings-export-actions {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+/* ── Cold-Start Import Manuscript Modal ─────────────────────── */
+.nf-import-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 200;
+  display: grid;
+  place-items: center;
+  padding: 20px;
+  background: rgba(18, 16, 22, 0.62);
+  backdrop-filter: blur(4px);
+}
+
+.nf-import-modal {
+  width: min(760px, 100%);
+  max-height: min(90vh, 860px);
+  overflow-y: auto;
+  padding: 26px 28px;
+  border: var(--bd);
+  border-radius: 22px;
+  background: var(--cream);
+  color: var(--ink);
+  box-shadow: 10px 10px 0 var(--ink);
+}
+
+.nf-import-head {
+  display: flex;
+  align-items: start;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.nf-import-kicker {
+  display: inline-block;
+  color: var(--pink-text);
+  font: 700 .6rem/1 var(--font-mono);
+  letter-spacing: .16em;
+  text-transform: uppercase;
+}
+
+.nf-import-head h2 {
+  margin: 8px 0 6px;
+  font-family: var(--font-cn);
+  font-size: 1.7rem;
+  font-weight: 400;
+  line-height: 1.15;
+}
+
+.nf-import-head p {
+  color: var(--ink-soft);
+  font-size: .84rem;
+  line-height: 1.5;
+}
+
+.nf-import-close {
+  flex: none;
+  width: 36px;
+  height: 36px;
+  border: 2px solid var(--ink);
+  border-radius: 10px;
+  background: var(--cream-2);
+  color: var(--ink);
+  font-size: 1.35rem;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.nf-import-close:hover {
+  background: var(--lime);
+}
+
+.nf-import-steps {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 18px 0 16px;
+}
+
+.nf-import-steps > span {
+  padding: 5px 11px;
+  border: 1.5px solid color-mix(in srgb, var(--ink) 35%, transparent);
+  border-radius: 999px;
+  color: var(--ink-soft);
+  background: var(--cream-2);
+  font: 600 .66rem/1 var(--font-mono);
+}
+
+.nf-import-steps > span.active {
+  border-color: var(--ink);
+  color: var(--ink);
+  background: var(--lime);
+}
+
+.nf-import-steps > span.done {
+  border-color: var(--ink);
+  color: var(--cream);
+  background: var(--ink);
+}
+
+.nf-import-alert {
+  margin-bottom: 14px;
+  padding: 11px 14px;
+  border: 2px solid var(--ink);
+  border-radius: 12px;
+  font-size: .82rem;
+  line-height: 1.45;
+}
+
+.nf-import-alert.error {
+  border-color: var(--pink);
+  background: color-mix(in srgb, var(--pink) 14%, var(--cream));
+}
+
+.nf-import-alert.warning {
+  border-color: var(--orange);
+  background: color-mix(in srgb, var(--orange) 18%, var(--cream));
+}
+
+.nf-import-body {
+  display: grid;
+  gap: 14px;
+}
+
+.nf-import-meta-grid {
+  display: grid;
+  grid-template-columns: 1.6fr 1fr 1fr;
+  gap: 12px;
+}
+
+.nf-import-field {
+  display: grid;
+  gap: 6px;
+}
+
+.nf-import-field > span {
+  color: var(--ink-soft);
+  font: 700 .66rem/1 var(--font-mono);
+  letter-spacing: .06em;
+}
+
+.nf-import-field input,
+.nf-import-field select,
+.nf-import-textarea {
+  width: 100%;
+  padding: 10px 12px;
+  border: 2px solid var(--ink);
+  border-radius: 10px;
+  background: #fffdf8;
+  color: var(--ink);
+  font: 400 .86rem/1.45 var(--font-body);
+}
+
+.nf-import-textarea {
+  min-height: 190px;
+  resize: vertical;
+  font-family: var(--font-body);
+}
+
+.nf-import-upload-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px 12px;
+  padding: 10px 12px;
+  border: 2px dashed color-mix(in srgb, var(--ink) 45%, transparent);
+  border-radius: 12px;
+  background: var(--cream-2);
+}
+
+.nf-import-file-hidden {
+  display: none;
+}
+
+.nf-import-upload-btn {
+  padding: 8px 14px;
+  border: 2px solid var(--ink);
+  border-radius: 999px;
+  background: var(--lime);
+  color: var(--ink);
+  font: 600 .78rem/1 var(--font-body);
+  cursor: pointer;
+}
+
+.nf-import-upload-btn:hover:not(:disabled) {
+  box-shadow: 3px 3px 0 var(--ink);
+}
+
+.nf-import-file-meta {
+  flex: 1;
+  min-width: 160px;
+  color: var(--ink-soft);
+  font-size: .76rem;
+}
+
+.nf-import-char-count {
+  font: 700 .72rem/1 var(--font-mono);
+  color: var(--ink);
+}
+
+.nf-import-preview-summary {
+  display: flex;
+  gap: 18px;
+  padding: 10px 14px;
+  border: 2px solid var(--ink);
+  border-radius: 12px;
+  background: var(--cream-2);
+  font-size: .84rem;
+}
+
+.nf-import-preview-list {
+  max-height: 260px;
+  overflow-y: auto;
+  border: 2px solid var(--ink);
+  border-radius: 12px;
+  background: #fffdf8;
+}
+
+.nf-import-preview-list table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: .8rem;
+}
+
+.nf-import-preview-list th,
+.nf-import-preview-list td {
+  padding: 9px 12px;
+  border-bottom: 1px solid color-mix(in srgb, var(--ink) 16%, transparent);
+  text-align: left;
+}
+
+.nf-import-preview-list th {
+  position: sticky;
+  top: 0;
+  background: var(--cream-2);
+  font: 700 .66rem/1 var(--font-mono);
+  color: var(--ink-soft);
+}
+
+.nf-import-checkbox {
+  display: flex;
+  align-items: start;
+  gap: 10px;
+  padding: 11px 13px;
+  border: 2px solid color-mix(in srgb, var(--ink) 35%, transparent);
+  border-radius: 12px;
+  background: var(--cream-2);
+  cursor: pointer;
+}
+
+.nf-import-checkbox input {
+  margin-top: 3px;
+  width: 16px;
+  height: 16px;
+  accent-color: var(--pink);
+}
+
+.nf-import-checkbox > span {
+  display: grid;
+  gap: 3px;
+  font-size: .82rem;
+}
+
+.nf-import-checkbox small {
+  color: var(--ink-soft);
+  font-size: .74rem;
+}
+
+.nf-import-progress-card {
+  display: grid;
+  gap: 14px;
+  padding: 18px;
+  border: 2px solid var(--ink);
+  border-radius: 14px;
+  background: var(--cream-2);
+}
+
+.nf-import-progress-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: .86rem;
+}
+
+.nf-import-status-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 5px 10px;
+  border: 1.5px solid var(--ink);
+  border-radius: 999px;
+  font: 700 .68rem/1 var(--font-mono);
+}
+
+.nf-import-status-badge.status-running {
+  background: var(--blue);
+  color: var(--cream);
+}
+
+.nf-import-status-badge.status-completed {
+  background: var(--lime);
+  color: var(--ink);
+}
+
+.nf-import-status-badge.status-error {
+  background: var(--pink);
+  color: var(--cream);
+}
+
+.nf-import-progress-bar {
+  height: 12px;
+  overflow: hidden;
+  border: 2px solid var(--ink);
+  border-radius: 999px;
+  background: var(--cream);
+}
+
+.nf-import-progress-bar > div {
+  height: 100%;
+  background: var(--lime);
+  transition: width .25s ease;
+}
+
+.nf-import-stats {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+  margin: 0;
+}
+
+.nf-import-stats > div {
+  padding: 10px;
+  border: 1.5px solid color-mix(in srgb, var(--ink) 28%, transparent);
+  border-radius: 10px;
+  background: var(--cream);
+}
+
+.nf-import-stats dt {
+  color: var(--ink-soft);
+  font: 600 .62rem/1 var(--font-mono);
+}
+
+.nf-import-stats dd {
+  margin: 6px 0 0;
+  font: 800 1.2rem/1 var(--font-disp);
+}
+
+.nf-import-footer {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+  padding-top: 6px;
+}
+
+.nf-import-btn {
+  min-height: 40px;
+  padding: 10px 18px;
+  border: 2px solid var(--ink);
+  border-radius: 999px;
+  font: 600 .84rem/1 var(--font-body);
+  cursor: pointer;
+}
+
+.nf-import-btn.primary {
+  background: var(--ink);
+  color: var(--cream);
+  box-shadow: 4px 4px 0 var(--lime);
+}
+
+.nf-import-btn.primary:hover:not(:disabled) {
+  transform: translate(-1px, -1px);
+  box-shadow: 5px 5px 0 var(--lime);
+}
+
+.nf-import-btn.ghost {
+  background: var(--cream-2);
+  color: var(--ink);
+}
+
+.nf-import-btn:disabled {
+  opacity: .55;
+  cursor: not-allowed;
+}
+
+@media (max-width: 680px) {
+  .nf-import-meta-grid,
+  .settings-export-controls {
+    grid-template-columns: 1fr;
+  }
+  .nf-import-stats {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}

@@ -17,10 +17,10 @@ _TIER_ORDER = (ModelTier.FAST, ModelTier.MID, ModelTier.STRONG)
 
 
 @dataclass
-class ValidatedResult:
+class ValidatedResult[T]:
     """generate_validated 产物：parse 成功值 + 实际档位 + 是否升级过。"""
 
-    value: object | None  # parse 成功的产物；全档失败为 None
+    value: T | None  # parse 成功的产物；全档失败为 None
     response: Response  # 最后一次调用的原始响应（成本已计入 ledger）
     tier_used: str  # 实际产出档位
     escalated: bool  # 是否发生过升级
@@ -32,8 +32,24 @@ _DEFAULT_MODEL_MAP: dict[str, str] = {
     "strong": "claude-opus-4-8",
 }
 
-# HTTP 状态码前缀 → 可重试
-_RETRYABLE = ("429", "500", "502", "503", "504", "529", "overloaded", "rate_limit")
+# HTTP 状态码前缀 / 瞬时网络故障 → 可重试（按小写子串匹配）。网络段对应 AGY harness 的
+# "model unreachable: doRequest: error sending request ... EOF" 与 SDK 的连接类错误。
+_RETRYABLE = (
+    "429",
+    "500",
+    "502",
+    "503",
+    "504",
+    "529",
+    "overloaded",
+    "rate_limit",
+    "model unreachable",
+    "error sending request",
+    "network issue",
+    "connection error",
+    "connection reset",
+    "server disconnected",
+)
 
 
 class LLMGateway:
@@ -96,12 +112,12 @@ class LLMGateway:
                 raise
         raise last_err
 
-    def generate_validated(
+    def generate_validated[T](
         self,
         tier: ModelTier,
         messages: list[Message],
         *,
-        parse: Callable[[str], object],
+        parse: Callable[[str], T | None],
         system: str | None = None,
         tools: list[Tool] | None = None,
         max_tokens: int = 4096,
@@ -109,7 +125,7 @@ class LLMGateway:
         cache_hint: CacheHint | None = None,
         max_tier: ModelTier = ModelTier.STRONG,
         attempts_per_tier: int = 1,
-    ) -> ValidatedResult:
+    ) -> ValidatedResult[T]:
         """P2#14：弱模型分层 + 失败升级。
 
         从 tier 起逐档调用，每档跑 parse(text)；返回非 None 即成功，
@@ -146,6 +162,8 @@ class LLMGateway:
                     return ValidatedResult(
                         value=value, response=resp, tier_used=t.value, escalated=(t != tier)
                     )
+        if last_resp is None:
+            raise ValueError(f"Invalid tier range: {tier.value}..{max_tier.value}")
         return ValidatedResult(
             value=None, response=last_resp, tier_used=used.value, escalated=(used != tier)
         )

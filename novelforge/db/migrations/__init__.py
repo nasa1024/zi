@@ -11,12 +11,13 @@ Usage:
 from __future__ import annotations
 
 import sqlite3
+from collections.abc import Callable
 
 from novelforge import SCHEMA_VERSION
 from novelforge.db.connection import get_meta, set_meta
 
 # Registry: version string → migration function
-_MIGRATIONS: dict[str, callable] = {}
+_MIGRATIONS: dict[str, Callable[[sqlite3.Connection], None]] = {}
 
 
 def register(version: str):
@@ -81,6 +82,7 @@ def migrate(conn: sqlite3.Connection) -> tuple[str, str]:
         v23,
         v24,
         v25,
+        v26,
     )
 
     current = get_meta(conn, "schema_version") or "1"

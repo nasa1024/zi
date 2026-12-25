@@ -1,0 +1,108 @@
+{
+  "task_id": "zh_xuanhuan",
+  "domain": "zh",
+  "title": "残碑引灵",
+  "writing": {
+    "content_language": "zh-CN",
+    "target_market": "cn_web",
+    "publication_format": "web_serial",
+    "writing_profile_id": "cn_web_novel_v1",
+    "primary_genre": "xuanhuan",
+    "story_tags": ["废柴逆袭", "宗门", "上古传承"],
+    "writing_profile_overrides": {"chapter_word_range": [2000, 3000]}
+  },
+  "target_length": {"unit": "chars", "value": 2500},
+  "setting": {
+    "premise": "灵脉残缺的外门弟子沈砚在宗门禁地触动一块无字残碑，残缺的灵脉开始以一种无人见过的方式运转。",
+    "world_setting": "青崖宗坐落于终年云雾的青崖山，外门弟子三月一考，灵脉品阶决定修行上限；山后禁地是千年前一场大战留下的古战场。",
+    "power_system": "灵脉境",
+    "power_ranks": ["引气·一层", "引气·二层", "引气·三层", "凝脉", "筑基", "开府"],
+    "protagonist": "沈砚，十七岁，外门弟子，天生灵脉残缺，三年未能引气入体，性子沉静却极记仇。",
+    "main_conflict": "沈砚要在被逐出山门前证明自己，同时弄清残碑为何选中他，而宗门里有人不愿残碑的秘密重见天日。",
+    "opening_hook": "外门小考前夜，沈砚被逼入禁地边缘，残碑在月晦之夜第一次亮起。",
+    "target_audience": "男频玄幻读者",
+    "tone": "热血、压抑后爆发"
+  },
+  "entities": [
+    {"name": "沈砚", "type": "character", "aliases": ["沈师弟"]},
+    {"name": "林知微", "type": "character", "aliases": ["林师姐"]},
+    {"name": "韩烈", "type": "character"},
+    {"name": "莫长老", "type": "character"},
+    {"name": "青崖宗", "type": "faction"},
+    {"name": "后山禁地", "type": "location"},
+    {"name": "无字残碑", "type": "item"},
+    {"name": "灵脉潮汐", "type": "concept"}
+  ],
+  "facts": [
+    {"op": "add", "fact_type": "character_trait", "entity": "沈砚",
+     "new": {"subject": "沈砚", "predicate": "灵脉", "object": "天生灵脉残缺，入门三年未能引气入体，被同门视为废脉"},
+     "valid_from_chapter": 0, "risk_tier": "low"},
+    {"op": "add", "fact_type": "relationship", "entity": "林知微",
+     "new": {"subject": "林知微", "predicate": "与沈砚的关系", "object": "内门师姐，曾暗中替沈砚挡下一次刁难，但从不在人前与他亲近"},
+     "valid_from_chapter": 0, "risk_tier": "low"},
+    {"op": "add", "fact_type": "character_trait", "entity": "韩烈",
+     "new": {"subject": "韩烈", "predicate": "身份与态度", "object": "外门第一人，引气三层，视沈砚为宗门之耻，常带跟班当众奚落他"},
+     "valid_from_chapter": 0, "risk_tier": "low"},
+    {"op": "add", "fact_type": "character_trait", "entity": "莫长老",
+     "new": {"subject": "莫长老", "predicate": "职司", "object": "执掌外门考核的长老，寡言，对禁地之事讳莫如深"},
+     "valid_from_chapter": 0, "risk_tier": "low"},
+    {"op": "add", "fact_type": "world_rule", "entity": "青崖宗",
+     "new": {"subject": "青崖宗", "predicate": "门规", "object": "外门弟子三月一考，连续两次垫底者逐出山门；弟子不得擅入后山禁地"},
+     "valid_from_chapter": 0, "risk_tier": "low"},
+    {"op": "add", "fact_type": "world_rule", "entity": "灵脉潮汐",
+     "new": {"subject": "灵脉潮汐", "predicate": "规则", "object": "每逢月晦，天地灵气倒涌，强行引气者经脉逆乱，轻则重伤，重则修为尽废"},
+     "valid_from_chapter": 0, "risk_tier": "low"},
+    {"op": "add", "fact_type": "location", "entity": "后山禁地",
+     "new": {"subject": "后山禁地", "predicate": "来历", "object": "千年前古战场遗址，遍布断剑与无字碑，宗门以阵法封锁"},
+     "valid_from_chapter": 0, "risk_tier": "low"}
+  ],
+  "contracts": [
+    {
+      "chapter": 1,
+      "title": "月晦残碑",
+      "goal": "外门小考前夜，沈砚被韩烈逼入后山禁地边缘，在月晦灵脉潮汐中触动无字残碑，残缺灵脉第一次自行运转并引气入体。",
+      "must_advance": ["沈砚第一次成功引气入体，突破到引气一层"],
+      "must_include_entities": ["沈砚", "韩烈", "后山禁地"],
+      "must_not_reveal": ["残碑中封存着一位上古剑修的残魂"],
+      "must_not_resolve": ["沈砚与韩烈的恩怨"],
+      "success_criteria": ["正文写出沈砚被逼入禁地的具体经过", "正文写出灵气入体时的身体感受与代价", "章末停在残碑上的异象"],
+      "hook_text": "残碑上缓缓浮出一行血字：沈砚，三日后，再来见我。",
+      "target_emotion": "压抑后爆发",
+      "opening_hook_type": "conflict",
+      "hook_type": "mystery",
+      "expectation_score": 4,
+      "polarity": "+",
+      "turning_point": "action",
+      "beats": [
+        {"seq": 1, "beat_type": "setup", "summary": "小考前夜，韩烈带着跟班当众奚落沈砚，抢走他攒了三个月的引气丹", "value_axis": "尊严↓", "constraint_level": "hard"},
+        {"seq": 2, "beat_type": "turn", "summary": "沈砚追赶时误入后山禁地边缘，月晦潮汐倒涌，他被灵气冲得经脉剧痛", "value_axis": "安全→危险"},
+        {"seq": 3, "beat_type": "payoff_beat", "summary": "沈砚扶住无字残碑，碑中涌出的灵光顺着残缺灵脉游走，他引气入体、突破到引气一层", "value_axis": "突破：废脉→引气", "constraint_level": "hard"},
+        {"seq": 4, "beat_type": "hook", "summary": "残碑浮现血字，点名召唤沈砚", "value_axis": "悬念"}
+      ]
+    },
+    {
+      "chapter": 2,
+      "title": "小考",
+      "goal": "外门小考当日，沈砚以刚刚稳固的引气一层修为登台，在众目睽睽之下击败韩烈的跟班，却引来莫长老的注意。",
+      "must_advance": ["沈砚在小考中击败韩烈的跟班，保住外门弟子身份"],
+      "must_include_entities": ["沈砚", "林知微", "莫长老"],
+      "must_not_reveal": ["残碑中封存着一位上古剑修的残魂", "莫长老曾是当年封印禁地的人"],
+      "must_not_resolve": ["残碑为何选中沈砚"],
+      "success_criteria": ["正文写出比试的具体攻防过程", "至少两名在场者对沈砚获胜作出可见反应", "章末出现新的威胁"],
+      "hook_text": "散场时，莫长老在沈砚身后低声道：今夜子时，带着你在禁地拿到的东西来找我。",
+      "target_emotion": "扬眉吐气",
+      "opening_hook_type": "suspense",
+      "hook_type": "new_threat",
+      "expectation_score": 4,
+      "polarity": "±",
+      "turning_point": "action",
+      "beats": [
+        {"seq": 1, "beat_type": "setup", "summary": "小考开场，众弟子等着看沈砚被逐出山门的笑话", "value_axis": "轻视"},
+        {"seq": 2, "beat_type": "tension_point", "summary": "韩烈的跟班下重手，沈砚一度被逼到擂台边缘", "value_axis": "危机↑", "constraint_level": "hard"},
+        {"seq": 3, "beat_type": "payoff_beat", "summary": "沈砚借残脉运转的诡异节奏反击，打脸跟班，全场哗然", "value_axis": "打脸：轻视→震惊", "witnesses": ["林知微", "韩烈"], "constraint_level": "hard"},
+        {"seq": 4, "beat_type": "aftermath", "summary": "林知微远远看着沈砚，欲言又止；韩烈脸色阴沉地离开", "value_axis": "余波"},
+        {"seq": 5, "beat_type": "hook", "summary": "莫长老低声约见沈砚", "value_axis": "新威胁"}
+      ]
+    }
+  ]
+}

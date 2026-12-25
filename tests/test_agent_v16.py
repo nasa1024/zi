@@ -717,6 +717,775 @@ class TestAgentChapterFlow:
         assert turn["status"] == "error"
         assert turn["finished_at"] is not None
 
+        # The rejected choice was never checkpointed: the session still waits
+        # on the same decision and accepts a different draft.
+        recovered = client.get(f"/v1/{project}/agent/{session['session_id']}").json()
+        assert recovered["status"] == "awaiting_choice"
+        assert recovered["decision"]["decision_id"] == decision_id
+        winner = next(
+            item
+            for item in session["decision"]["options"]
+            if item["payload"]["candidate_index"] == detail["winner"]
+        )
+        response = client.post(
+            f"/v1/{project}/agent/{session['session_id']}/choose",
+            json={"action": "select", "option_id": winner["id"]},
+        )
+        assert response.status_code == 200, response.text
+        assert response.json()["stage"] == "post_chapter"
+
+
+def _checkpoint(project_id, session_id):
+    conn = _open_conn(project_id)
+    try:
+        return conn.execute(
+            "SELECT state_json, next_node FROM agent_checkpoints WHERE session_id=?",
+            (session_id,),
+        ).fetchone()
+    finally:
+        conn.close()
+
+
+class TestAgentCheckpointsV22:
+    def test_checkpoint_rows_track_pause_and_finish(self, client, project):
+        import json
+
+        session = _start(client, project)
+        row = _checkpoint(project, session["session_id"])
+        assert row["next_node"] == "choose"
+        state = json.loads(row["state_json"])
+        assert state["pending_decision_id"] == session["decision"]["decision_id"]
+        assert state["choice"] is None
+
+        finished = _start(client, project, interaction_mode="autonomous", auto_chapters=1)
+        assert finished["status"] == "finished"
+        done = _checkpoint(project, finished["session_id"])
+        assert done["next_node"] is None
+        assert json.loads(done["state_json"])["stage"] == "finished"
+
+        conn = _open_conn(project)
+        try:
+            legacy_tables = conn.execute(
+                "SELECT COUNT(*) AS n FROM sqlite_master WHERE type='table'"
+                " AND name IN ('checkpoints','writes')"
+            ).fetchone()["n"]
+        finally:
+            conn.close()
+        assert legacy_tables == 0
+
+    def test_failed_prepare_is_retried_by_next_resume(self, client, project, monkeypatch):
+        import novelforge.app.agent_runtime as runtime_mod
+        from novelforge.app.deps import get_registry
+
+        session = _start(client, project)
+        story_option = session["decision"]["options"][0]["id"]
+        original = runtime_mod.generate_volume_options
+
+        def fail_volume(*args, **kwargs):
+            raise RuntimeError("synthetic volume failure")
+
+        monkeypatch.setattr(runtime_mod, "generate_volume_options", fail_volume)
+        runtime = runtime_mod.AgentRuntime(get_registry())
+        with pytest.raises(RuntimeError, match="synthetic volume failure"):
+            runtime.resume(
+                project,
+                session["session_id"],
+                action="select",
+                option_id=story_option,
+                hints=None,
+            )
+
+        # The applied story plan is durable; the session waits to redo prepare.
+        stalled = client.get(f"/v1/{project}/agent/{session['session_id']}").json()
+        assert stalled["stage"] == "volume_plan"
+        assert stalled["status"] == "running"
+        assert stalled["decision"] is None
+        assert _checkpoint(project, session["session_id"])["next_node"] == "prepare"
+
+        monkeypatch.setattr(runtime_mod, "generate_volume_options", original)
+        retried = runtime.resume(
+            project,
+            session["session_id"],
+            action="select",
+            option_id=story_option,
+            hints=None,
+        )
+        # The stale answer targeted the story decision and must not leak into
+        # the freshly prepared volume decision.
+        assert retried["stage"] == "volume_plan"
+        assert retried["status"] == "awaiting_choice"
+        assert retried["decision"]["status"] == "awaiting_choice"
+
+    def test_langgraph_era_session_is_adopted_from_decision_rows(self, client, project):
+        session = _advance_to_chapter_action(client, project)
+        session = _choose(client, project, session)  # generate chapter 1
+        assert session["stage"] == "draft_choice"
+        decision_id = session["decision"]["decision_id"]
+
+        # A session started before the migration has no agent_checkpoints row.
+        conn = _open_conn(project)
+        try:
+            conn.execute(
+                "DELETE FROM agent_checkpoints WHERE session_id=?", (session["session_id"],)
+            )
+            conn.commit()
+        finally:
+            conn.close()
+
+        recovered = client.get(f"/v1/{project}/agent/{session['session_id']}").json()
+        assert recovered["stage"] == "draft_choice"
+        assert recovered["status"] == "awaiting_choice"
+        assert recovered["decision"]["decision_id"] == decision_id
+        assert recovered["state"]["current_chapter"] == 1
+        assert recovered["state"]["last_run_id"] == session["state"]["last_run_id"]
+        assert any(
+            item["session_id"] == session["session_id"]
+            for item in client.get(f"/v1/{project}/agent/sessions").json()
+        )
+
+        winner = next(
+            index
+            for index, option in enumerate(recovered["decision"]["options"])
+            if option["impact"].get("is_current_winner")
+        )
+        resumed = _choose(client, project, recovered, winner)
+        assert resumed["stage"] == "post_chapter"
+        assert _checkpoint(project, session["session_id"])["next_node"] == "choose"
+
+        # A rerolled (superseded) post-chapter decision is not a second chapter.
+        rerolled = _choose(client, project, resumed, action="reroll")
+        assert rerolled["stage"] == "post_chapter"
+        conn = _open_conn(project)
+        try:
+            conn.execute(
+                "DELETE FROM agent_checkpoints WHERE session_id=?", (session["session_id"],)
+            )
+            conn.commit()
+        finally:
+            conn.close()
+        adopted = client.get(f"/v1/{project}/agent/{session['session_id']}").json()
+        assert adopted["decision"]["decision_id"] == rerolled["decision"]["decision_id"]
+        assert adopted["state"]["chapters_generated"] == 1
+
+        # An ended session stays finished even if a decision was left open.
+        conn = _open_conn(project)
+        try:
+            conn.execute(
+                "UPDATE sessions SET ended_at=datetime('now') WHERE id=?", (session["session_id"],)
+            )
+            conn.execute(
+                "DELETE FROM agent_checkpoints WHERE session_id=?", (session["session_id"],)
+            )
+            conn.commit()
+        finally:
+            conn.close()
+        ended = client.get(f"/v1/{project}/agent/{session['session_id']}").json()
+        assert ended["status"] == "finished"
+        assert ended["decision"] is None
+        assert ended["state"]["chapters_generated"] == 1
+
+    def test_planning_horizon_is_clamped_to_model_capability(self, client, project):
+        session = _start(client, project, planning_horizon=25)
+        # FakeProvider does not report long_output → the 10-chapter guard holds.
+        assert session["state"]["planning_horizon"] == 10
+
+        too_long = client.post(
+            f"/v1/{project}/agent/start",
+            json={"interaction_mode": "guided", "planning_horizon": 31},
+        )
+        assert too_long.status_code == 422
+
+
+def _drain_background(session_id, timeout=15.0):
+    """Block until the session's background thread is done (cleanup path)."""
+    import time
+
+    import novelforge.app.agent_runtime as runtime_mod
+
+    deadline = time.monotonic() + timeout
+    while runtime_mod.is_running_in_background(session_id) and time.monotonic() < deadline:
+        time.sleep(0.05)
+
+
+def _keep_plan(monkeypatch):
+    """Treat every drafted chapter as on plan.
+
+    FakeProvider drafts echo future-plan keywords, which trips the hard reveal
+    guard and pauses autonomous mode after chapter 1.
+    """
+    import novelforge.planning.alignment as alignment_mod
+    import novelforge.planning.scoring as scoring_mod
+
+    monkeypatch.setattr(scoring_mod, "recommend_plan_action", lambda *a, **k: "keep")
+    monkeypatch.setattr(alignment_mod, "recommend_plan_action", lambda *a, **k: "keep")
+
+
+def _poll_background(client, project_id, session_id, timeout=15.0):
+    """Poll the session like the web panel until its background run is over."""
+    import time
+
+    deadline = time.monotonic() + timeout
+    while True:
+        response = client.get(f"/v1/{project_id}/agent/{session_id}")
+        assert response.status_code == 200, response.text
+        body = response.json()
+        if not body["running_in_background"]:
+            return body
+        assert time.monotonic() < deadline, f"background run still at {body['stage']}"
+        time.sleep(0.05)
+
+
+class TestAgentBackgroundRun:
+    def test_background_autonomous_run_writes_requested_chapters(
+        self,
+        client,
+        project,
+        monkeypatch,
+    ):
+        import novelforge.planning.alignment as alignment_mod
+        import novelforge.planning.scoring as scoring_mod
+
+        # FakeProvider drafts echo future-plan keywords, which trips the hard
+        # reveal guard and pauses autonomous mode after chapter 1.  Treat every
+        # chapter as on plan so the run reaches its chapter limit.
+        monkeypatch.setattr(scoring_mod, "recommend_plan_action", lambda *a, **k: "keep")
+        monkeypatch.setattr(alignment_mod, "recommend_plan_action", lambda *a, **k: "keep")
+
+        started = _start(
+            client,
+            project,
+            interaction_mode="autonomous",
+            background=True,
+            auto_chapters=2,
+        )
+        session_id = started["session_id"]
+        try:
+            assert started["status"] == "running"
+            assert started["running_in_background"] is True
+            assert started["decision"] is None
+        finally:
+            # Wait for the thread before polling: the project interpreter's
+            # SQLite (3.51.1) can deadlock when two threads open and close the
+            # same WAL database at once, which would hang rather than fail.
+            _drain_background(session_id)
+
+        done = _poll_background(client, project, session_id)
+        assert done["status"] == "finished"
+        assert done["error"] is None
+        assert done["state"]["chapters_generated"] == 2
+
+        conn = _open_conn(project)
+        try:
+            drafted = [
+                row["chapter"]
+                for row in conn.execute(
+                    "SELECT DISTINCT chapter FROM draft_index ORDER BY chapter"
+                ).fetchall()
+            ]
+            turn = conn.execute(
+                "SELECT status, finished_at FROM turns WHERE session_id=? AND intent='agent_start'",
+                (session_id,),
+            ).fetchone()
+            ended = conn.execute(
+                "SELECT ended_at FROM sessions WHERE id=?", (session_id,)
+            ).fetchone()["ended_at"]
+        finally:
+            conn.close()
+        assert drafted == [1, 2]
+        assert turn["status"] == "done" and turn["finished_at"] is not None
+        assert ended is not None
+
+    def test_choice_is_rejected_while_background_run_is_active(
+        self,
+        client,
+        project,
+        monkeypatch,
+    ):
+        import threading
+
+        import novelforge.app.agent_runtime as runtime_mod
+
+        entered, release = threading.Event(), threading.Event()
+        original = runtime_mod.generate_story_options
+
+        def blocking_story_options(*args, **kwargs):
+            entered.set()
+            release.wait(15)
+            return original(*args, **kwargs)
+
+        monkeypatch.setattr(runtime_mod, "generate_story_options", blocking_story_options)
+        started = _start(client, project, interaction_mode="autonomous", background=True)
+        session_id = started["session_id"]
+        try:
+            assert entered.wait(15)
+            polled = client.get(f"/v1/{project}/agent/{session_id}").json()
+            assert polled["status"] == "running"
+            assert polled["running_in_background"] is True
+            listed = next(
+                item
+                for item in client.get(f"/v1/{project}/agent/sessions").json()
+                if item["session_id"] == session_id
+            )
+            assert listed["running_in_background"] is True
+
+            conflict = client.post(
+                f"/v1/{project}/agent/{session_id}/choose",
+                json={"action": "auto"},
+            )
+            assert conflict.status_code == 409
+            assert "会话正在后台推进" in conflict.text
+
+            conn = _open_conn(project)
+            try:
+                intents = [
+                    row["intent"]
+                    for row in conn.execute(
+                        "SELECT intent FROM turns WHERE session_id=? ORDER BY seq",
+                        (session_id,),
+                    ).fetchall()
+                ]
+            finally:
+                conn.close()
+            # The rejected choice left no audit turn behind.
+            assert intents == ["agent_start"]
+        finally:
+            release.set()
+            _drain_background(session_id)
+
+        done = _poll_background(client, project, session_id)
+        assert done["status"] == "finished"
+        assert done["state"]["chapters_generated"] == 1
+
+    def test_background_failure_surfaces_error_and_can_be_resumed(
+        self,
+        client,
+        project,
+        monkeypatch,
+    ):
+        import novelforge.app.agent_runtime as runtime_mod
+
+        original = runtime_mod.generate_story_options
+
+        def fail_story_options(*args, **kwargs):
+            raise RuntimeError("synthetic background failure")
+
+        monkeypatch.setattr(runtime_mod, "generate_story_options", fail_story_options)
+        started = _start(client, project, interaction_mode="autonomous", background=True)
+        session_id = started["session_id"]
+        try:
+            assert started["status"] == "running"
+            assert started["running_in_background"] is True
+        finally:
+            _drain_background(session_id)
+
+        failed = _poll_background(client, project, session_id)
+        assert failed["running_in_background"] is False
+        assert failed["status"] == "running"
+        assert "RuntimeError: synthetic background failure" in failed["error"]
+        assert failed["state"]["last_error"] is None
+        assert _checkpoint(project, session_id)["next_node"] == "prepare"
+
+        conn = _open_conn(project)
+        try:
+            turn = conn.execute(
+                "SELECT status, result_json FROM turns WHERE session_id=? AND intent='agent_start'",
+                (session_id,),
+            ).fetchone()
+        finally:
+            conn.close()
+        assert turn["status"] == "error"
+        assert "synthetic background failure" in turn["result_json"]
+
+        # The checkpoint still points at the failed node, so the panel's
+        # "continue" action retries it (in the background again) and the
+        # stale error clears.
+        monkeypatch.setattr(runtime_mod, "generate_story_options", original)
+        resumed = client.post(
+            f"/v1/{project}/agent/{session_id}/choose",
+            json={"action": "auto"},
+        )
+        try:
+            assert resumed.status_code == 200, resumed.text
+            body = resumed.json()
+            assert body["status"] == "running"
+            assert body["running_in_background"] is True
+            assert body["error"] is None
+        finally:
+            _drain_background(session_id)
+        done = _poll_background(client, project, session_id)
+        assert done["status"] == "finished"
+        assert done["error"] is None
+        assert done["state"]["chapters_generated"] == 1
+
+    def test_background_error_at_chapter_action_is_retried_not_finished(
+        self,
+        client,
+        project,
+        monkeypatch,
+    ):
+        import json
+        import sqlite3
+
+        import novelforge.app.agent_runtime as runtime_mod
+
+        _keep_plan(monkeypatch)
+        original = runtime_mod.create_decision
+        failed = []
+
+        def flaky_create_decision(conn, *args, **kwargs):
+            if kwargs.get("stage") == "chapter_action" and not failed:
+                failed.append(True)
+                raise sqlite3.OperationalError("database is locked")
+            return original(conn, *args, **kwargs)
+
+        monkeypatch.setattr(runtime_mod, "create_decision", flaky_create_decision)
+        session_id = _start(
+            client,
+            project,
+            interaction_mode="autonomous",
+            background=True,
+            auto_chapters=2,
+        )["session_id"]
+        _drain_background(session_id)
+        stalled = _poll_background(client, project, session_id)
+        assert stalled["stage"] == "chapter_action"
+        assert "OperationalError: database is locked" in stalled["error"]
+        # An escaped exception is not a failed chapter: last_error would make
+        # the autonomous retry take the safe "finish" exit with 0 chapters.
+        assert stalled["state"]["last_error"] is None
+
+        resumed = client.post(
+            f"/v1/{project}/agent/{session_id}/choose",
+            json={"action": "auto"},
+        )
+        try:
+            assert resumed.status_code == 200, resumed.text
+            assert resumed.json()["running_in_background"] is True
+        finally:
+            _drain_background(session_id)
+        done = _poll_background(client, project, session_id)
+        assert done["status"] == "finished"
+        assert done["error"] is None
+        assert done["state"]["chapters_generated"] == 2
+
+        conn = _open_conn(project)
+        try:
+            actions = [
+                json.loads(row["payload_json"])["action"]
+                for row in conn.execute(
+                    "SELECT o.payload_json FROM decision_sets d JOIN decision_options o"
+                    " ON o.id=d.selected_option_id"
+                    " WHERE d.session_id=? AND d.stage='chapter_action'",
+                    (session_id,),
+                ).fetchall()
+            ]
+        finally:
+            conn.close()
+        assert actions == ["generate_chapter", "generate_chapter"]
+
+    def test_failed_chapter_keeps_its_reason_on_the_safe_finish(
+        self,
+        client,
+        project,
+        monkeypatch,
+    ):
+        import json
+
+        import novelforge.app.agent_runtime as runtime_mod
+
+        _keep_plan(monkeypatch)
+        original = runtime_mod._run_agent_chapter
+        calls = []
+
+        def flaky_chapter(state, conn):
+            calls.append(state.get("current_chapter"))
+            if len(calls) == 2:
+                raise RuntimeError("synthetic chapter failure")
+            return original(state, conn)
+
+        monkeypatch.setattr(runtime_mod, "_run_agent_chapter", flaky_chapter)
+        session_id = _start(
+            client,
+            project,
+            interaction_mode="autonomous",
+            background=True,
+            auto_chapters=3,
+        )["session_id"]
+        _drain_background(session_id)
+        done = _poll_background(client, project, session_id)
+        # Two of three chapters short, and the session says why.
+        assert done["status"] == "finished"
+        assert done["state"]["chapters_generated"] == 1
+        assert "RuntimeError: synthetic chapter failure" in done["error"]
+
+        conn = _open_conn(project)
+        try:
+            turn = conn.execute(
+                "SELECT status, result_json FROM turns WHERE session_id=? AND intent='agent_start'",
+                (session_id,),
+            ).fetchone()
+        finally:
+            conn.close()
+        assert turn["status"] == "done"
+        assert "synthetic chapter failure" in json.loads(turn["result_json"])["error"]
+
+    def test_background_session_resumes_in_background_after_safety_pause(
+        self,
+        client,
+        project,
+        monkeypatch,
+    ):
+        import threading
+
+        import novelforge.app.agent_runtime as runtime_mod
+
+        session_id = _start(
+            client,
+            project,
+            interaction_mode="autonomous",
+            background=True,
+            auto_chapters=2,
+        )["session_id"]
+        _drain_background(session_id)
+        paused = _poll_background(client, project, session_id)
+        # FakeProvider trips the hard-reveal guard after chapter 1.
+        assert paused["status"] == "awaiting_choice"
+        assert paused["stage"] == "post_chapter"
+        assert paused["state"]["chapters_generated"] == 1
+
+        _keep_plan(monkeypatch)
+        entered, release = threading.Event(), threading.Event()
+        threads = []
+        original = runtime_mod._run_agent_chapter
+
+        def blocking_chapter(state, conn):
+            threads.append(threading.current_thread().name)
+            entered.set()
+            release.wait(15)
+            return original(state, conn)
+
+        monkeypatch.setattr(runtime_mod, "_run_agent_chapter", blocking_chapter)
+        keep_going = next(
+            option
+            for option in paused["decision"]["options"]
+            if option["payload"]["action"] == "continue"
+        )
+        url = f"/v1/{project}/agent/{session_id}/choose"
+        response = client.post(url, json={"action": "select", "option_id": keep_going["id"]})
+        try:
+            assert response.status_code == 200, response.text
+            body = response.json()
+            assert body["status"] == "running"
+            assert body["running_in_background"] is True
+            assert body["decision"] is None
+            assert entered.wait(15)
+            again = client.post(url, json={"action": "auto"})
+            assert again.status_code == 409
+            assert "会话正在后台推进" in again.text
+        finally:
+            release.set()
+            _drain_background(session_id)
+
+        done = _poll_background(client, project, session_id)
+        assert done["status"] == "finished"
+        assert done["error"] is None
+        assert done["state"]["chapters_generated"] == 2
+        # Chapter 2 ran on the session's daemon thread, not the request's.
+        assert threads == [f"agent-{session_id}"]
+        conn = _open_conn(project)
+        try:
+            choice_turns = [
+                row["status"]
+                for row in conn.execute(
+                    "SELECT status FROM turns WHERE session_id=? AND intent='agent_choice'",
+                    (session_id,),
+                ).fetchall()
+            ]
+        finally:
+            conn.close()
+        assert choice_turns == ["done"]
+
+    def test_run_cut_off_by_a_restart_is_reported_and_resumable(
+        self,
+        client,
+        project,
+        monkeypatch,
+    ):
+        import json
+        import threading
+
+        import novelforge.app.agent_runtime as runtime_mod
+
+        entered, release = threading.Event(), threading.Event()
+        original = runtime_mod.generate_story_options
+
+        def blocking_story_options(*args, **kwargs):
+            entered.set()
+            release.wait(15)
+            return original(*args, **kwargs)
+
+        monkeypatch.setattr(runtime_mod, "generate_story_options", blocking_story_options)
+        session_id = _start(
+            client,
+            project,
+            interaction_mode="autonomous",
+            background=True,
+            auto_chapters=2,
+        )["session_id"]
+        try:
+            assert entered.wait(15)
+            marker = json.loads(_checkpoint(project, session_id)["state_json"])
+            assert marker["background"] is True
+            assert marker["background_active"] is True
+        finally:
+            release.set()
+            _drain_background(session_id)
+        paused = _poll_background(client, project, session_id)
+        assert paused["status"] == "awaiting_choice"
+        assert paused["error"] is None
+        assert (
+            json.loads(_checkpoint(project, session_id)["state_json"])["background_active"] is False
+        )
+
+        # A restart killed the daemon thread while it owned the run: the
+        # checkpoint still carries the marker, but nothing here runs it.
+        conn = _open_conn(project)
+        try:
+            conn.execute(
+                "UPDATE agent_checkpoints SET state_json="
+                "json_set(state_json, '$.background_active', json('true'))"
+                " WHERE session_id=?",
+                (session_id,),
+            )
+            conn.commit()
+        finally:
+            conn.close()
+        interrupted = client.get(f"/v1/{project}/agent/{session_id}").json()
+        assert interrupted["running_in_background"] is False
+        assert interrupted["status"] == "awaiting_choice"
+        assert interrupted["error"] == "后台运行被中断（服务重启），可点继续推进"
+        listed = next(
+            item
+            for item in client.get(f"/v1/{project}/agent/sessions").json()
+            if item["session_id"] == session_id
+        )
+        assert listed["error"] == interrupted["error"]
+
+        resumed = client.post(
+            f"/v1/{project}/agent/{session_id}/choose",
+            json={"action": "auto"},
+        )
+        try:
+            assert resumed.status_code == 200, resumed.text
+            assert resumed.json()["running_in_background"] is True
+        finally:
+            _drain_background(session_id)
+        done = _poll_background(client, project, session_id)
+        assert done["status"] == "finished"
+        assert done["error"] is None
+
+
+class TestAgentProjectMutex:
+    def test_one_driver_per_project(self, client, project, monkeypatch):
+        import threading
+
+        import novelforge.app.agent_runtime as runtime_mod
+
+        guided = _start(client, project)  # a paused session of the same project
+        entered, release = threading.Event(), threading.Event()
+        original = runtime_mod.generate_story_options
+
+        def blocking_story_options(*args, **kwargs):
+            entered.set()
+            release.wait(15)
+            return original(*args, **kwargs)
+
+        monkeypatch.setattr(runtime_mod, "generate_story_options", blocking_story_options)
+        assert not runtime_mod.project_has_active_run(project)
+        started = _start(client, project, interaction_mode="autonomous", background=True)
+        session_id = started["session_id"]
+        try:
+            assert entered.wait(15)
+            assert runtime_mod.project_has_active_run(project)
+            url = f"/v1/{project}/agent/start"
+            for payload in (
+                {"interaction_mode": "autonomous", "background": True},
+                {"interaction_mode": "guided"},
+            ):
+                conflict = client.post(url, json=payload)
+                assert conflict.status_code == 409, conflict.text
+                assert "本作品已有创作助手在推进" in conflict.text
+            other = client.post(
+                f"/v1/{project}/agent/{guided['session_id']}/choose",
+                json={"action": "select", "option_id": guided["decision"]["options"][0]["id"]},
+            )
+            assert other.status_code == 409
+            assert "本作品已有创作助手在推进" in other.text
+
+            conn = _open_conn(project)
+            try:
+                sessions = conn.execute("SELECT COUNT(*) FROM sessions").fetchone()[0]
+                guided_turns = conn.execute(
+                    "SELECT COUNT(*) FROM turns WHERE session_id=?",
+                    (guided["session_id"],),
+                ).fetchone()[0]
+            finally:
+                conn.close()
+            # Rejected starts and choices left no rows behind.
+            assert sessions == 2
+            assert guided_turns == 1
+        finally:
+            release.set()
+            _drain_background(session_id)
+
+        assert not runtime_mod.project_has_active_run(project)
+        assert _poll_background(client, project, session_id)["status"] == "finished"
+        assert _choose(client, project, guided)["status"] == "awaiting_choice"
+
+    def test_synchronous_start_also_holds_the_project(self, client, project, monkeypatch):
+        import threading
+
+        import novelforge.app.agent_runtime as runtime_mod
+        from novelforge.app.deps import get_registry
+
+        entered, release = threading.Event(), threading.Event()
+        original = runtime_mod.generate_story_options
+
+        def blocking_story_options(*args, **kwargs):
+            entered.set()
+            release.wait(15)
+            return original(*args, **kwargs)
+
+        monkeypatch.setattr(runtime_mod, "generate_story_options", blocking_story_options)
+        result = {}
+
+        def run():
+            result["session"] = runtime_mod.AgentRuntime(get_registry()).start(
+                project,
+                interaction_mode="guided",
+                actor="agent:test",
+                governance_mode="human_gate",
+                hints=None,
+                planning_horizon=5,
+                auto_chapters=1,
+            )
+
+        worker = threading.Thread(target=run)
+        worker.start()
+        try:
+            assert entered.wait(15)
+            conflict = client.post(
+                f"/v1/{project}/agent/start",
+                json={"interaction_mode": "guided"},
+            )
+            assert conflict.status_code == 409
+        finally:
+            release.set()
+            worker.join(30)
+        assert result["session"]["status"] == "awaiting_choice"
+        assert not runtime_mod.project_has_active_run(project)
+        assert _start(client, project)["status"] == "awaiting_choice"
+
 
 class TestAgentAuditFailures:
     def test_start_failure_closes_turn_as_error(self, client, project, monkeypatch):
@@ -731,6 +1500,8 @@ class TestAgentAuditFailures:
             json={"interaction_mode": "guided"},
         )
         assert response.status_code == 500
+        # The failed start released the project for the next attempt.
+        assert not runtime_mod.project_has_active_run(project)
 
         conn = _open_conn(project)
         try:
@@ -759,7 +1530,7 @@ class TestMigrationV17:
 
         conn = init_db(tmp_path / "agent-v16.db")
         try:
-            assert SCHEMA_VERSION == "25"
+            assert SCHEMA_VERSION == "26"
             for table in (
                 "story_plans",
                 "story_arcs",
@@ -837,47 +1608,34 @@ class TestMigrationV17:
 
 
 class TestAgentSessionListingPerformance:
-    def test_list_sessions_summary_and_full_share_graph_and_connections(
-        self, client, project, monkeypatch
-    ):
+    def test_list_sessions_summary_and_full_share_connections(self, client, project, monkeypatch):
         import novelforge.app.agent_runtime as rt_mod
         import novelforge.app.deps as deps_mod
 
-        # Create 4 sessions so N > 1 exposes any per-session compile/story_map regression
+        # Create 4 sessions so N > 1 exposes any per-session connection/story_map regression
         created = [_start(client, project) for _ in range(4)]
         session_ids = {s["session_id"] for s in created}
 
         counts: dict[str, int] = {}
-        orig_build = rt_mod.build_agent_graph
         orig_story_map = rt_mod.story_map
         orig_load_decision = rt_mod.load_decision
         orig_open_conn = deps_mod.ProjectRegistry.open_conn
-        orig_from_conn = rt_mod.SqliteSaver.from_conn_string
+        orig_store_load = rt_mod.AgentCheckpointStore.load
 
         def reset_counts():
             counts.clear()
             counts.update(
                 {
-                    "build_graph": 0,
-                    "get_state": 0,
+                    "store_load": 0,
                     "story_map": 0,
                     "load_decision": 0,
                     "open_conn": 0,
-                    "saver_conn": 0,
                 }
             )
 
-        def wrap_build(*args, **kwargs):
-            counts["build_graph"] += 1
-            graph = orig_build(*args, **kwargs)
-            orig_get_state = graph.get_state
-
-            def wrap_get_state(*g_args, **g_kwargs):
-                counts["get_state"] += 1
-                return orig_get_state(*g_args, **g_kwargs)
-
-            graph.get_state = wrap_get_state
-            return graph
+        def wrap_store_load(self, *args, **kwargs):
+            counts["store_load"] += 1
+            return orig_store_load(self, *args, **kwargs)
 
         def wrap_story_map(*args, **kwargs):
             counts["story_map"] += 1
@@ -891,15 +1649,10 @@ class TestAgentSessionListingPerformance:
             counts["open_conn"] += 1
             return orig_open_conn(self, *args, **kwargs)
 
-        def wrap_from_conn(*args, **kwargs):
-            counts["saver_conn"] += 1
-            return orig_from_conn(*args, **kwargs)
-
-        monkeypatch.setattr(rt_mod, "build_agent_graph", wrap_build)
+        monkeypatch.setattr(rt_mod.AgentCheckpointStore, "load", wrap_store_load)
         monkeypatch.setattr(rt_mod, "story_map", wrap_story_map)
         monkeypatch.setattr(rt_mod, "load_decision", wrap_load_decision)
         monkeypatch.setattr(deps_mod.ProjectRegistry, "open_conn", wrap_open_conn)
-        monkeypatch.setattr(rt_mod.SqliteSaver, "from_conn_string", wrap_from_conn)
 
         # 1) Summary mode
         reset_counts()
@@ -917,17 +1670,17 @@ class TestAgentSessionListingPerformance:
                 "status",
                 "state",
                 "error",
+                "running_in_background",
             }
             assert "story_map" not in item
             assert "decision" not in item
             assert "last_decision" not in item
             assert "current_chapter" in item["state"]
 
-        assert counts["build_graph"] == 1
-        assert counts["get_state"] == 4
+        assert counts["store_load"] == 0
         assert counts["story_map"] == 0
         assert counts["load_decision"] == 0
-        assert counts["open_conn"] + counts["saver_conn"] <= 2
+        assert counts["open_conn"] == 1
 
         # 2) Full mode (default without query param)
         reset_counts()
@@ -941,18 +1694,16 @@ class TestAgentSessionListingPerformance:
             assert "last_decision" in item
             assert item["decision"] is not None
 
-        assert counts["build_graph"] == 1
-        assert counts["get_state"] == 4
+        assert counts["store_load"] == 0
         assert counts["story_map"] == 1
-        assert counts["open_conn"] + counts["saver_conn"] <= 2
+        assert counts["open_conn"] == 1
 
-        # 3) Single-session get() calls get_state only once
+        # 3) Single-session get() reads checkpoint and story_map once
         reset_counts()
         one_id = created[0]["session_id"]
         one_resp = client.get(f"/v1/{project}/agent/{one_id}")
         assert one_resp.status_code == 200, one_resp.text
-        assert counts["build_graph"] == 1
-        assert counts["get_state"] == 1
+        assert counts["store_load"] == 1
         assert counts["story_map"] == 1
 
     def test_list_sessions_updates_ended_at_only_when_null_with_single_commit(

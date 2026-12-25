@@ -12,14 +12,14 @@ from __future__ import annotations
 
 import re
 import sqlite3
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from typing import Any
 
 from ..ids import new_id
 from ..text_metrics import iter_words, language_matches
 from ..writing_profiles import normalize_explicit_writing_profile, resolve_writing_profile
 from .embedding import Embedder
-from .vector_store import SceneVectorStore
+from .vector_store import SceneVectorStore, scene_content_hash
 
 # 仅由分隔符/空白构成的整行 → 场景分隔（***、———、※、=== 等）
 _SEP_LINE_RE = re.compile(r"^[\s\*\-—─=~·•※◆◇＊#＝]+$")
@@ -40,6 +40,7 @@ _L2_SCENE_SYSTEM_EN = (
 )
 
 _TIER_MAP = {"fast": "FAST", "mid": "MID", "strong": "STRONG"}
+_EMBED_BATCH_SIZE = 64
 
 
 # ── 确定性切分 ────────────────────────────────────────────────────────────────
@@ -134,14 +135,19 @@ def aggregate_chapter_scenes(
     language = str(profile.get("content_language") or "zh-CN")
     scenes = split_scenes(draft_text, max_scenes=max_scenes)
 
+    savepoint_open = False
     try:
-        conn.execute("SAVEPOINT l2_chapter")
-        store = SceneVectorStore(conn, embedder) if embedder is not None else None
+        # Phase 1: 单次只读查询加载本章已有场景，不持有 SQLite 写锁。
+        existing_rows = conn.execute(
+            "SELECT id, scene_seq, scene_text, summary FROM l2_scenes WHERE chapter=?",
+            (chapter,),
+        ).fetchall()
+        existing_by_seq = {row["scene_seq"]: row for row in existing_rows}
+
+        # Phase 2: 在写事务外完成全部场景摘要（LLM）与分批向量计算（embedding）。
+        prepared: list[tuple[int, str, str, bool]] = []
         for seq, scene_text in enumerate(scenes):
-            existing = conn.execute(
-                "SELECT id, scene_text, summary FROM l2_scenes WHERE chapter=? AND scene_seq=?",
-                (chapter, seq),
-            ).fetchone()
+            existing = existing_by_seq.get(seq)
             if summarize and gateway is not None:
                 summary = _summarize(
                     gateway,
@@ -164,9 +170,22 @@ def aggregate_chapter_scenes(
                 or existing["scene_text"] != scene_text
                 or (existing["summary"] or "") != (summary or "")
             )
+            prepared.append((seq, scene_text, summary, content_changed))
+
+        embedded_vectors: list[tuple[str, Sequence[float]]] | None = None
+        if embedder is not None and prepared:
+            embed_texts = [summary or scene_text for _, scene_text, summary, _ in prepared]
+            embedded_vectors = _embed_scene_texts(embedder, embed_texts)
+
+        # Phase 3: 打开短写事务一次性落库场景、向量、尾部清理与状态更新。
+        conn.execute("SAVEPOINT l2_chapter")
+        savepoint_open = True
+        precomputed_vectors: list[tuple[str, int, str, Sequence[float]]] = []
+        for idx, (seq, scene_text, summary, content_changed) in enumerate(prepared):
             scene_id = _upsert_scene(conn, chapter, seq, scene_text, summary)
-            if store is not None and scene_id:
-                store.upsert(scene_id, chapter, summary or scene_text)
+            if embedded_vectors is not None and scene_id:
+                content_hash, vec = embedded_vectors[idx]
+                precomputed_vectors.append((scene_id, chapter, content_hash, vec))
             elif scene_id and invalidate_vectors and content_changed:
                 # 正文/摘要已变化但本轮未建向量，旧向量必须失效。
                 conn.execute("DELETE FROM scene_vec WHERE scene_id=?", (scene_id,))
@@ -183,6 +202,9 @@ def aggregate_chapter_scenes(
                     " embedding_version=NULL, indexed_at=NULL WHERE id=?",
                     (scene_id,),
                 )
+
+        if embedder is not None and precomputed_vectors:
+            SceneVectorStore(conn, embedder).upsert_precomputed_batch(precomputed_vectors)
 
         # 修订稿可能比旧稿场景更少；清掉尾部陈旧场景及其向量。
         stale = conn.execute(
@@ -205,14 +227,16 @@ def aggregate_chapter_scenes(
         except sqlite3.Error:
             pass
         conn.execute("RELEASE SAVEPOINT l2_chapter")
+        savepoint_open = False
         conn.commit()
         return len(scenes)
     except Exception:
-        try:
-            conn.execute("ROLLBACK TO SAVEPOINT l2_chapter")
-            conn.execute("RELEASE SAVEPOINT l2_chapter")
-        except sqlite3.Error:
-            conn.rollback()
+        if savepoint_open:
+            try:
+                conn.execute("ROLLBACK TO SAVEPOINT l2_chapter")
+                conn.execute("RELEASE SAVEPOINT l2_chapter")
+            except sqlite3.Error:
+                conn.rollback()
         try:
             conn.execute(
                 "UPDATE draft_index SET l2_status='failed'"
@@ -224,6 +248,28 @@ def aggregate_chapter_scenes(
         except sqlite3.Error:
             conn.rollback()
         raise
+
+
+def _embed_scene_texts(
+    embedder: Embedder,
+    texts: Sequence[str],
+    *,
+    batch_size: int = _EMBED_BATCH_SIZE,
+) -> list[tuple[str, Sequence[float]]]:
+    """在写事务外分批计算场景向量，并在开写锁前校验向量数量与维度。"""
+    if not texts:
+        return []
+    embedded: list[tuple[str, Sequence[float]]] = []
+    for start in range(0, len(texts), batch_size):
+        chunk = list(texts[start : start + batch_size])
+        vecs = embedder.embed(chunk)
+        if len(vecs) != len(chunk):
+            raise ValueError(f"embedding 返回数量不匹配：期望 {len(chunk)}，实际 {len(vecs)}")
+        for text, vec in zip(chunk, vecs):
+            if len(vec) <= 0:
+                raise ValueError("embedding 返回空向量")
+            embedded.append((scene_content_hash(text), vec))
+    return embedded
 
 
 def _summarize(

@@ -1,3 +1,4 @@
+import type { JSX } from 'react';
 import type { PlanningWindowCandidate } from '../../api/types';
 
 export interface PlanCandidateCardProps {

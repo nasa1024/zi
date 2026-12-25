@@ -218,12 +218,13 @@ class VolumePlanSkill:
         # ≤10 章沿用 8192（旧行为）；长输出模型的大窗口按每章约 1K token 线性放大
         n_chapters = plan_to - plan_from + 1
         max_out = 8192 if n_chapters <= 10 else n_chapters * 1024
+        llm = ctx.require_llm()
         try:
-            caps = ctx.llm._provider.capabilities(ctx.llm.model_for(ModelTier.STRONG))
+            caps = llm._provider.capabilities(llm.model_for(ModelTier.STRONG))
             max_out = min(max_out, caps.max_tokens_out)
         except AttributeError:
             pass
-        validated = ctx.llm.generate_validated(
+        validated = llm.generate_validated(
             ModelTier.STRONG,
             [Message(role="user", content=user_msg)],
             parse=lambda text: _parse_plans_validated(
@@ -296,8 +297,11 @@ def _parse_plans(
     for p in parsed:
         if not isinstance(p, dict):
             continue
+        raw_ch = p.get("chapter")
+        if raw_ch is None:
+            continue
         try:
-            ch = int(p.get("chapter"))
+            ch = int(raw_ch)
         except (TypeError, ValueError):
             continue
         if not (plan_from <= ch <= plan_to):

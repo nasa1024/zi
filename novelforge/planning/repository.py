@@ -88,9 +88,9 @@ def create_decision(
     context: dict[str, Any] | None = None,
     recommended_index: int = 0,
 ) -> dict[str, Any]:
-    # LangGraph may replay a node after process failure. Reuse the already
-    # committed pending decision for the same graph scope instead of creating
-    # a second set of options.
+    # The agent state machine replays prepare/apply when a process dies before
+    # its checkpoint commits. Reuse the already committed pending decision for
+    # the same scope instead of creating a second set of options.
     existing = conn.execute(
         "SELECT id FROM decision_sets WHERE session_id=? AND stage=? AND scope_type=?"
         " AND IFNULL(scope_id, '')=IFNULL(?, '') AND status='awaiting_choice'"

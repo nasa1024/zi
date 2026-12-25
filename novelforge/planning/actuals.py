@@ -70,7 +70,43 @@ def _strings(value: Any) -> list[str]:
     return result
 
 
-def _terms(text: str) -> set[str]:
+_PLACEHOLDER_RE = re.compile(
+    r"【(?:人物|地点|势力|功法|物品|专名)[A-Z]+】"
+    r"|\[(?:Character|Place|Faction|Ability|Item|Term)\s+[A-Z]+\]",
+    re.IGNORECASE,
+)
+_ZH_META_RE = re.compile(
+    r"按新故事改写参考第\d+章的结构功能[：:]?|参考第\d+章|第\d+章末?|第\d+步"
+    r"|核心盟友|核心冲突|结构功能|短期目标|长期路线|行动动力|信息差"
+    r"|主角|盟友|核心|对手|反派|本章|上章|下章|章末|开篇|本卷|当前卷|当前"
+    r"|围绕|通过|完成|推进|建立|展现|侧面|进一步|至少|一项|一个|一次|必须"
+)
+_ZH_PARTICLES_RE = re.compile(
+    r"[的了在与和并或将把被让向从以及而后前中内外上下里之其此这那着过得地]+"
+)
+_EN_META_STOPWORDS = frozenset(
+    {
+        "the",
+        "and",
+        "for",
+        "with",
+        "from",
+        "into",
+        "that",
+        "this",
+        "while",
+        "chapter",
+        "protagonist",
+        "complete",
+        "step",
+        "advance",
+        "create",
+        "deliver",
+    }
+)
+
+
+def _raw_terms(text: str) -> set[str]:
     terms: set[str] = set()
     for token in _WORD_RE.findall((text or "").lower()):
         if re.fullmatch(r"[\u3400-\u9fff]+", token):
@@ -80,6 +116,23 @@ def _terms(text: str) -> set[str]:
         else:
             terms.add(token)
     return {term for term in terms if term}
+
+
+def _terms(text: str) -> set[str]:
+    cleaned = _ZH_META_RE.sub(" ", _PLACEHOLDER_RE.sub(" ", text or ""))
+    terms: set[str] = set()
+    for token in _WORD_RE.findall(cleaned.lower()):
+        if re.fullmatch(r"[\u3400-\u9fff]+", token):
+            for chunk in _ZH_PARTICLES_RE.split(token):
+                if not chunk:
+                    continue
+                if 2 <= len(chunk) <= 3:
+                    terms.add(chunk)
+                terms.update(chunk[i : i + 2] for i in range(max(0, len(chunk) - 1)))
+        elif token not in _EN_META_STOPWORDS:
+            terms.add(token)
+    filtered = {term for term in terms if term}
+    return filtered if len(filtered) >= 2 else _raw_terms(text)
 
 
 def text_match_score(target: str, evidence_text: str) -> float:
@@ -92,7 +145,7 @@ def text_match_score(target: str, evidence_text: str) -> float:
     wanted = _terms(target)
     if not wanted:
         return 0.0
-    present = _terms(evidence_text)
+    present = _raw_terms(evidence_text) | _terms(evidence_text)
     return min(1.0, len(wanted & present) / len(wanted))
 
 
@@ -116,7 +169,7 @@ def find_evidence_span(
     label: str | None = None,
     threshold: float = 0.34,
 ) -> EvidenceSpan | None:
-    """Find the strongest sentence-level evidence for a plan target."""
+    """Find the strongest sentence-level or scene-window evidence for a plan target."""
     target = str(target or "").strip()
     if not target or not text:
         return None
@@ -128,19 +181,48 @@ def find_evidence_span(
             text=text[exact : exact + len(target)],
             label=label,
         )
+    rows = _sentences(text)
     best: tuple[float, int, int, str] | None = None
-    for start, end, sentence in _sentences(text):
+    for start, end, sentence in rows:
         score = text_match_score(target, sentence)
         if best is None or score > best[0]:
             best = (score, start, end, sentence)
-    if best is None or best[0] < threshold:
-        return None
-    return EvidenceSpan(
-        start_char=best[1],
-        end_char=best[2],
-        text=best[3],
-        label=label,
-    )
+    if best is not None and best[0] >= threshold:
+        return EvidenceSpan(
+            start_char=best[1],
+            end_char=best[2],
+            text=best[3],
+            label=label,
+        )
+    # Long multi-clause outline targets (goals/beats) often span a 2-3 sentence
+    # scene window or distribute clauses across the chapter.
+    if len(rows) >= 2 and len(_terms(target)) >= 4:
+        best_win: tuple[float, int, int, str] | None = None
+        for i in range(len(rows)):
+            w_start = rows[i][0]
+            for j in range(i + 1, min(len(rows), i + 3)):
+                w_end = rows[j][1]
+                if w_end - w_start > 360:
+                    break
+                w_text = text[w_start:w_end]
+                score = text_match_score(target, w_text)
+                if best_win is None or score > best_win[0]:
+                    best_win = (score, w_start, w_end, w_text)
+        if best_win is not None and best_win[0] >= threshold:
+            return EvidenceSpan(
+                start_char=best_win[1],
+                end_char=best_win[2],
+                text=best_win[3],
+                label=label,
+            )
+        if best is not None and best[0] >= 0.18 and text_match_score(target, text) >= threshold:
+            return EvidenceSpan(
+                start_char=best[1],
+                end_char=best[2],
+                text=best[3],
+                label=label,
+            )
+    return None
 
 
 def _dedupe_spans(spans: Iterable[EvidenceSpan]) -> list[EvidenceSpan]:
@@ -158,7 +240,8 @@ def _proposal_state_change(
     proposal: dict[str, Any],
     draft_text: str,
 ) -> StateChange | None:
-    new = proposal.get("new") if isinstance(proposal.get("new"), dict) else {}
+    raw_new = proposal.get("new")
+    new = raw_new if isinstance(raw_new, dict) else {}
     subject = str(new.get("subject") or proposal.get("entity") or "").strip()
     field = str(
         new.get("predicate") or new.get("facet") or proposal.get("fact_type") or "state"
@@ -251,7 +334,8 @@ def extract_chapter_actuals(
         )
 
     for proposal in proposals:
-        new = proposal.get("new") if isinstance(proposal.get("new"), dict) else {}
+        raw_new = proposal.get("new")
+        new = raw_new if isinstance(raw_new, dict) else {}
         subject = str(new.get("subject") or proposal.get("entity") or "").strip()
         predicate = str(new.get("predicate") or proposal.get("fact_type") or "发生变化").strip()
         after = new.get("object", new.get("value", new.get("statement")))
@@ -380,7 +464,8 @@ def extract_chapter_actuals(
     for proposal in proposals:
         if proposal.get("fact_type") != "knowledge":
             continue
-        new = proposal.get("new") if isinstance(proposal.get("new"), dict) else {}
+        raw_new = proposal.get("new")
+        new = raw_new if isinstance(raw_new, dict) else {}
         information = str(
             new.get("object") or new.get("statement") or new.get("detail") or ""
         ).strip()

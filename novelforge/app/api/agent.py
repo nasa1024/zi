@@ -37,7 +37,11 @@ def start_agent(
             hints=(sanitize_user_text(req.hints, max_length=2000) if req.hints else None),
             planning_horizon=req.planning_horizon,
             auto_chapters=req.auto_chapters,
+            background=req.background,
         )
+    except DecisionConflictError as exc:
+        # 同一作品已有会话在推进：两个驱动会交替改写规划、重复起草同一章
+        raise HTTPException(409, str(exc)) from exc
     except Exception as exc:
         raise HTTPException(500, f"Agent 启动失败: {exc}") from exc
 

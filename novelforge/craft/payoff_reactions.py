@@ -74,6 +74,12 @@ _ZH_CUES: tuple[tuple[str, str], ...] = (
         "fear",
     ),
     (r"浑身(?:发抖|颤抖|一颤|发颤)|惊恐|恐惧|畏惧", "fear"),
+    # 实测成稿里常见的写法：血色褪尽、脸色褪得一干二净、瘫坐、颤抖着/哆嗦着。
+    (
+        r"血色(?:全无|尽失|尽褪|褪尽|褪去)|(?:脸色|面色|脸上)[^，。！？\n]{0,10}褪(?:得|去|尽)",
+        "fear",
+    ),
+    (r"瘫(?:坐|倒|软)(?!在地)|颤抖着|哆嗦着|发着抖", "fear"),
     (r"(?:咽|吞)了(?:一)?口唾沫", "fear"),
     # 服 / 跪 / 改口。"跪"须带结果（排除"跪坐"等姿态描写）；拱手/抱拳/躬身/行礼是
     # 日常礼节，只有接认输/赔罪/求饶等才算服软。
@@ -86,6 +92,17 @@ _ZH_CUES: tuple[tuple[str, str], ...] = (
     (r"噤声|噤若寒蝉|鸦雀无声|一片死寂|死一般的(?:寂静|安静)|寂静无声", "silence"),
     (r"说不出话|哑口无言|无言以对|屏住(?:了)?呼吸", "silence"),
     (r"哑然|语塞|失语|半晌无言|(?:沉默|默然)(?:了|下来|不语)|一片寂静|落针可闻", "silence"),
+    # 动作停顿 / 收声：不靠套式身体反应的写法（"茶盏悬停在了半空""把话咽了回去"）。
+    # 去 AI 腔后的成稿常这样写反应，词表不认会误报"爽点无反应"并把补反应带进下一章。
+    (
+        r"(?:悬停|悬|停|僵|顿|凝)(?:住)?(?:在)?(?:了)?半空|(?:手|笔|筷子|脚步|动作)(?:猛地|蓦地|骤然)?一顿",
+        "shock",
+    ),
+    (
+        r"(?:把|将)(?:剩下的|后半句|到嘴边的|那句)?话(?:又)?(?:咽|吞)了回去|闭上了嘴|住了口"
+        r"|(?:再也)?没(?:有)?人(?:敢)?(?:再)?(?:吭声|出声|作声|开口)|收(?:起|住)了?(?:脸上的)?(?:笑容|笑意)",
+        "silence",
+    ),
     # 悔 / 恨
     (r"后悔|悔不当初|懊悔|悔恨|悔青", "regret"),
     (r"咬牙|咬紧(?:了)?牙关|牙关紧咬|(?:攥|握)紧(?:了)?(?:拳头|双拳)|怨毒|恨恨|不甘", "resentment"),
@@ -164,6 +181,16 @@ _EN_CUES: tuple[tuple[str, str], ...] = (
         "silence",
     ),
     (r"a murmur (?:ran|spread|rippled)", "silence"),
+    # Behavioural reactions without stock body language (de-AI'd prose writes them this way).
+    (
+        r"(?:hand|cup|glass|mug|fork|spoon|pen)\s+(?:stopped|paused|hung|halted)\s+(?:in mid-?air|halfway|midway)",
+        "shock",
+    ),
+    (
+        r"(?:nobody|no one)\s+(?:spoke|laughed|moved|answered|said a word)|stopped talking"
+        r"|closed (?:his|her|their) mouth|words? died (?:on|in) (?:his|her|their) (?:lips|throat)",
+        "silence",
+    ),
     (
         r"regret(?:ted|ting|s)?|took back (?:his|her|their) words|changed (?:his|her|their) tune"
         r"|retracted",
@@ -561,9 +588,9 @@ def _attribute(
         pools = [[m for m in sentence_mentions if m.end <= cue.start]]
         pools += [mentions for _, mentions in history]
         for pool in pools:
-            others = _non_protagonist(pool)
-            if others:
-                return others[-1:], 0.6, clause
+            non_protagonists = _non_protagonist(pool)
+            if non_protagonists:
+                return non_protagonists[-1:], 0.6, clause
         return [], 0.0, clause
 
     # D. 承前省略主语："王长老看着林凡，脸色大变"。
@@ -1158,6 +1185,49 @@ def _committed_text(conn: Any, chapter: int) -> str | None:
         return None
 
 
+def _character_index(conn: Any) -> list[tuple[str, str, list[str]]]:
+    """All characters as (entity_id, canonical name, [aliases]); two queries, stable order."""
+    index: dict[str, tuple[str, list[str]]] = {}
+    for row in _query(
+        conn,
+        "SELECT id, canonical_name FROM entities WHERE entity_type='character'"
+        " ORDER BY canonical_name, id",
+    ):
+        name = _clean_name(row[1])
+        if _usable_name(name):
+            index[str(row[0])] = (name, [])
+    for row in _query(
+        conn,
+        "SELECT a.entity_id, a.alias FROM entity_aliases a"
+        " JOIN entities e ON e.id=a.entity_id WHERE e.entity_type='character'"
+        " ORDER BY a.entity_id, a.alias",
+    ):
+        entry = index.get(str(row[0]))
+        alias = _clean_name(row[1])
+        if entry and _usable_name(alias) and alias != entry[0] and alias not in entry[1]:
+            entry[1].append(alias)
+    return [(entity_id, name, extra) for entity_id, (name, extra) in index.items()]
+
+
+def _entity_roster(
+    index: Sequence[tuple[str, str, list[str]]],
+    protagonist: Protagonist,
+    text: str,
+) -> tuple[list[str], dict[str, list[str]]]:
+    """Named characters (name + aliases) that appear in ``text``, minus the protagonist."""
+    names: list[str] = []
+    aliases: dict[str, list[str]] = {}
+    for entity_id, name, extra in index:
+        if entity_id == protagonist.entity_id or name in protagonist.names:
+            continue
+        if not any(_find_name(text, n) >= 0 for n in (name, *extra)):
+            continue
+        names.append(name)
+        if extra:
+            aliases[name] = extra
+    return names, aliases
+
+
 @dataclass(frozen=True)
 class _Obligation:
     chapter: int
@@ -1184,7 +1254,10 @@ def _pending_payoffs(
     witnesses in any chapter q with p < q < ``chapter`` settles it; evidence for q
     is its stored actuals **plus the detector re-run on q's committed L0 text with
     p's witnesses** — a plain (non-payoff) chapter stores no reactions of its own,
-    so its actuals alone could never settle the obligation.
+    so its actuals alone could never settle the obligation.  When the contract
+    names no witnesses, the detector runs with the named characters (name +
+    aliases, protagonist excluded) that appear in that chapter's text instead,
+    so a named character's reaction counts as well as crowd words.
     ``protagonist``/``language`` are only called when such a chapter p exists.
     """
     if conn is None or window <= 0 or chapter <= 1:
@@ -1192,6 +1265,14 @@ def _pending_payoffs(
     first = max(1, chapter - window)
     stored = {q: _stored_reactions(conn, q) for q in range(first, chapter)}
     texts: dict[int, str | None] = {}
+
+    index = _once(lambda: _character_index(conn))
+    rosters: dict[int, tuple[list[str], dict[str, list[str]]]] = {}
+
+    def _roster(q: int, text: str, hero: Protagonist) -> tuple[list[str], dict[str, list[str]]]:
+        if q not in rosters:
+            rosters[q] = _entity_roster(index(), hero, text)
+        return rosters[q]
 
     def seen(
         q: int,
@@ -1208,15 +1289,18 @@ def _pending_payoffs(
         text = texts[q]
         if not text or not text.strip():
             return False
+        # 契约没点名在场者：本章出场的具名实体（名字与别名）也算反应者，
+        # 不能只认「众人」之类群像词——否则老秦血色全无也被判成没有余波。
+        names, extra = (witnesses, aliases) if witnesses else _roster(q, text, hero)
         return accept(
             [
                 r.reactor
                 for r in detect_reactions(
                     text,
-                    witnesses,
+                    names,
                     language=language() or None,
                     protagonist_names=hero.names,
-                    aliases=aliases,
+                    aliases=extra,
                 )
             ]
         )
@@ -1289,7 +1373,7 @@ def _names(names: Sequence[str], en: bool, *, sep: str | None = None) -> str:
 def _beat_ref(beats: Sequence[PayoffBeat], en: bool) -> str:
     parts = []
     for beat in beats[:2]:
-        summary = beat.summary[:40]
+        summary = _clip_summary(beat.summary, 40)
         if en:
             parts.append(f"beat {beat.seq} “{summary}”" if summary else f"beat {beat.seq}")
         else:
@@ -1385,7 +1469,7 @@ def _crowd_only_issue(
         )
         fix = (
             f"给{_names(missing, en)}至少一处具体反应（表情、动作、改口或态度变化），"
-            "让“看对方怎么输”落到具体人物身上"
+            "让反应落到具体人物身上"
         )
     return _issue(detail, fix, "craft.payoff_crowd_only", span)
 
@@ -1393,7 +1477,7 @@ def _crowd_only_issue(
 def _deferred_issue(obligation: _Obligation, chapter: int, *, en: bool) -> dict[str, Any]:
     p = obligation.chapter
     witnesses = obligation.witnesses
-    summary = obligation.summary[:40]
+    summary = _clip_summary(obligation.summary, 40)
     if en:
         lead = "The previous chapter's payoff" if p == chapter - 1 else f"Chapter {p}'s payoff"
         payoff = f"chapter {p}'s payoff “{summary}”" if summary else f"chapter {p}'s payoff"
@@ -1472,13 +1556,20 @@ def craft_checks(ctx: Any) -> list[dict]:
             crowd = [r for r in reactions if is_crowd_reactor(r.reactor)]
             issues.append(_crowd_only_issue(witnesses, crowd, en=en))
 
+    roster: list[tuple[list[str], dict[str, list[str]]]] = []
     for item in pending:
+        names: list[str] | tuple[str, ...] = item.witnesses
+        extra = item.alias_map()
+        if not names:  # 与 _pending_payoffs 同口径：本章出场的具名角色也算反应者
+            if not roster:
+                roster.append(_entity_roster(_character_index(conn), protagonist, draft_text))
+            names, extra = roster[0]
         found = detect_reactions(
             draft_text,
-            item.witnesses,
+            names,
             language=language,
             protagonist_names=protagonist.names,
-            aliases=item.alias_map(),
+            aliases=extra,
         )
         if not _reacted((r.reactor for r in found), item.witnesses):
             issues.append(_deferred_issue(item, chapter, en=en))
@@ -1675,12 +1766,45 @@ def _info_gap_line(gap: Mapping[str, Any], en: bool) -> str:
     return f"- 信息差机会：{who} 还不知道「{secret}」（主角已知）——可安排当众揭晓/打脸"
 
 
+def _clip_summary(text: str, limit: int) -> str:
+    """Cut at a clause/word boundary and mark it with an ellipsis (never mid-word)."""
+    text = " ".join(str(text or "").split())
+    if len(text) <= limit:
+        return text
+    cut = text[:limit]
+    # 优先断在分句标点；其次断在空格（英文词界）；都没有再硬截，但不劈开拉丁词。
+    clause = max(cut.rfind(ch) for ch in "，。；！？,;.!?、")
+    if clause >= limit // 2:
+        return cut[:clause].rstrip() + "…"
+    space = cut.rfind(" ")
+    if space >= limit // 2:
+        return cut[:space].rstrip(" ,;:") + "…"
+    while (
+        cut
+        and cut[-1].isascii()
+        and cut[-1].isalnum()
+        and text[len(cut)].isascii()
+        and text[len(cut)].isalnum()
+    ):
+        cut = cut[:-1]
+    if not cut.strip():  # 前 limit 个字符同属一个拉丁词：词界回退后什么都不剩，硬截
+        return text[:limit] + "…"
+    return cut.rstrip() + "…"
+
+
 def _payoff_brief_lines(beats: Sequence[PayoffBeat], en: bool) -> list[str]:
     lines: list[str] = []
     for beat in beats[:3]:
-        summary = beat.summary[:60]
+        summary = _clip_summary(beat.summary, 60)
+        solo = not beat.witnesses and not beat.audience  # 独处/私下爽点：不要求旁观者
         if en:
             ref = f"Beat {beat.seq} “{summary}”" if summary else f"Beat {beat.seq}"
+            if solo:
+                lines.append(
+                    f"- {ref} is a payoff: show the protagonist's action, then let the gain "
+                    "show through its consequences — no onlookers are needed."
+                )
+                continue
             who = (
                 f"the witnesses {_names(beat.witnesses, en)}"
                 if beat.witnesses
@@ -1694,6 +1818,11 @@ def _payoff_brief_lines(beats: Sequence[PayoffBeat], en: bool) -> list[str]:
             )
         else:
             ref = f"第{beat.seq}拍「{summary}」" if summary else f"第{beat.seq}拍"
+            if solo:
+                lines.append(
+                    f"- {ref}是爽点：先写主角的动作，再让这次收获通过后果体现，无需安排旁观者。"
+                )
+                continue
             who = (
                 f"在场者 {_names(beat.witnesses, en)}"
                 if beat.witnesses
@@ -1709,18 +1838,32 @@ def _payoff_brief_lines(beats: Sequence[PayoffBeat], en: bool) -> list[str]:
 def _pending_lines(pending: Sequence[_Obligation], en: bool) -> list[str]:
     lines: list[str] = []
     for item in pending:
+        summary = _clip_summary(item.summary, 40)
         if en:
-            whom = f" (witnesses: {_names(item.witnesses, en)})" if item.witnesses else ""
-            lines.append(
-                f"- Chapter {item.chapter}'s payoff{whom} never showed a visible reaction: open "
-                "this chapter with the aftermath and show how they react."
-            )
+            if item.witnesses:
+                lines.append(
+                    f"- Chapter {item.chapter}'s payoff (witnesses: "
+                    f"{_names(item.witnesses, en)}) never showed a visible reaction: open "
+                    "this chapter with the aftermath and show how they react."
+                )
+            else:
+                payoff = f"payoff “{summary}”" if summary else "payoff"
+                lines.append(
+                    f"- Chapter {item.chapter}'s {payoff} never showed a visible reaction: open "
+                    "this chapter with the aftermath and show how those present react."
+                )
         else:
-            whom = f"（在场者 {_names(item.witnesses, en)}）" if item.witnesses else ""
-            lines.append(
-                f"- 第{item.chapter}章的爽点{whom}还没有写出可见反应：本章开头先补一段余波，"
-                "写出他们的反应与态度变化。"
-            )
+            if item.witnesses:
+                lines.append(
+                    f"- 第{item.chapter}章的爽点（在场者 {_names(item.witnesses, en)}）"
+                    "还没有写出可见反应：本章开头先补一段余波，写出他们的反应与态度变化。"
+                )
+            else:
+                payoff = f"爽点「{summary}」" if summary else "爽点"
+                lines.append(
+                    f"- 第{item.chapter}章的{payoff}还没有写出可见反应：本章开头先补一段余波，"
+                    "写出在场者的反应与态度变化。"
+                )
     return lines
 
 
@@ -1758,13 +1901,21 @@ def draft_brief(conn: Any, chapter: int, workspace: Any, *, language: str, cfg: 
     blocks: list[str] = []
     payoff_lines = _payoff_brief_lines(beats, en) + _pending_lines(pending, en)
     if payoff_lines:
+        # 所有拍都是独处拍、又没有欠下的余波：标题不提"在场者反应"，免得与逐拍行矛盾
+        solo_only = not pending and all(not b.witnesses and not b.audience for b in beats[:3])
         if en:
-            header = "## Payoff in three steps (action → witness reaction → why the gain matters)"
-            general = "- The thrill is watching the other side lose, not only the win."
+            header = (
+                "## Payoff beats (action → why the gain matters)"
+                if solo_only
+                else "## Payoff in three steps (action → witness reaction → why the gain matters)"
+            )
         else:
-            header = "## 爽点三段式（动作→在场者反应→收获重要性展示）"
-            general = "- “看对方怎么输”才是快感来源：别只写主角赢。"
-        blocks.append("\n".join([header, general, *payoff_lines]))
+            header = (
+                "## 爽点（动作→收获重要性展示）"
+                if solo_only
+                else "## 爽点三段式（动作→在场者反应→收获重要性展示）"
+            )
+        blocks.append("\n".join([header, *payoff_lines]))
     if gaps:
         header = (
             "## Information gaps (for a public reveal or comeuppance)"

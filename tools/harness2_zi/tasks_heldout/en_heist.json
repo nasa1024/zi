@@ -1,0 +1,287 @@
+{
+  "task_id": "en_heist",
+  "domain": "en",
+  "title": "The Glass Ledger",
+  "writing": {
+    "content_language": "en-US",
+    "target_market": "global_english",
+    "publication_format": "web_serial",
+    "writing_profile_id": "en_mystery_thriller_v1",
+    "primary_genre": "thriller",
+    "story_tags": [
+      "heist",
+      "locksmith",
+      "corporate crime"
+    ],
+    "writing_profile_overrides": {
+      "chapter_word_range": [
+        1400,
+        2200
+      ]
+    }
+  },
+  "target_length": {
+    "unit": "words",
+    "value": 1800
+  },
+  "setting": {
+    "premise": "A disgraced insurance investigator turned locksmith is hired to open a dead man's safe and finds a page from a ledger that could bring down the auction house that ended her career.",
+    "world_setting": "Port Calder is a wealthy river city where Meridian Auction House launders reputations as well as art; its vault opens only during a short window each night when lots are rotated.",
+    "protagonist": "Dana Reyes, thirty-four, a locksmith who used to investigate insurance fraud; patient, observant, sardonic, and still angry about the case that cost her her license.",
+    "main_conflict": "Dana wants proof that Meridian buried her old case, while the auction house's owner offers her everything back if she steals for him instead.",
+    "opening_hook": "The safe Dana is paid to open belongs to a man who died the night before, and someone has already tried to open it with the wrong tools.",
+    "target_audience": "Thriller readers",
+    "tone": "Tight, procedural, morally gray"
+  },
+  "entities": [
+    {
+      "name": "Dana Reyes",
+      "type": "character",
+      "aliases": [
+        "Dana"
+      ]
+    },
+    {
+      "name": "Victor Strand",
+      "type": "character",
+      "aliases": [
+        "Strand"
+      ]
+    },
+    {
+      "name": "Priya Nandakumar",
+      "type": "character",
+      "aliases": [
+        "Priya"
+      ]
+    },
+    {
+      "name": "Benny Okafor",
+      "type": "character",
+      "aliases": [
+        "Benny"
+      ]
+    },
+    {
+      "name": "Meridian Auction House",
+      "type": "faction"
+    },
+    {
+      "name": "Glass Ledger",
+      "type": "item"
+    },
+    {
+      "name": "Rotation Window",
+      "type": "concept"
+    }
+  ],
+  "facts": [
+    {
+      "op": "add",
+      "fact_type": "world_rule",
+      "entity": "Rotation Window",
+      "new": {
+        "subject": "Meridian vault",
+        "predicate": "procedure",
+        "object": "The vault opens only during a nine-minute window at 2 a.m. while auction lots are rotated, with two guards and a logged badge swipe"
+      },
+      "valid_from_chapter": 0,
+      "risk_tier": "low"
+    },
+    {
+      "op": "add",
+      "fact_type": "character_trait",
+      "entity": "Dana Reyes",
+      "new": {
+        "subject": "Dana Reyes",
+        "predicate": "skill",
+        "object": "Reads tool marks on a lock the way other people read handwriting"
+      },
+      "valid_from_chapter": 0,
+      "risk_tier": "low"
+    },
+    {
+      "op": "add",
+      "fact_type": "relationship",
+      "entity": "Priya Nandakumar",
+      "new": {
+        "subject": "Priya Nandakumar",
+        "predicate": "relationship with Dana",
+        "object": "A forensic accountant and Dana's former colleague, the only person who believed her when the case collapsed"
+      },
+      "valid_from_chapter": 0,
+      "risk_tier": "low"
+    },
+    {
+      "op": "add",
+      "fact_type": "relationship",
+      "entity": "Benny Okafor",
+      "new": {
+        "subject": "Benny Okafor",
+        "predicate": "relationship with Dana",
+        "object": "Dana's partner on the Meridian case five years ago, who left the firm for the city police and has not spoken to her since"
+      },
+      "valid_from_chapter": 0,
+      "risk_tier": "low"
+    },
+    {
+      "op": "add",
+      "fact_type": "character_trait",
+      "entity": "Victor Strand",
+      "new": {
+        "subject": "Victor Strand",
+        "predicate": "role and manner",
+        "object": "Owner of Meridian Auction House; generous in public, never raises his voice, always pays in favors"
+      },
+      "valid_from_chapter": 0,
+      "risk_tier": "low"
+    },
+    {
+      "op": "add",
+      "fact_type": "knowledge",
+      "entity": "Dana Reyes",
+      "new": {
+        "subject": "Dana Reyes",
+        "predicate": "past case",
+        "object": "Five years ago her fraud investigation into Meridian was shut down overnight and her license was revoked"
+      },
+      "valid_from_chapter": 0,
+      "risk_tier": "low"
+    }
+  ],
+  "contracts": [
+    {
+      "chapter": 1,
+      "title": "Wrong Tools",
+      "goal": "Dana is hired to open a jammed safe that belongs to a man who died the night before; she reads the tool marks, proves to the attending officer, her old partner Benny Okafor, that the scene was staged, and pockets a page torn from the Glass Ledger.",
+      "must_advance": [
+        "Dana proves the break-in was staged and finds the ledger page"
+      ],
+      "must_include_entities": [
+        "Dana Reyes",
+        "Benny Okafor",
+        "Glass Ledger"
+      ],
+      "must_not_reveal": [
+        "The dead man was Dana's informant five years ago",
+        "Victor Strand wants the ledger destroyed, not stolen"
+      ],
+      "must_not_resolve": [
+        "Who killed the safe's owner"
+      ],
+      "success_criteria": [
+        "Dana's reasoning from the tool marks is shown step by step",
+        "Benny's shift from dismissal to attention is earned on the page",
+        "The chapter ends on an offer that tempts and threatens Dana"
+      ],
+      "hook_text": "A black sedan idled at the curb, and Victor Strand rolled down the window: he could give her license back, if she broke into his own auction house.",
+      "target_emotion": "Vindication followed by menace",
+      "opening_hook_type": "suspense",
+      "hook_type": "new_threat",
+      "expectation_score": 4,
+      "polarity": "+",
+      "turning_point": "revelation",
+      "beats": [
+        {
+          "seq": 1,
+          "beat_type": "setup",
+          "summary": "Dana arrived at a riverside apartment to open a jammed safe and learned its owner had died there the night before",
+          "value_axis": "Routine to unease"
+        },
+        {
+          "seq": 2,
+          "beat_type": "turn",
+          "summary": "Fresh scratches around the dial showed someone had already tried to force the safe with the wrong tools",
+          "value_axis": "Accident to crime",
+          "constraint_level": "hard"
+        },
+        {
+          "seq": 3,
+          "beat_type": "payoff_beat",
+          "summary": "Dana showed Benny that the pry marks on the window were made from inside, and slipped a torn ledger page into her sleeve",
+          "value_axis": "Ignored to believed",
+          "witnesses": [
+            "Benny Okafor"
+          ],
+          "constraint_level": "hard"
+        },
+        {
+          "seq": 4,
+          "beat_type": "hook",
+          "summary": "Victor Strand offered her license back in exchange for a break-in",
+          "value_axis": "New threat"
+        }
+      ]
+    },
+    {
+      "chapter": 2,
+      "title": "Nine Minutes",
+      "goal": "Dana and Priya case Meridian during an auction preview; Dana talks her way onto the maintenance floor and times the rotation window with Priya watching the lots, and an old partner recognizes her.",
+      "must_advance": [
+        "Dana confirms how long the vault stays open and how it is guarded"
+      ],
+      "must_include_entities": [
+        "Dana Reyes",
+        "Priya Nandakumar",
+        "Victor Strand",
+        "Meridian Auction House"
+      ],
+      "must_not_reveal": [
+        "The dead man was Dana's informant five years ago",
+        "Victor Strand wants the ledger destroyed, not stolen"
+      ],
+      "must_not_resolve": [
+        "Who killed the safe's owner"
+      ],
+      "success_criteria": [
+        "The casing of the building shows concrete security details the reader can track",
+        "Dana and Priya's partnership is shown through dialogue that changes the plan",
+        "At least two people react visibly to Dana being inside Meridian"
+      ],
+      "hook_text": "Benny, moonlighting in a Meridian security blazer, met her eyes across the loading dock and, without a word, pressed the vault rotation schedule into her hand.",
+      "target_emotion": "Prickly tension with a spark",
+      "opening_hook_type": "dialogue",
+      "hook_type": "reversal",
+      "expectation_score": 4,
+      "polarity": "±",
+      "turning_point": "action",
+      "beats": [
+        {
+          "seq": 1,
+          "beat_type": "setup",
+          "summary": "Priya agreed to help only if Dana promised the ledger would go to a prosecutor, not to Strand",
+          "value_axis": "Distrust to deal"
+        },
+        {
+          "seq": 2,
+          "beat_type": "tension_point",
+          "summary": "At the preview Strand greeted Dana by name in front of the guests",
+          "value_axis": "Hidden to watched"
+        },
+        {
+          "seq": 3,
+          "beat_type": "payoff_beat",
+          "summary": "Dana bluffed onto the maintenance floor and timed the lot rotation to the second while Priya tracked the guards from the gallery",
+          "value_axis": "Guess to plan",
+          "witnesses": [
+            "Priya Nandakumar",
+            "Victor Strand"
+          ],
+          "constraint_level": "hard"
+        },
+        {
+          "seq": 4,
+          "beat_type": "aftermath",
+          "summary": "Strand raised his glass to Dana from the balcony as if he had seen everything",
+          "value_axis": "Unease"
+        },
+        {
+          "seq": 5,
+          "beat_type": "hook",
+          "summary": "Her old partner Benny handed her the rotation schedule",
+          "value_axis": "Reversal"
+        }
+      ]
+    }
+  ]
+}

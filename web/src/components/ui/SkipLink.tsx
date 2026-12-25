@@ -1,4 +1,4 @@
-import type { MouseEvent } from 'react';
+import type { JSX, MouseEvent } from 'react';
 
 export interface SkipLinkProps {
   targetId?: string;

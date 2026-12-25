@@ -39,6 +39,20 @@ _CONTRACT = SkillContract(
     description="按完整计划契约与 beat sheet 起草章节正文",
 )
 
+# 起草的行文倾向只给英文。中文起草提示词加行文规则会把网文爽点一起写淡（A/B aitone-v1~v3：
+# 爽点专项评委 3:9 输给去 AI 味前），中文 AI 腔只靠 craft/ai_tone.py 检测后局部修订。
+# 改写自 Sepia 与 blader/humanizer 的写法规则，见 craft/THIRD_PARTY_NOTICES.md；单章与连写共用。
+PROSE_RULES_EN = """\
+Prose:
+- Name a feeling plainly or show it through what the character does next. Save embodied sensations (a tight chest, a caught breath, cold sweat) for one or two peaks in the chapter.
+- Leave out stock gestures and phrases that do no work: a smile tugging at someone's lips, eyes glinting, a voice barely above a whisper, a shiver down the spine. Cut them rather than swapping in another gesture.
+- State things directly instead of "not X, but Y" or "It wasn't X. It was Y." Keep a contrast only when the negated half corrects something a character actually believes.
+- Do not have the narrator name what a scene just showed ("The message was clear." "Something had shifted.") or state the lesson. End scenes on action, dialogue or an open question.
+- Prefer the concrete thing to wrapper phrases such as "a mix of pride and fear" or "a sense of dread".
+- Ground the setting in what characters move through and handle. Weather can just be weather; go easy on smells. Plain "said" is fine.
+- These are tendencies, not a banned-word list: one occurrence is fine, and the fix for a cliché is a specific detail or a cut, never a synonym.
+"""
+
 _SYSTEM = """\
 你是 NovelForge 的创作助手，负责起草中文网文章节。
 
@@ -53,7 +67,8 @@ _SYSTEM = """\
 只输出以上代码块，不要其他说明。
 """
 
-_SYSTEM_EN = """\
+_SYSTEM_EN = (
+    """\
 You are zi's fiction drafting assistant. Write one complete English-language
 chapter that follows the locked world state, chapter contract, beat sheet, and
 writing profile.
@@ -67,7 +82,10 @@ Stay in the configured point of view and tense. Use English dialogue
 punctuation and paragraphing. Do not add commentary or proposals; state-change
 extraction runs only after a final candidate is selected. Do not imitate a
 named author or copy wording from a style reference.
+
 """
+    + PROSE_RULES_EN
+)
 
 
 class ChapterDraftSkill:
@@ -79,7 +97,7 @@ class ChapterDraftSkill:
         chapter_goal: str = ctx.workspace.get("chapter_goal", "")
         target_chars: int = ctx.extra.get("draft_target_chars", 3000)
         profile = ctx.workspace.get("writing_profile") or get_project_writing_profile(
-            ctx.conn,
+            ctx.require_conn(),
             chapter=ctx.target_chapter,
         )
         language = str(profile.get("content_language") or "zh-CN")
@@ -116,7 +134,7 @@ class ChapterDraftSkill:
             )
             if p
         ) or ("(No recalled context)" if is_english else "(无召回上下文)")
-        beats_str = _fmt_beats(beats)
+        beats_str = _fmt_beats(beats, is_english)
 
         # Prompt 顺序固定为：稳定世界 → 当前状态 → 计划契约 → 文风 →
         # 本章任务/Beat Sheet。同章多候选间字节一致，前缀缓存不受影响。
@@ -127,6 +145,13 @@ class ChapterDraftSkill:
         # v22：特性扩展动态提示（承诺提醒/转机要求/信息差机会），紧跟契约之后。
         craft_brief = ctx.workspace.get("craft_brief", "")
         if is_english:
+            continuity_note = (
+                "Continuity requirement: Open directly from the scene, time, and unresolved tension at "
+                "the end of the previous chapter, then transition smoothly into Beat 1. "
+                "Never jump abruptly into a disconnected scene or repeat Chapter 1's opening hook.\n"
+                if ctx.target_chapter > 1
+                else ""
+            )
             user_msg = (
                 f"{context_block}\n\n"
                 + (f"{contract_block}\n\n" if contract_block else "")
@@ -136,10 +161,17 @@ class ChapterDraftSkill:
                 + f"Chapter {ctx.target_chapter}\n"
                 + f"Target length: {target_range[0]}-{target_range[1]} words "
                 f"(aim for about {target_words})\n"
-                + f"Chapter goal: {chapter_goal or 'Advance the story according to the profile.'}\n\n"
-                + f"## Beat Sheet\n{beats_str}"
+                + f"Chapter goal: {chapter_goal or 'Advance the story according to the profile.'}\n"
+                + continuity_note
+                + f"\n## Beat Sheet\n{beats_str}"
             )
         else:
+            continuity_note = (
+                "衔接要求：开篇须直接承接上一章末尾的现场、时间与未解悬念，平滑过渡并展开第 1 个 Beat；"
+                "严禁跳过过渡直接切入脱节场景，也严禁重演第 1 章的开篇冲突。\n"
+                if ctx.target_chapter > 1
+                else ""
+            )
             user_msg = (
                 f"{context_block}\n\n"
                 + (f"{contract_block}\n\n" if contract_block else "")
@@ -148,15 +180,17 @@ class ChapterDraftSkill:
                 + f"## 本章任务\n"
                 f"第 {ctx.target_chapter} 章\n"
                 f"目标字数：约 {target_chars} 字\n"
-                f"章节目标：{chapter_goal or '按情节发展'}\n\n"
+                f"章节目标：{chapter_goal or '按情节发展'}\n"
+                f"{continuity_note}\n"
                 f"## Beat Sheet\n{beats_str}"
             )
 
         from ..control_plane.llm.provider import CacheHint, Message
 
         # 根据 provider 能力动态选 max_tokens：取模型上限的一半（留余量），最少 8192
-        model_id = ctx.llm.model_for(ModelTier.STRONG)
-        caps = ctx.llm._provider.capabilities(model_id)
+        llm = ctx.require_llm()
+        model_id = llm.model_for(ModelTier.STRONG)
+        caps = llm._provider.capabilities(model_id)
         if is_english:
             # A safe upper bound derived from the requested word range.  English
             # prose usually needs fewer than two output tokens per word, with a
@@ -188,7 +222,7 @@ class ChapterDraftSkill:
                     return None
             return d, p, text
 
-        result = ctx.llm.generate_validated(
+        result = llm.generate_validated(
             ModelTier.STRONG,
             [Message(role="user", content=user_msg)],
             parse=_parse_draft,
@@ -245,9 +279,9 @@ class ChapterDraftSkill:
         )
 
 
-def _fmt_beats(beats: list[dict]) -> str:
+def _fmt_beats(beats: list[dict], english: bool = False) -> str:
     if not beats:
-        return "(无 beats)"
+        return "(no beats)" if english else "(无 beats)"
     lines = []
     for i, b in enumerate(beats, 1):
         bt = b.get("beat_type", "?")
@@ -264,15 +298,83 @@ def _fmt_beats(beats: list[dict]) -> str:
     return "\n".join(lines)
 
 
+_FENCE_LINE_RE = re.compile(r"^[ \t]*```[\w-]*[ \t]*$")
+# 中文章节标题行：第N章 + 短标题（须有空白/标点分隔，避免误删"第三章的事……"这类正文首句）
+_CHAPTER_TITLE_RE = re.compile(
+    r"^(?:#{1,6}[ \t]*)?第[ \t]*[0-9零〇一二两三四五六七八九十百千]+[ \t]*[章回]"
+    r"(?:[ \t]*$|(?:[ \t\u3000]+|[ \t\u3000]*[:：、.．\-—·][ \t\u3000]*)"
+    r"[^\n。！？!?，,；;、…“”\"]{1,30}[ \t]*$)"
+)
+
+
+# ```draft 围栏：标签后必须换行（或文本结束），避免 ```drafting / ```draft_v2 被当成 draft 围栏
+_DRAFT_CLOSED_RE = re.compile(r"```draft[ \t]*\r?\n(.*?)\s*```", re.DOTALL)
+_DRAFT_OPEN_RE = re.compile(r"```draft[ \t]*(?:\r?\n|$)(.*)", re.DOTALL)
+
+
+def strip_code_fences(text: str) -> str:
+    """去掉模型输出里孤立的代码围栏行：首行 ``` 加可选标签、末尾单独的 ```。
+
+    只处理首尾：正文中间成对的围栏不动；首行不是围栏时，仅在围栏行总数为奇数
+    （末尾那条无配对）时才删末尾围栏。
+    """
+    lines = text.strip().split("\n")
+    opened = bool(lines) and bool(_FENCE_LINE_RE.match(lines[0]))
+    if opened:
+        lines = lines[1:]
+    if lines and lines[-1].strip() == "```":
+        fences = sum(1 for ln in lines if _FENCE_LINE_RE.match(ln))
+        if opened or fences % 2 == 1:
+            lines = lines[:-1]
+    return "\n".join(lines).strip()
+
+
+def clean_rewrite_output(text: str, english: bool = False) -> str:
+    """润色/修订整章重写的输出清洗：优先取 ```draft 块（闭合或未闭合）；否则剥首行
+    围栏，并在首行是围栏时截到第一条单独的 ``` 行（丢掉其后的说明）。
+    中文再剥离"第N章 标题"行。围栏之前的前言只在存在 ```draft 块时才会被丢掉。"""
+    dm = _DRAFT_CLOSED_RE.search(text) or _DRAFT_OPEN_RE.search(text)
+    if dm:
+        out = strip_code_fences(dm.group(1))
+    else:
+        lines = text.strip().split("\n")
+        if lines and _FENCE_LINE_RE.match(lines[0]):
+            body = lines[1:]
+            for i, ln in enumerate(body):
+                if ln.strip() == "```":
+                    body = body[:i]
+                    break
+            out = "\n".join(body).strip()
+        else:
+            out = strip_code_fences(text)
+    return out if english else _strip_chapter_title(out)
+
+
+def _strip_chapter_title(text: str) -> str:
+    """中文稿首行若完整匹配"第N章 短标题"且后面还有正文，则剥离该行。"""
+    head, sep, rest = text.partition("\n")
+    if sep and rest.strip() and _CHAPTER_TITLE_RE.match(head.strip()):
+        return rest.strip()
+    return text
+
+
 def _parse_output(text: str, chapter: int) -> tuple[str, list[dict]]:
     # ── 提取 draft 块 ─────────────────────────────────────────────────────────
     draft_text = ""
-    dm = re.search(r"```draft\s*(.*?)\s*```", text, re.DOTALL)
+    dm = _DRAFT_CLOSED_RE.search(text)
     if dm:
         draft_text = dm.group(1).strip()
     else:
-        # 兜底：去掉代码块后剩余文本当草稿
-        draft_text = re.sub(r"```.*?```", "", text, flags=re.DOTALL).strip()
+        # 容忍缺失的闭合围栏：取 ```draft 起始行之后直到文本结尾
+        um = _DRAFT_OPEN_RE.search(text)
+        if um:
+            draft_text = strip_code_fences(um.group(1))
+        else:
+            # 兜底：只去掉 proposals/json 块，其余交给 strip_code_fences——整章被
+            # ```text / ``` / ```markdown 包裹时正文必须保留
+            rest = re.sub(r"```(?:proposals|json)\b.*?```", "", text, flags=re.DOTALL)
+            draft_text = strip_code_fences(rest)
+    draft_text = _strip_chapter_title(draft_text)
 
     # ── 提取 proposals 块 ─────────────────────────────────────────────────────
     proposals: list[dict] = []

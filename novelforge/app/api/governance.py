@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import Any
+
 from fastapi import APIRouter, Depends, HTTPException
 
 from ...contracts import FactCandidate
@@ -41,7 +43,11 @@ def check_continuity(
         from ...control_plane.skill_base import SkillContext
         from ...skills.continuity_check_skill import ContinuityCheckSkill
 
-        ws = {"draft_text": req.draft_text, "beats": req.beats, "proposals": req.proposals}
+        ws: dict[str, Any] = {
+            "draft_text": req.draft_text,
+            "beats": req.beats,
+            "proposals": req.proposals,
+        }
         ledger = BudgetLedger()
         gw = LLMGateway(provider=FakeProvider(), ledger=ledger, model_map={})
         ctx = SkillContext(
@@ -210,7 +216,7 @@ def approve_review(
         )
         try:
             fact_id = with_retry(
-                lambda c=cand: commit_canon(c, conn, policy_mode="human_gate", actor=req.actor)
+                lambda: commit_canon(cand, conn, policy_mode="human_gate", actor=req.actor)
             )
         except HTTPException:
             raise
@@ -314,7 +320,7 @@ def batch_approve(
                     evidence_refs=row["evidence_refs"],
                 )
                 fact_id = with_retry(
-                    lambda c=cand: commit_canon(c, conn, policy_mode="human_gate", actor=req.actor)
+                    lambda: commit_canon(cand, conn, policy_mode="human_gate", actor=req.actor)
                 )
                 conn.execute(
                     "UPDATE review_queue SET status='approved', resolved_at=datetime('now')"

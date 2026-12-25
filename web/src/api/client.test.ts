@@ -1,11 +1,15 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   api,
+  decodeReferenceText,
   normalizeAlignmentReport,
   normalizeChapterContract,
   normalizeProjectWritingProfile,
   normalizePlanningWindow,
+  normalizeReferenceBlueprint,
   normalizeWritingProfileCatalog,
+  referenceEncodingIssue,
+  referenceTextLength,
 } from './client';
 
 describe('API response normalizers', () => {
@@ -253,6 +257,168 @@ describe('API response normalizers', () => {
     } finally {
       vi.unstubAllGlobals();
     }
+  });
+});
+
+describe('reference blueprint client', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it('treats empty, error and mock-array responses as "no blueprint yet"', () => {
+    expect(normalizeReferenceBlueprint(null)).toBeNull();
+    expect(normalizeReferenceBlueprint(undefined)).toBeNull();
+    expect(normalizeReferenceBlueprint([])).toBeNull();
+    expect(normalizeReferenceBlueprint({})).toBeNull();
+    expect(normalizeReferenceBlueprint({ detail: 'unmocked request: GET /v1/x/reference/blueprint' })).toBeNull();
+    expect(normalizeReferenceBlueprint('rbp_1')).toBeNull();
+  });
+
+  it('keeps an analyzing blueprint usable even when every data field is missing', () => {
+    const blueprint = normalizeReferenceBlueprint({
+      id: 'rbp_1',
+      status: 'analyzing',
+      progress: { stage: 'structure', done: 2, total: '8' },
+    });
+    expect(blueprint).toMatchObject({
+      id: 'rbp_1',
+      status: 'analyzing',
+      progress: { stage: 'structure', done: 2, total: 8 },
+      content_language: 'zh-CN',
+      books: [],
+      chapters: [],
+      adaptations: [],
+      style_anchors: [],
+      character_slots: [],
+      applied: null,
+      degraded: { structure: false, style: false, archetype: false, adaptation: false },
+    });
+    expect(blueprint?.style_profile.techniques).toEqual([]);
+    expect(blueprint?.setting_archetype.power_ladder).toEqual([]);
+    expect(blueprint?.metrics.dialogue_ratio).toBeNull();
+  });
+
+  it('drops malformed nested items and unknown enum values instead of crashing the preview', () => {
+    const blueprint = normalizeReferenceBlueprint({
+      id: 'rbp_2',
+      status: 'mystery-state',
+      books: { 0: 'not a list' },
+      style_profile: { techniques: ['短句推进', 3, ''], avoid: 'not a list' },
+      style_anchors: [
+        { key: 'a1', emotion: '紧张', content: '（已脱敏）【人物A】推门而入。', chapter_no: 3 },
+        { key: 'a2', content: '   ' },
+        'garbage',
+      ],
+      chapters: [
+        { index: 1, function: '开局受辱', polarity: 'positive', turning_point: '揭示', hook_type: 'reveal', beats: ['受辱', null, '立誓'] },
+        { index: 'x', function: '无章号' },
+        null,
+      ],
+      adaptations: [
+        { title: '方案一', setting: { premise: '新故事', power_ranks: ['一阶', '', 7] }, characters: [{ name: '沈砚' }], chapter_goals: [{ index: 1, goal: '立誓' }, { goal: '无章号' }] },
+        'garbage',
+      ],
+      applied: { adaptation_index: 0, start_chapter: 3, report: { style_anchors: 2, skipped: ['未确认摘录使用权利，未写入文风锚点'] } },
+      degraded: { structure: true, style: 'yes', reasons: { structure: 'no_llm_key', style: 42 } },
+    });
+
+    expect(blueprint?.status).toBe('failed');
+    expect(blueprint?.books).toEqual([]);
+    expect(blueprint?.style_profile.techniques).toEqual(['短句推进']);
+    expect(blueprint?.style_profile.avoid).toEqual([]);
+    expect(blueprint?.style_anchors.map((anchor) => anchor.key)).toEqual(['a1']);
+    expect(blueprint?.chapters).toHaveLength(1);
+    expect(blueprint?.chapters[0]).toMatchObject({
+      index: 1,
+      polarity: null,             // 只接受后端已归一的 + - ±
+      turning_point: null,
+      opening_hook_type: 'other',
+      hook_type: 'reveal',
+      beats: ['受辱', '立誓'],
+    });
+    expect(blueprint?.adaptations).toHaveLength(1);
+    expect(blueprint?.adaptations[0].setting.power_ranks).toEqual(['一阶']);
+    expect(blueprint?.adaptations[0].characters[0]).toMatchObject({ slot: 'other', name: '沈砚', identity: '' });
+    expect(blueprint?.adaptations[0].chapter_goals).toEqual([{ index: 1, goal: '立誓' }]);
+    expect(blueprint?.applied?.start_chapter).toBe(3);
+    expect(blueprint?.applied?.report).toMatchObject({ style_anchors: 2, character_cards: 0, start_chapter: 1 });
+    expect(blueprint?.degraded).toMatchObject({
+      structure: true,
+      style: false,
+      reasons: { structure: 'no_llm_key', style: null },
+    });
+  });
+
+  it('returns null for a missing blueprint endpoint but surfaces other failures', async () => {
+    const fetchMock = vi.fn(async () => new Response(
+      JSON.stringify({ detail: 'unmocked request' }),
+      { status: 404, headers: { 'Content-Type': 'application/json' } },
+    ));
+    vi.stubGlobal('fetch', fetchMock);
+    await expect(api.getReferenceBlueprint('demo book')).resolves.toBeNull();
+    expect(fetchMock).toHaveBeenCalledWith('/v1/demo%20book/reference/blueprint', expect.anything());
+
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(
+      JSON.stringify({ detail: '服务异常' }),
+      { status: 500, headers: { 'Content-Type': 'application/json' } },
+    )));
+    await expect(api.getReferenceBlueprint('demo')).rejects.toMatchObject({ status: 500 });
+  });
+
+  it('decodes UTF-8 text and falls back to GB18030 for legacy Chinese files', () => {
+    const utf8 = new TextEncoder().encode('第一章 风起');
+    expect(decodeReferenceText(utf8)).toBe('第一章 风起');
+    // "中文" in GBK/GB18030 bytes is not valid UTF-8.
+    expect(decodeReferenceText(new Uint8Array([0xD6, 0xD0, 0xCE, 0xC4]))).toBe('中文');
+  });
+
+  it('keeps a UTF-8 file whose last character was cut in half by a byte-level split', () => {
+    const original = '第一章 风起\n林默推开旧港档案室的门，雾气涌了进来。'.repeat(40);
+    const bytes = new TextEncoder().encode(original);
+    const decoded = decodeReferenceText(bytes.slice(0, bytes.length - 2));
+    expect(decoded.startsWith(original.slice(0, -1))).toBe(true);
+    expect(decoded.endsWith('�')).toBe(true);
+    expect(referenceEncodingIssue(decoded)).toBeNull();
+  });
+
+  it('decodes UTF-16 files saved with a byte order mark', () => {
+    const text = '第一章 风起\n雾气涌了进来。';
+    const le = new Uint8Array(2 + text.length * 2);
+    const be = new Uint8Array(2 + text.length * 2);
+    le.set([0xFF, 0xFE]);
+    be.set([0xFE, 0xFF]);
+    for (let i = 0; i < text.length; i += 1) {
+      const code = text.charCodeAt(i);
+      le[2 + i * 2] = code & 0xFF;
+      le[3 + i * 2] = code >> 8;
+      be[2 + i * 2] = code >> 8;
+      be[3 + i * 2] = code & 0xFF;
+    }
+    expect(decodeReferenceText(le)).toBe(text);
+    expect(decodeReferenceText(be)).toBe(text);
+  });
+
+  it('prefers GB18030 for GBK files, including a truncated last character', () => {
+    const gbk = [0xD6, 0xD0, 0xCE, 0xC4];   // "中文"
+    const longGbk = new Uint8Array(Array.from({ length: 200 }, () => gbk).flat().concat([0xD6]));
+    const decoded = decodeReferenceText(longGbk);
+    expect(decoded.startsWith('中文'.repeat(200))).toBe(true);
+    expect(referenceEncodingIssue(decoded)).toBeNull();
+  });
+
+  it('flags text that is still garbled after decoding so it cannot be submitted', () => {
+    const message = '文件编码无法识别，请另存为 UTF-8 后重试。';
+    // 任何编码下都不合法的字节。
+    expect(referenceEncodingIssue(decodeReferenceText(new Uint8Array(4000).fill(0xFF)))).toBe(message);
+    // 没有 BOM 的 UTF-16：ASCII 字符的高字节解成 NUL。
+    const noBom = new Uint8Array(Array.from('chapter one\n'.repeat(200)).flatMap((ch) => [ch.charCodeAt(0), 0]));
+    expect(referenceEncodingIssue(decodeReferenceText(noBom))).toBe(message);
+    expect(referenceEncodingIssue('正常的中文正文。'.repeat(500))).toBeNull();
+  });
+
+  it('counts characters by code point after trimming, like the backend', () => {
+    expect(referenceTextLength('  第一章  ')).toBe(3);
+    expect(referenceTextLength('𠀀字')).toBe(2);
   });
 });
 

@@ -166,6 +166,8 @@ class PlanContext:
     active_arcs: list[dict[str, Any]] = field(default_factory=list)
     due_milestones: list[dict[str, Any]] = field(default_factory=list)
     forbidden_reveals: list[dict[str, Any]] = field(default_factory=list)
+    # 本章视角（writing profile 的 pov）：只用于渲染章末情境的人称提示，不进 to_dict()
+    pov: str = ""
 
     @property
     def has_locked_contract(self) -> bool:
@@ -304,7 +306,11 @@ class PlanContext:
             if contract.get("target_emotion"):
                 chapter_lines.append(f"- 目标情绪：{contract['target_emotion']}")
             if contract.get("hook_text"):
-                chapter_lines.append(f"- 章末承诺：{contract['hook_text']}")
+                # hook_text 是计划句，常带固定人称：当作要落到的情境，不要整句粘贴
+                chapter_lines.append(
+                    f"- 章末要落到的情境（用本章视角、人称和文风写出，可保留其中对白，不要整句照抄）：{contract['hook_text']}"
+                    + ("（由视角人物以第一人称讲述）" if self.pov == "first_person" else "")
+                )
             chapter_lines.extend(_contract_turn_lines(contract, "zh"))
             parts.append("## 本章硬契约\n" + "\n".join(chapter_lines))
 
@@ -495,7 +501,16 @@ def _render_contract_for_draft_en(context: PlanContext) -> str:
         if contract.get("target_emotion"):
             chapter_lines.append(f"- Target emotion: {contract['target_emotion']}")
         if contract.get("hook_text"):
-            chapter_lines.append(f"- Ending promise: {contract['hook_text']}")
+            # hook_text is a planning sentence with a fixed person: treat it as a beat to land, not text to paste
+            chapter_lines.append(
+                "- Ending beat to land (write it in this chapter's POV, tense and voice; "
+                f"you may keep its dialogue, do not paste it verbatim): {contract['hook_text']}"
+                + (
+                    " (narrated in first person by the POV character)"
+                    if context.pov == "first_person"
+                    else ""
+                )
+            )
         chapter_lines.extend(_contract_turn_lines(contract, "en"))
         parts.append("## Locked chapter contract\n" + "\n".join(chapter_lines))
 
@@ -628,6 +643,17 @@ def _chapter_contract(conn: sqlite3.Connection, chapter: int) -> dict[str, Any] 
     return value
 
 
+def _chapter_pov(conn: sqlite3.Connection, chapter: int) -> str:
+    """本章生效的写作视角；读不出 profile 时返回空串（不加人称提示）。"""
+    try:
+        from ..writing_profiles import get_project_writing_profile
+
+        profile = get_project_writing_profile(conn, chapter=chapter)
+        return str(((profile or {}).get("prompt_rules") or {}).get("pov") or "")
+    except Exception:
+        return ""
+
+
 def gather_plan_context(
     conn: sqlite3.Connection,
     chapter: int,
@@ -707,6 +733,7 @@ def gather_plan_context(
         milestone["target_state"] = _json(milestone.pop("target_state_json", "{}"), {})
 
     return PlanContext(
+        pov=_chapter_pov(conn, chapter),
         target_chapter=chapter,
         story_plan=story_plan,
         current_volume=current_volume,

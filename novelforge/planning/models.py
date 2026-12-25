@@ -6,7 +6,6 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field, field_validator, model_validator
 
-from ..craft.hooks import ENDING_HOOK_TYPES, OPENING_HOOK_TYPES
 from .contract_fields import (
     Polarity,
     PromiseActionKind,
@@ -17,8 +16,32 @@ from .contract_fields import (
     normalize_witnesses,
 )
 
-OpeningHookType = Literal[*tuple(OPENING_HOOK_TYPES), "other"]
-EndingHookType = Literal[*tuple(ENDING_HOOK_TYPES), "other"]
+OpeningHookType = Literal[
+    "suspense",
+    "conflict",
+    "dialogue",
+    "action",
+    "anomaly",
+    "crisis",
+    "flashback",
+    "other",
+]
+EndingHookType = Literal[
+    "cliffhanger",
+    "reversal",
+    "reveal",
+    "new_threat",
+    "mystery",
+    "promise",
+    "arrival",
+    "decision",
+    "countdown",
+    "loss",
+    "power_tease",
+    "relationship",
+    "humiliation",
+    "other",
+]
 PlanAction = Literal["keep", "patch", "replan", "pause"]
 DivergenceLevel = Literal["normal", "minor", "major", "severe"]
 

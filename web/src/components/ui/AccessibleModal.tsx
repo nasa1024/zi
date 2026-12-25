@@ -1,6 +1,6 @@
 import * as Dialog from '@radix-ui/react-dialog';
 import { useRef } from 'react';
-import type { ReactNode, RefObject } from 'react';
+import type { JSX, ReactNode, RefObject } from 'react';
 
 export interface AccessibleModalProps {
   open: boolean;

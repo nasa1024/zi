@@ -331,7 +331,7 @@ class TestMigrations:
         old, new = migrate(conn)
 
         assert (old, new) == ("18", SCHEMA_VERSION)
-        assert SCHEMA_VERSION == "25"
+        assert SCHEMA_VERSION == "26"
         for table in ("l2_scenes", "scene_vec", "drafts_fts"):
             assert table_exists(conn, table), f"v19 未修复 v18 缺表 {table}"
         assert column_exists(conn, "fact_candidates", "source_draft_id")
@@ -706,21 +706,97 @@ class TestMigrations:
         conn.commit()
         conn.close()
 
-    def test_v25_creates_sessions_and_decision_sets_indexes_and_avoids_temp_btree(self, tmp_path):
-        """v24 -> v25 迁移幂等补齐 sessions/decision_sets 索引，消除临时 B-tree 排序。"""
+    def test_v25_fresh_db_has_scene_vec_blob_and_lookup_index(self, tmp_path):
+        """新库基线（schema.sql）直接含 v25 scene_vec.vec_blob 列与复合查询索引。"""
+        from novelforge.db.connection import init_db
+        from novelforge.db.migrations import column_exists
+
+        conn = init_db(tmp_path / "fresh25.db")
+        assert column_exists(conn, "scene_vec", "vec_blob")
+        assert column_exists(conn, "scene_vec", "vec_json")
+        indexes = {row["name"] for row in conn.execute("PRAGMA index_list(scene_vec)")}
+        assert "idx_scene_vec_lookup" in indexes
+        conn.close()
+
+    def test_v25_alters_existing_scene_vec_preserving_rows_and_uses_lookup_index(self, tmp_path):
+        """v24 -> v25 迁移幂等补齐 vec_blob 列与复合索引，保留现有 vec_json 行。"""
         from novelforge import SCHEMA_VERSION
         from novelforge.db.connection import init_db, set_meta
-        from novelforge.db.migrations import migrate
+        from novelforge.db.migrations import column_exists, migrate
         from novelforge.db.migrations.v25 import migrate_v25
 
         conn = init_db(tmp_path / "legacy24.db")
-        conn.execute("DROP INDEX IF EXISTS idx_sessions_started_at")
-        conn.execute("DROP INDEX IF EXISTS idx_decision_sets_session_resolved")
+        conn.execute("DROP TABLE scene_vec")
+        conn.executescript("""
+            CREATE TABLE scene_vec (
+                scene_id     TEXT PRIMARY KEY,
+                chapter      INTEGER NOT NULL,
+                dim          INTEGER NOT NULL,
+                vec_json     TEXT NOT NULL,
+                model        TEXT,
+                version      TEXT,
+                content_hash TEXT,
+                created_at   TEXT NOT NULL DEFAULT (datetime('now'))
+            );
+            CREATE INDEX idx_scene_vec_chapter ON scene_vec(chapter);
+        """)
+        conn.execute(
+            "INSERT INTO scene_vec(scene_id, chapter, dim, vec_json, model, version, content_hash)"
+            " VALUES('s1', 1, 3, '[1.0, 0.0, 0.0]', 'hash', 'v1', 'abc')"
+        )
         set_meta(conn, "schema_version", "24")
         conn.commit()
+        assert not column_exists(conn, "scene_vec", "vec_blob")
 
         old, new = migrate(conn)
         assert (old, new) == ("24", SCHEMA_VERSION)
+        assert column_exists(conn, "scene_vec", "vec_blob")
+        indexes = {row["name"] for row in conn.execute("PRAGMA index_list(scene_vec)")}
+        assert "idx_scene_vec_lookup" in indexes
+
+        row = conn.execute(
+            "SELECT scene_id, dim, vec_json, vec_blob, content_hash FROM scene_vec"
+            " WHERE scene_id='s1'"
+        ).fetchone()
+        assert row is not None
+        assert row["dim"] == 3
+        assert row["vec_json"] == "[1.0, 0.0, 0.0]"
+        assert row["vec_blob"] is None
+        assert row["content_hash"] == "abc"
+
+        plan = " ".join(
+            r["detail"]
+            for r in conn.execute(
+                "EXPLAIN QUERY PLAN"
+                " SELECT v.scene_id, v.vec_blob FROM scene_vec v"
+                " JOIN l2_scenes s ON s.id = v.scene_id"
+                " WHERE v.model = ? AND v.version = ? AND v.dim = ? AND v.chapter <= ?",
+                ("hash", "v1", 3, 10),
+            ).fetchall()
+        )
+        assert "idx_scene_vec_lookup" in plan
+
+        # 幂等重放无副作用
+        migrate_v25(conn)
+        conn.commit()
+        assert conn.execute("SELECT COUNT(*) FROM scene_vec").fetchone()[0] == 1
+        conn.close()
+
+    def test_v26_creates_sessions_and_decision_sets_indexes_and_avoids_temp_btree(self, tmp_path):
+        """v25 -> v26 迁移幂等补齐 sessions/decision_sets 索引，消除临时 B-tree 排序。"""
+        from novelforge import SCHEMA_VERSION
+        from novelforge.db.connection import init_db, set_meta
+        from novelforge.db.migrations import migrate
+        from novelforge.db.migrations.v26 import migrate_v26
+
+        conn = init_db(tmp_path / "legacy25.db")
+        conn.execute("DROP INDEX IF EXISTS idx_sessions_started_at")
+        conn.execute("DROP INDEX IF EXISTS idx_decision_sets_session_resolved")
+        set_meta(conn, "schema_version", "25")
+        conn.commit()
+
+        old, new = migrate(conn)
+        assert (old, new) == ("25", SCHEMA_VERSION)
         session_indexes = {row["name"] for row in conn.execute("PRAGMA index_list(sessions)")}
         decision_indexes = {row["name"] for row in conn.execute("PRAGMA index_list(decision_sets)")}
         assert "idx_sessions_started_at" in session_indexes
@@ -752,7 +828,7 @@ class TestMigrations:
         assert "USE TEMP B-TREE FOR ORDER BY" not in decision_plan
 
         # 幂等重放无副作用
-        migrate_v25(conn)
+        migrate_v26(conn)
         conn.commit()
         conn.close()
 

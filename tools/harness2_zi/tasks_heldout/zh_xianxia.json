@@ -1,0 +1,102 @@
+{
+  "task_id": "zh_xianxia",
+  "domain": "zh",
+  "title": "照骨灯",
+  "writing": {
+    "content_language": "zh-CN",
+    "target_market": "cn_web",
+    "publication_format": "web_serial",
+    "writing_profile_id": "cn_web_novel_v1",
+    "primary_genre": "xianxia",
+    "story_tags": ["仙侠", "奇物", "凡人入门"],
+    "writing_profile_overrides": {"chapter_word_range": [2000, 3000]}
+  },
+  "target_length": {"unit": "chars", "value": 2500},
+  "setting": {
+    "premise": "渡口灯匠学徒温照灵根残缺、修行无望，却修好了一盏能照出人骨上因果刻痕的青铜古灯，从此被卷进仙门与凡间的一桩旧案。",
+    "world_setting": "云渡镇是凡人与修士往来的渡口小镇，玄霄剑派每三年在镇上开一次外门入门试；凡人见修士需避道行礼，修士不得在镇内私斗。",
+    "power_system": "灵根修行",
+    "power_ranks": ["炼气", "筑基", "金丹", "元婴"],
+    "protagonist": "温照，十九岁，渡口灯铺的学徒，灵根残缺测不出属性，手巧心细，认死理，最受不了有人颠倒黑白。",
+    "main_conflict": "温照想借古灯踏入仙门、查清渡口命案，而玄霄剑派里有人不愿古灯照出的旧事重见天日。",
+    "opening_hook": "渡口捞起一具尸体的清晨，温照修好的古灯第一次亮起，照出死者骨上一道剑痕。",
+    "target_audience": "男频仙侠读者",
+    "tone": "清冷、步步紧逼、以小见大"
+  },
+  "entities": [
+    {"name": "温照", "type": "character", "aliases": ["小照"]},
+    {"name": "季红药", "type": "character", "aliases": ["季掌柜"]},
+    {"name": "陆沧", "type": "character", "aliases": ["陆执事"]},
+    {"name": "哑伯", "type": "character"},
+    {"name": "玄霄剑派", "type": "faction"},
+    {"name": "云渡镇", "type": "location"},
+    {"name": "照骨灯", "type": "item"},
+    {"name": "因果刻痕", "type": "concept"}
+  ],
+  "facts": [
+    {"op": "add", "fact_type": "world_rule", "entity": "照骨灯",
+     "new": {"subject": "照骨灯", "predicate": "规则", "object": "灯焰照在活人或死者身上，能显出骨上因果刻痕：谁伤过此人、用的什么兵刃；每点一次灯，持灯人要折损一夜的精气"},
+     "valid_from_chapter": 0, "risk_tier": "low"},
+    {"op": "add", "fact_type": "character_trait", "entity": "温照",
+     "new": {"subject": "温照", "predicate": "根骨", "object": "灵根残缺，十二岁测灵时被判定终身无法引气入体"},
+     "valid_from_chapter": 0, "risk_tier": "low"},
+    {"op": "add", "fact_type": "relationship", "entity": "季红药",
+     "new": {"subject": "季红药", "predicate": "与温照的关系", "object": "镇上药铺掌柜，温照亡母的旧友，嘴上嫌他多事，私下替他挡过两次地痞"},
+     "valid_from_chapter": 0, "risk_tier": "low"},
+    {"op": "add", "fact_type": "character_trait", "entity": "陆沧",
+     "new": {"subject": "陆沧", "predicate": "身份与作风", "object": "玄霄剑派外门执事，筑基修为，主持云渡镇入门试，言语客气，下手从不留情"},
+     "valid_from_chapter": 0, "risk_tier": "low"},
+    {"op": "add", "fact_type": "location", "entity": "云渡镇",
+     "new": {"subject": "云渡镇", "predicate": "格局", "object": "镇东是渡口与灯铺一条街，镇西山脚立着玄霄剑派的试剑台"},
+     "valid_from_chapter": 0, "risk_tier": "low"}
+  ],
+  "contracts": [
+    {
+      "chapter": 1,
+      "title": "渡口浮尸",
+      "goal": "渡口捞起浮尸，众人认定是醉酒失足；温照点亮修好的照骨灯，看见死者骨上的剑痕，当众驳倒草草结案的镇吏，引来玄霄剑派执事陆沧的注意。",
+      "must_advance": ["温照确认照骨灯能照出因果刻痕，并用它当众推翻失足的说法"],
+      "must_include_entities": ["温照", "哑伯", "照骨灯"],
+      "must_not_reveal": ["哑伯是当年玄霄剑派灭门旧案的幸存者", "照骨灯原是玄霄剑派禁地失窃之物"],
+      "must_not_resolve": ["渡口命案的真凶"],
+      "success_criteria": ["正文写出温照第一次点灯时看见的景象与付出的代价", "正文写出驳倒镇吏的具体证据与围观者的反应", "章末出现玄霄剑派的人"],
+      "hook_text": "陆沧把一枚外门令牌按在灯旁，笑道：三日后入门试，你若不来，这盏灯就归剑派。",
+      "target_emotion": "压抑后爆发",
+      "opening_hook_type": "crisis",
+      "hook_type": "new_threat",
+      "expectation_score": 4,
+      "polarity": "+",
+      "turning_point": "revelation",
+      "beats": [
+        {"seq": 1, "beat_type": "setup", "summary": "清晨渡口捞起浮尸，镇吏急着以醉酒失足结案，温照抱着刚修好的古灯挤进人群", "value_axis": "冷漠"},
+        {"seq": 2, "beat_type": "turn", "summary": "温照点亮古灯，灯焰照出死者肋骨上一道细长剑痕", "value_axis": "常识→异常", "constraint_level": "hard"},
+        {"seq": 3, "beat_type": "payoff_beat", "summary": "温照指出伤口位置与落水姿势对不上，镇吏哑口无言，围观者改口议论", "value_axis": "打脸：被轻视→被正视", "witnesses": ["哑伯"], "constraint_level": "hard"},
+        {"seq": 4, "beat_type": "hook", "summary": "玄霄剑派执事陆沧现身，以令牌相逼", "value_axis": "新威胁"}
+      ]
+    },
+    {
+      "chapter": 2,
+      "title": "试剑台",
+      "goal": "温照不肯交灯，季红药连夜替他调药撑住精气；入门试上，温照借灯看破试炼傀儡的旧伤破绽，当众闯过第一关，让一心刁难他的陆沧下不来台。",
+      "must_advance": ["温照借照骨灯当众闯过入门试第一关"],
+      "must_include_entities": ["温照", "季红药", "陆沧", "玄霄剑派"],
+      "must_not_reveal": ["哑伯是当年玄霄剑派灭门旧案的幸存者", "照骨灯原是玄霄剑派禁地失窃之物"],
+      "must_not_resolve": ["渡口命案的真凶"],
+      "success_criteria": ["正文写出季红药帮温照的经过与她的担忧", "正文写出闯关时看破破绽的完整过程", "至少两名在场者对温照过关作出可见反应"],
+      "hook_text": "夜里灯焰无风自转，化作血色，温照低头，看见自己腕骨上也浮出一道剑痕。",
+      "target_emotion": "扬眉吐气后心头一紧",
+      "opening_hook_type": "dialogue",
+      "hook_type": "cliffhanger",
+      "expectation_score": 4,
+      "polarity": "±",
+      "turning_point": "action",
+      "beats": [
+        {"seq": 1, "beat_type": "setup", "summary": "季红药一边数落温照逞强，一边连夜熬药替他补回点灯折损的精气", "value_axis": "关切"},
+        {"seq": 2, "beat_type": "turn", "summary": "试剑台上陆沧临时换了最难的木傀儡关，摆明要温照出丑", "value_axis": "机会→刁难"},
+        {"seq": 3, "beat_type": "payoff_beat", "summary": "温照借灯看出傀儡关节里的旧裂，一击卡死机括，当众过关", "value_axis": "打脸：嘲笑→噤声", "witnesses": ["季红药", "陆沧"], "constraint_level": "hard"},
+        {"seq": 4, "beat_type": "aftermath", "summary": "陆沧当众夸了他一句，转身时却吩咐弟子盯住灯铺", "value_axis": "余波"},
+        {"seq": 5, "beat_type": "hook", "summary": "灯焰转为血色，照出温照自己骨上的剑痕", "value_axis": "危机"}
+      ]
+    }
+  ]
+}

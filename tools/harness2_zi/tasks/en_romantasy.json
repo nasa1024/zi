@@ -1,0 +1,103 @@
+{
+  "task_id": "en_romantasy",
+  "domain": "en",
+  "title": "The Thornwarden's Bargain",
+  "writing": {
+    "content_language": "en-US",
+    "target_market": "global_english",
+    "publication_format": "web_serial",
+    "writing_profile_id": "en_romantasy_v1",
+    "primary_genre": "romance",
+    "story_tags": ["enemies to lovers", "fae bargain", "border magic"],
+    "writing_profile_overrides": {"chapter_word_range": [1400, 2200]}
+  },
+  "target_length": {"unit": "words", "value": 1800},
+  "setting": {
+    "premise": "Royal cartographer Isla Merrow must map the shifting Thornwood before the border war resumes, and the only guide who can keep her alive is the fae-blooded warden she once testified against.",
+    "world_setting": "The Thornwood is a living border forest between the human kingdom of Aster and the fae courts; its paths rearrange every dusk, and only wardens bound by a thorn oath can read them. Bargains spoken inside the wood are binding.",
+    "protagonist": "Isla Merrow, twenty-four, the crown's youngest cartographer; meticulous, proud, and still guilty about the testimony that cost a warden his commission.",
+    "main_conflict": "Isla needs Kael Ashthorn's guidance to finish the map that could prevent a war, but every bargain she makes with him costs something she cannot measure, and her own court wants the map for a different reason.",
+    "opening_hook": "Isla walks into the Thornwood with a royal writ and finds the warden she ruined waiting at the first gate.",
+    "target_audience": "Romantasy readers",
+    "tone": "Tense, witty, slow-burn"
+  },
+  "entities": [
+    {"name": "Isla Merrow", "type": "character", "aliases": ["Isla"]},
+    {"name": "Kael Ashthorn", "type": "character", "aliases": ["Kael", "the warden"]},
+    {"name": "Lord Verran", "type": "character", "aliases": ["Verran"]},
+    {"name": "Brin", "type": "character"},
+    {"name": "Thornwood", "type": "location"},
+    {"name": "Court of Aster", "type": "faction"},
+    {"name": "Living Map", "type": "item"},
+    {"name": "Thorn Oath", "type": "concept"}
+  ],
+  "facts": [
+    {"op": "add", "fact_type": "world_rule", "entity": "Thornwood",
+     "new": {"subject": "Thornwood", "predicate": "rule", "object": "Paths rearrange at every dusk; a bargain spoken aloud inside the wood binds both parties until it is fulfilled"},
+     "valid_from_chapter": 0, "risk_tier": "low"},
+    {"op": "add", "fact_type": "relationship", "entity": "Kael Ashthorn",
+     "new": {"subject": "Kael Ashthorn", "predicate": "history with Isla", "object": "Two years ago Isla's testimony at a border inquiry stripped Kael of his captaincy; they have not spoken since"},
+     "valid_from_chapter": 0, "risk_tier": "low"},
+    {"op": "add", "fact_type": "world_rule", "entity": "Thorn Oath",
+     "new": {"subject": "Thorn Oath", "predicate": "rule", "object": "A sworn warden can read the wood's paths but feels a thorn's sting whenever he speaks a direct lie"},
+     "valid_from_chapter": 0, "risk_tier": "low"},
+    {"op": "add", "fact_type": "character_trait", "entity": "Lord Verran",
+     "new": {"subject": "Lord Verran", "predicate": "role", "object": "The crown's spymaster, Isla's patron, who signed her writ and asked for weekly reports"},
+     "valid_from_chapter": 0, "risk_tier": "low"},
+    {"op": "add", "fact_type": "item", "entity": "Living Map",
+     "new": {"subject": "Living Map", "predicate": "nature", "object": "Isla's vellum map inked with sap; lines drawn from true observation stay, guesses fade by morning"},
+     "valid_from_chapter": 0, "risk_tier": "low"},
+    {"op": "add", "fact_type": "character_trait", "entity": "Brin",
+     "new": {"subject": "Brin", "predicate": "role", "object": "A fox-shaped wood sprite who trades riddles for crumbs and dislikes Kael"},
+     "valid_from_chapter": 0, "risk_tier": "low"}
+  ],
+  "contracts": [
+    {
+      "chapter": 1,
+      "title": "The First Gate",
+      "goal": "Isla enters the Thornwood with a royal writ, finds Kael assigned as her guide, and is forced to strike a binding bargain with him when the paths shift at dusk.",
+      "must_advance": ["Isla and Kael speak a binding bargain inside the wood"],
+      "must_include_entities": ["Isla Merrow", "Kael Ashthorn", "Thornwood"],
+      "must_not_reveal": ["Lord Verran plans to use the map to invade the fae courts"],
+      "must_not_resolve": ["Whether Kael has forgiven Isla's testimony"],
+      "success_criteria": ["The prose shows the history between Isla and Kael through tension, not exposition", "The prose shows the dusk shift and its danger", "The chapter ends on the price of the bargain"],
+      "hook_text": "Kael named his price only after the thorns had sealed their words: one true answer from her, any night he chose to ask.",
+      "target_emotion": "Prickly tension with a spark",
+      "opening_hook_type": "conflict",
+      "hook_type": "promise",
+      "expectation_score": 4,
+      "polarity": "+",
+      "turning_point": "action",
+      "beats": [
+        {"seq": 1, "beat_type": "setup", "summary": "Isla arrived at the first gate with her writ and found Kael leaning against the post, unsmiling", "value_axis": "Guilt"},
+        {"seq": 2, "beat_type": "turn", "summary": "Dusk fell early, the paths twisted, and the trail behind them closed with thorns", "value_axis": "Safety to danger", "constraint_level": "hard"},
+        {"seq": 3, "beat_type": "payoff_beat", "summary": "Isla offered a bargain out loud, and Kael accepted it and led her out of the shifting maze", "value_axis": "Distrust to reluctant alliance", "witnesses": ["Brin"], "constraint_level": "hard"},
+        {"seq": 4, "beat_type": "hook", "summary": "Kael named his price: one true answer on a night of his choosing", "value_axis": "Promise"}
+      ]
+    },
+    {
+      "chapter": 2,
+      "title": "True Lines",
+      "goal": "Mapping the first ridge, Isla and Kael are attacked by a thorn-hound; she saves him with a map trick and he admits a truth about the inquiry, but a report she sends to Lord Verran puts them both at risk.",
+      "must_advance": ["Isla saves Kael from the thorn-hound and their alliance turns personal"],
+      "must_include_entities": ["Isla Merrow", "Kael Ashthorn", "Lord Verran", "Living Map"],
+      "must_not_reveal": ["Lord Verran plans to use the map to invade the fae courts", "Kael is heir to a fae court"],
+      "must_not_resolve": ["Whether Kael has forgiven Isla's testimony"],
+      "success_criteria": ["The prose shows the hound attack and Isla's map trick step by step", "Kael's admission changes how Isla sees the inquiry", "The chapter ends on a plot or relationship turn caused by the report"],
+      "hook_text": "Before dawn a raven brought Verran's reply, and the first line made her blood run cold: Good. Now tell me where he sleeps.",
+      "target_emotion": "Warmth undercut by betrayal",
+      "opening_hook_type": "action",
+      "hook_type": "reversal",
+      "expectation_score": 4,
+      "polarity": "±",
+      "turning_point": "revelation",
+      "beats": [
+        {"seq": 1, "beat_type": "setup", "summary": "Isla inked the first ridge while Kael corrected her lines with infuriating accuracy", "value_axis": "Friction"},
+        {"seq": 2, "beat_type": "tension_point", "summary": "A thorn-hound burst from the undergrowth and pinned Kael against an oak", "value_axis": "Danger", "constraint_level": "hard"},
+        {"seq": 3, "beat_type": "payoff_beat", "summary": "Isla drew a false path on the living map, the hound followed it into a ravine, and Kael stared at her as if seeing her for the first time", "value_axis": "Burden to partner", "witnesses": ["Kael Ashthorn", "Brin"], "constraint_level": "hard"},
+        {"seq": 4, "beat_type": "aftermath", "summary": "By the fire Kael admitted that he had lied at the inquiry too, and the thorn on his wrist stayed quiet", "value_axis": "Guilt to understanding"},
+        {"seq": 5, "beat_type": "hook", "summary": "Verran's reply asked where Kael sleeps", "value_axis": "Betrayal"}
+      ]
+    }
+  ]
+}

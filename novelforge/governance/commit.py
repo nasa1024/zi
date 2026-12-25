@@ -156,7 +156,7 @@ def proposal_to_transition(prop: BibleChangeProposal, fact_id: str, conn) -> Sta
     return StateTransition(
         entity_id=prop.entity or "",
         facet=facet,
-        to_value=str(n.get("to") or n.get("rank_name") or n.get("object") or ""),
+        to=str(n.get("to") or n.get("rank_name") or n.get("object") or ""),
         at_chapter=prop.valid_from_chapter,
         kind=n.get("change_type") or n.get("kind"),
         payload={**n, "facet": facet},

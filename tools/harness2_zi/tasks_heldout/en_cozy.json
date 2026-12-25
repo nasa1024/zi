@@ -1,0 +1,98 @@
+{
+  "task_id": "en_cozy",
+  "domain": "en",
+  "title": "The Teapot Lending Library",
+  "writing": {
+    "content_language": "en-US",
+    "target_market": "global_english",
+    "publication_format": "web_serial",
+    "writing_profile_id": "en_cozy_fantasy_v1",
+    "primary_genre": "fantasy",
+    "story_tags": ["cozy", "small village", "found family"],
+    "writing_profile_overrides": {"chapter_word_range": [1400, 2200]}
+  },
+  "target_length": {"unit": "words", "value": 1800},
+  "setting": {
+    "premise": "Juniper Hale inherits her grandmother's lending library of enchanted teapots in a hill village, and on her first lending day the oldest teapot goes missing.",
+    "world_setting": "Bramblecote is a hill village of stone cottages, a Saturday market, and old charters that still bind its shops; small magic is ordinary here and everyone knows everyone's business.",
+    "protagonist": "Juniper Hale, twenty-nine, a former city bookkeeper who came home after her grandmother's death; organized, kind, and quietly afraid she does not belong.",
+    "main_conflict": "Juniper must recover the missing teapot and keep the library's charter, while learning which neighbors are friends and who wants the library closed.",
+    "opening_hook": "On lending day the brass teapot's shelf is empty, and its borrowing card is signed with a name nobody in Bramblecote has used in forty years.",
+    "target_audience": "Cozy fantasy readers",
+    "tone": "Warm, gently humorous, low-stakes on the surface with real feeling underneath"
+  },
+  "entities": [
+    {"name": "Juniper Hale", "type": "character", "aliases": ["June"]},
+    {"name": "Otto Pike", "type": "character", "aliases": ["Otto"]},
+    {"name": "Mayor Delphine Rook", "type": "character", "aliases": ["Delphine"]},
+    {"name": "Bramblecote", "type": "location"},
+    {"name": "Brass Teapot", "type": "item"},
+    {"name": "Steeping Charter", "type": "concept"}
+  ],
+  "facts": [
+    {"op": "add", "fact_type": "world_rule", "entity": "Brass Teapot",
+     "new": {"subject": "Enchanted teapots", "predicate": "rule", "object": "Each teapot brews the one true feeling of the last person who held it; a borrowed teapot left unreturned past the full moon goes cold forever"},
+     "valid_from_chapter": 0, "risk_tier": "low"},
+    {"op": "add", "fact_type": "character_trait", "entity": "Juniper Hale",
+     "new": {"subject": "Juniper Hale", "predicate": "habit", "object": "Keeps a ledger of every loan in her grandmother's green ink and cannot leave a column unbalanced"},
+     "valid_from_chapter": 0, "risk_tier": "low"},
+    {"op": "add", "fact_type": "relationship", "entity": "Otto Pike",
+     "new": {"subject": "Otto Pike", "predicate": "relationship with Juniper", "object": "A grumpy retired cartographer next door who visited the library every Tuesday for thirty years and refuses to say why"},
+     "valid_from_chapter": 0, "risk_tier": "low"},
+    {"op": "add", "fact_type": "character_trait", "entity": "Mayor Delphine Rook",
+     "new": {"subject": "Mayor Delphine Rook", "predicate": "role and manner", "object": "The village mayor, unfailingly polite, who enforces every old charter to the letter"},
+     "valid_from_chapter": 0, "risk_tier": "low"},
+    {"op": "add", "fact_type": "world_rule", "entity": "Steeping Charter",
+     "new": {"subject": "Steeping Charter", "predicate": "terms", "object": "The library may keep its building only while every teapot in its catalog is accounted for"},
+     "valid_from_chapter": 0, "risk_tier": "low"}
+  ],
+  "contracts": [
+    {
+      "chapter": 1,
+      "title": "Lending Day",
+      "goal": "On her first lending day June finds the brass teapot missing, the villagers blame Otto, and June uses the leftover brew in a returned cup to prove in the market square that Otto never touched it.",
+      "must_advance": ["June clears Otto in public using the teapots' magic"],
+      "must_include_entities": ["Juniper Hale", "Otto Pike", "Brass Teapot"],
+      "must_not_reveal": ["Delphine borrowed the brass teapot to read June's grandmother's last feeling", "Otto was June's grandmother's first love"],
+      "must_not_resolve": ["Where the brass teapot is"],
+      "success_criteria": ["The rule of the teapots is shown through use, not explained in a block", "The market-square scene shows how June reasons and how the crowd reacts", "The chapter ends on a deadline that raises the stakes"],
+      "hook_text": "Mayor Rook tapped the charter against her palm and smiled: every teapot back on its shelf by the full moon, Miss Hale, or the library is mine to close.",
+      "target_emotion": "Warmth undercut by worry",
+      "opening_hook_type": "anomaly",
+      "hook_type": "new_threat",
+      "expectation_score": 4,
+      "polarity": "+",
+      "turning_point": "revelation",
+      "beats": [
+        {"seq": 1, "beat_type": "setup", "summary": "June opened the library for the first time on her own and found the brass teapot's shelf bare", "value_axis": "Hope to unease"},
+        {"seq": 2, "beat_type": "turn", "summary": "Villagers remembered Otto lingering by that shelf and the gossip turned on him", "value_axis": "Neighborly to suspicious", "constraint_level": "hard"},
+        {"seq": 3, "beat_type": "payoff_beat", "summary": "June poured the dregs of Otto's returned cup and let the crowd taste his true feeling, which was grief, not guilt", "value_axis": "Accused to cleared", "witnesses": ["Otto Pike"], "constraint_level": "hard"},
+        {"seq": 4, "beat_type": "hook", "summary": "The mayor set a full-moon deadline on the charter", "value_axis": "New threat"}
+      ]
+    },
+    {
+      "chapter": 2,
+      "title": "The Baking Feud",
+      "goal": "June and Otto trace the teapot's trail through the village, June settles a feud between two bakers by judging their contest with an honesty brew, and the brass teapot turns up somewhere impossible.",
+      "must_advance": ["June wins the village's trust by settling the bakers' feud"],
+      "must_include_entities": ["Juniper Hale", "Otto Pike", "Mayor Delphine Rook", "Bramblecote"],
+      "must_not_reveal": ["Delphine borrowed the brass teapot to read June's grandmother's last feeling", "Otto was June's grandmother's first love"],
+      "must_not_resolve": ["Who wrote the note left with the teapot"],
+      "success_criteria": ["Otto's reluctant help is shown through action and dialogue", "The contest scene shows the honesty brew changing the outcome", "At least two villagers react visibly to June's judgment"],
+      "hook_text": "The brass teapot sat on June's own doorstep, still warm, with a note beneath it in her grandmother's handwriting.",
+      "target_emotion": "Triumph shadowed by mystery",
+      "opening_hook_type": "dialogue",
+      "hook_type": "mystery",
+      "expectation_score": 4,
+      "polarity": "±",
+      "turning_point": "action",
+      "beats": [
+        {"seq": 1, "beat_type": "setup", "summary": "Otto grumbled that he would help only because the library owed him a Tuesday", "value_axis": "Alone to allied"},
+        {"seq": 2, "beat_type": "tension_point", "summary": "The trail led to a bake-off where two feuding bakers each accused the other of stealing a recipe", "value_axis": "Search to snag"},
+        {"seq": 3, "beat_type": "payoff_beat", "summary": "June judged the contest with an honesty brew and both bakers admitted the recipe was their mother's", "value_axis": "Feud to truce", "witnesses": ["Otto Pike", "Mayor Delphine Rook"], "constraint_level": "hard"},
+        {"seq": 4, "beat_type": "aftermath", "summary": "The mayor congratulated June a little too smoothly and asked how many days were left", "value_axis": "Unease"},
+        {"seq": 5, "beat_type": "hook", "summary": "The missing teapot appeared on June's doorstep with a note", "value_axis": "Mystery"}
+      ]
+    }
+  ]
+}

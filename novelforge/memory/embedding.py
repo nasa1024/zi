@@ -10,9 +10,11 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import math
 import re
 import threading
+import urllib.request
 from typing import Protocol, runtime_checkable
 
 # CJK 汉字区间 + ASCII 词
@@ -24,7 +26,9 @@ _ASCII_RE = re.compile(r"[a-z0-9]+")
 class Embedder(Protocol):
     """embedding 后端协议。换本地模型/在线 API 只需实现这三样。"""
 
-    dim: int
+    @property
+    def dim(self) -> int: ...
+
     name: str
     version: str
 
@@ -97,12 +101,37 @@ def cosine(a: list[float], b: list[float]) -> float:
     """余弦相似度。任一为零向量 → 0.0。"""
     if len(a) != len(b):
         raise ValueError("向量维度不一致")
-    dot = sum(x * y for x, y in zip(a, b))
-    na = math.sqrt(sum(x * x for x in a))
-    nb = math.sqrt(sum(x * x for x in b))
+    na = math.sqrt(math.sumprod(a, a))
+    nb = math.sqrt(math.sumprod(b, b))
     if na == 0.0 or nb == 0.0:
         return 0.0
-    return dot / (na * nb)
+    return math.sumprod(a, b) / (na * nb)
+
+
+class _UrllibEmbeddingsResource:
+    """无 openai SDK 时的标准库 urllib /embeddings 调用实现。"""
+
+    def __init__(self, *, api_key: str, base_url: str) -> None:
+        self._api_key = api_key
+        self._base_url = base_url.rstrip("/")
+
+    def create(self, *, model: str, input: list[str], **kwargs):
+        url = f"{self._base_url}/embeddings"
+        body = json.dumps({"model": model, "input": list(input)}).encode("utf-8")
+        headers = {"Content-Type": "application/json"}
+        if self._api_key:
+            headers["Authorization"] = f"Bearer {self._api_key}"
+        req = urllib.request.Request(url, data=body, headers=headers, method="POST")
+        with urllib.request.urlopen(req, timeout=30) as resp:
+            payload = json.loads(resp.read().decode("utf-8"))
+        items = payload.get("data") or []
+        data = [type("EmbeddingItem", (), {"embedding": item["embedding"]})() for item in items]
+        return type("EmbeddingResponse", (), {"data": data})()
+
+
+class _UrllibEmbeddingsClient:
+    def __init__(self, *, api_key: str, base_url: str) -> None:
+        self.embeddings = _UrllibEmbeddingsResource(api_key=api_key, base_url=base_url)
 
 
 class OpenAIEmbedder:
@@ -132,17 +161,22 @@ class OpenAIEmbedder:
         self._lock = threading.Lock()
 
     def _ensure_client(self):
-        """惰性构造 openai client：构造 embedder 不触发 import，仅实际 embed 才需要。"""
+        """惰性构造 openai client：优先使用 openai SDK，未安装时回退标准库 urllib。"""
         if self._client is None:
             with self._lock:
                 if self._client is None:
                     try:
                         from openai import OpenAI
-                    except ImportError as e:  # pragma: no cover
-                        raise ImportError("openai 包未安装。运行: pip install openai>=1.0") from e
-                    self._client = OpenAI(
-                        api_key=self._api_key or "placeholder", base_url=self._base_url
-                    )
+
+                        self._client = OpenAI(
+                            api_key=self._api_key or "placeholder",
+                            base_url=self._base_url,
+                        )
+                    except ImportError:
+                        self._client = _UrllibEmbeddingsClient(
+                            api_key=self._api_key or "",
+                            base_url=self._base_url or "https://api.openai.com/v1",
+                        )
         return self._client
 
     @property
@@ -175,6 +209,16 @@ def build_embedder(cfg, *, dim: int | None = None) -> Embedder:
     - 其它/未知     → 回退 hash（绝不因配置笔误而崩）。
     """
     provider = (getattr(cfg, "embedding_provider", "hash") or "hash").lower()
+    if provider == "gemini":
+        model = getattr(cfg, "embedding_model", "gemini-embedding-001")
+        if model == "text-embedding-3-small":
+            model = "gemini-embedding-001"
+        return OpenAIEmbedder(
+            model=model,
+            base_url=getattr(cfg, "embedding_base_url", None)
+            or "https://generativelanguage.googleapis.com/v1beta/openai",
+            api_key=getattr(cfg, "embedding_api_key", None),
+        )
     if provider == "openai":
         return OpenAIEmbedder(
             model=getattr(cfg, "embedding_model", "text-embedding-3-small"),

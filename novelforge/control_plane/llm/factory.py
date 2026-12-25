@@ -32,7 +32,16 @@ GEMINI_MODELS = {
     "strong": "gemini-4-argon@high",
 }
 
-# ProviderConfig 的默认（Claude）模型 ID：Gemini 下视为"未指定"
+# AGY（Google Antigravity SDK）预置：三档同为 SDK 默认模型 gemini-3.8-flash。
+# 可用 NOVELFORGE_FAST_MODEL / MID / STRONG 按档覆盖，例如 gemini-4-argon@high；
+# "@low/@medium/@high" 思考强度后缀与 gemini provider 用法一致。
+AGY_MODELS = {
+    "fast": "gemini-3.8-flash",
+    "mid": "gemini-3.8-flash",
+    "strong": "gemini-3.8-flash",
+}
+
+# ProviderConfig 的默认（Claude）模型 ID：Gemini / AGY 下视为"未指定"
 _DEFAULT_PROVIDER_CONFIG = ProviderConfig()
 
 
@@ -78,6 +87,12 @@ def build_provider(pc: ProviderConfig) -> LLMProvider:
             safety_threshold=pc.safety_threshold,
         )
 
+    elif p == "agy":
+        # Google Antigravity SDK（google-antigravity，内置 localharness）承载 Gemini 调用
+        from .agy_provider import AgyProvider
+
+        return AgyProvider(api_key=pc.api_key, base_url=pc.base_url)
+
     elif p == "fake":
         from .fake_provider import FakeProvider
 
@@ -86,15 +101,15 @@ def build_provider(pc: ProviderConfig) -> LLMProvider:
     else:
         raise ValueError(
             f"未知 provider: {pc.provider!r}。"
-            f"支持: gemini / anthropic / deepseek_anthropic / deepseek / openai_compat / fake"
+            f"支持: gemini / agy / anthropic / deepseek_anthropic / deepseek / openai_compat / fake"
         )
 
 
 def _model_map(pc: ProviderConfig) -> dict[str, str]:
     """将三档 tier 映射为具体 model ID。"""
     p = pc.provider.lower()
-    if p == "gemini":
-        base = dict(GEMINI_MODELS)
+    if p in ("gemini", "agy"):
+        base = dict(GEMINI_MODELS if p == "gemini" else AGY_MODELS)
         for tier in ("fast", "mid", "strong"):
             chosen = getattr(pc, f"{tier}_model")
             if chosen and chosen != getattr(_DEFAULT_PROVIDER_CONFIG, f"{tier}_model"):

@@ -7,6 +7,8 @@
 from __future__ import annotations
 
 import json
+import logging
+import re
 from collections.abc import Mapping
 from typing import Any
 
@@ -18,8 +20,11 @@ from ..control_plane.skill_contract import (
     SkillContract,
     SkillTrigger,
 )
-from ..text_metrics import language_matches
+from ..text_metrics import chapter_window, language_matches
 from ..validators.types import WorldState
+
+logger = logging.getLogger(__name__)
+
 
 _CONTRACT = SkillContract(
     name="continuity_check",
@@ -106,6 +111,8 @@ def _run_hard_validators(
         )
 
         draft_text = ctx.workspace.get("draft_text", "")
+        if ctx.conn is None:
+            return []
         raw_claims = extract_claims_rule(draft_text, ctx.target_chapter, ctx.conn)
         # KNOWLEDGE：正则抽取的自由文本主语/信息词归一到账本（失败丢弃防误报）；
         # POWER：rank 词前文窗口绑定主语（无主语的 power claim 等于白跑）
@@ -254,7 +261,7 @@ If there is no exact evidence, omit the finding. Return [] when clean. JSON only
 
 
 def _run_soft_check(draft_text: str, proposals: list[dict], ctx: SkillContext) -> list[dict]:
-    if not draft_text:
+    if not draft_text or ctx.llm is None:
         return []
     try:
         from ..control_plane.llm.provider import CacheHint, Message
@@ -268,14 +275,29 @@ def _run_soft_check(draft_text: str, proposals: list[dict], ctx: SkillContext) -
         # M1-⑥：跨章软检查共享稳定前缀（前缀缓存命中），设定语境也让软检查更准
         stable = ctx.workspace.get("stable_context", "")
         prefix = f"{stable}\n\n" if stable else ""
+        # 本章契约（无则未来护栏）与当前世界状态紧跟稳定前缀：检查器要对照
+        # 知情关系/当前境界/数值事实，也要知道契约明确要求的内容不是违规。
+        # 只追加在 stable 之后，稳定前缀字节与 CacheHint 不变。
+        contract_block = ctx.workspace.get("chapter_contract_context") or ctx.workspace.get(
+            "future_guardrails", ""
+        )
+        dynamic = ctx.workspace.get("dynamic_context")
+        if contract_block:
+            prefix += f"{contract_block}\n\n"
+        if dynamic:
+            prefix += (
+                f"## Current world state\n{dynamic}\n\n"
+                if english
+                else f"## 世界状态（当前）\n{dynamic}\n\n"
+            )
         if english:
             user_content = (
-                f"{prefix}Draft chapter:\n\n{draft_text[:8000]}\n\n"
+                f"{prefix}Draft chapter:\n\n{chapter_window(draft_text, english=True)}\n\n"
                 f"Extracted proposal summary:\n{json.dumps(proposals[:5], ensure_ascii=False)}"
             )
         else:
             user_content = (
-                f"{prefix}草稿：\n\n{draft_text[:6000]}\n\n"
+                f"{prefix}草稿：\n\n{chapter_window(draft_text, english=False)}\n\n"
                 f"提案摘要：\n{json.dumps(proposals[:5], ensure_ascii=False)}"
             )
         from ..writing_profiles import compile_system_prompt
@@ -293,23 +315,72 @@ def _run_soft_check(draft_text: str, proposals: list[dict], ctx: SkillContext) -
             cache_hint=CacheHint(user_prefix_chars=len(stable)) if stable else None,
         )
         text = resp.text.strip()
-        if text.startswith("["):
-            from ..craft.findings import normalize_findings
+        # 宽容解析：Gemini flash 等常包 ```json 围栏或附说明文字，只认 startswith("[") 会静默放行
+        data = extract_llm_json(text, list)
+        if data is None:
+            if text:
+                logger.warning(
+                    "continuity soft check: unparseable LLM output, no findings (len=%d): %.200r",
+                    len(text),
+                    text,
+                )
+            return []
+        from ..craft.findings import normalize_findings
 
-            findings = normalize_findings(json.loads(text), draft_text, "llm_soft")
-            if english:
-                findings = [
-                    finding
-                    for finding in findings
-                    if language_matches(finding.get("issue", ""), language)
-                    and (
-                        not finding.get("fix") or language_matches(finding.get("fix", ""), language)
-                    )
-                ]
-            return findings
+        findings = normalize_findings(data, draft_text, "llm_soft")
+        if english:
+            findings = [
+                finding
+                for finding in findings
+                if language_matches(finding.get("issue", ""), language)
+                and (not finding.get("fix") or language_matches(finding.get("fix", ""), language))
+            ]
+        return findings
     except Exception:
         pass
     return []
+
+
+# ── LLM 输出 JSON 宽容提取（continuity / craft / dedup 共用）────────────────────
+
+_FENCE_OPEN_RE = re.compile(r"^```[\w-]*[ \t]*\n?")
+_FENCE_CLOSE_RE = re.compile(r"\n?[ \t]*```\s*$")
+
+
+def extract_llm_json(text: str, expect: type = list) -> Any:
+    """从 LLM 输出中取出 expect 类型（list 或 dict）的 JSON 值；取不到返回 None。
+
+    顺序：剥首尾代码围栏（```json / ```）后整段直解 → 扫描原文，取第一个能完整
+    解析的顶层 JSON 值（raw_decode 保证括号平衡，嵌在其他值内部的不算顶层）。
+    不抛异常；None 由调用方按 fail-open 处理并记 warning。
+    """
+    source = (text or "").strip()
+    if not source:
+        return None
+    body = _FENCE_CLOSE_RE.sub("", _FENCE_OPEN_RE.sub("", source)).strip()
+    try:
+        value = json.loads(body)
+    except ValueError:
+        pass
+    else:
+        if isinstance(value, expect):
+            return value
+    decoder = json.JSONDecoder()
+    i = 0
+    n = len(source)
+    while i < n:
+        if source[i] not in "[{":
+            i += 1
+            continue
+        try:
+            value, end = decoder.raw_decode(source, i)
+        except ValueError:
+            i += 1
+            continue
+        if isinstance(value, expect):
+            return value
+        i = end  # 跳过整个非目标类型的值，不深入其内部
+    return None
 
 
 def _resolve_writing_profile(ctx: SkillContext) -> dict[str, Any]:
@@ -319,5 +390,5 @@ def _resolve_writing_profile(ctx: SkillContext) -> dict[str, Any]:
     return resolve_writing_profile(
         ctx.conn,
         explicit if isinstance(explicit, Mapping) else None,
-        chapter=ctx.target_chapter,
+        chapter=getattr(ctx, "target_chapter", None),
     )

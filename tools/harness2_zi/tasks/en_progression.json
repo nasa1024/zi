@@ -1,0 +1,105 @@
+{
+  "task_id": "en_progression",
+  "domain": "en",
+  "title": "Ashfall Apprentice",
+  "writing": {
+    "content_language": "en-US",
+    "target_market": "global_english",
+    "publication_format": "web_serial",
+    "writing_profile_id": "en_progression_serial_v1",
+    "primary_genre": "fantasy",
+    "story_tags": ["progression", "magic school", "underdog"],
+    "writing_profile_overrides": {"chapter_word_range": [1400, 2200]}
+  },
+  "target_length": {"unit": "words", "value": 1800},
+  "setting": {
+    "premise": "Ren Halloway, a salt-mine runner with a cracked ember core, sneaks into the Cinder Academy entrance trial and learns that his broken core burns ash instead of flame.",
+    "world_setting": "The volcanic city of Kesh lives on ember cores: every child is tested at fifteen, and the Cinder Academy takes only those who can light a trial brazier. Ash is considered dead fuel, useless and unlucky.",
+    "power_system": "Ember Tiers",
+    "power_ranks": ["Spark", "Kindle", "Flame", "Blaze", "Inferno"],
+    "protagonist": "Ren Halloway, sixteen, a salt-mine runner who failed his core test a year ago; stubborn, observant, quietly furious at being written off.",
+    "main_conflict": "Ren must earn a place at the Academy before the mine contract swallows his life, while the instructor who watches ash-burners most closely has reasons to want them gone.",
+    "opening_hook": "On trial day Ren slips past the gate guards with a borrowed token and a core everyone says is dead.",
+    "target_audience": "Progression fantasy readers",
+    "tone": "Determined, gritty, rewarding"
+  },
+  "entities": [
+    {"name": "Ren Halloway", "type": "character", "aliases": ["Ren"]},
+    {"name": "Tamsin Vale", "type": "character", "aliases": ["Tamsin"]},
+    {"name": "Instructor Corvane", "type": "character", "aliases": ["Corvane"]},
+    {"name": "Dellan Marsh", "type": "character", "aliases": ["Dellan"]},
+    {"name": "Cinder Academy", "type": "faction"},
+    {"name": "Kesh Salt Mines", "type": "location"},
+    {"name": "Trial Brazier", "type": "item"},
+    {"name": "Ash Burning", "type": "concept"}
+  ],
+  "facts": [
+    {"op": "add", "fact_type": "character_trait", "entity": "Ren Halloway",
+     "new": {"subject": "Ren Halloway", "predicate": "core condition", "object": "His ember core cracked in a mine collapse; a year ago it failed to light any brazier at the city test"},
+     "valid_from_chapter": 0, "risk_tier": "low"},
+    {"op": "add", "fact_type": "world_rule", "entity": "Cinder Academy",
+     "new": {"subject": "Cinder Academy", "predicate": "entrance rule", "object": "Candidates must light the trial brazier and hold the fire for one hundred heartbeats; anyone caught with a borrowed token is barred for life"},
+     "valid_from_chapter": 0, "risk_tier": "low"},
+    {"op": "add", "fact_type": "world_rule", "entity": "Ash Burning",
+     "new": {"subject": "Ash Burning", "predicate": "common belief", "object": "Ash is dead fuel; a core that produces ash is considered burned out and untrainable"},
+     "valid_from_chapter": 0, "risk_tier": "low"},
+    {"op": "add", "fact_type": "relationship", "entity": "Tamsin Vale",
+     "new": {"subject": "Tamsin Vale", "predicate": "relationship with Ren", "object": "A Kindle-tier academy second-year who grew up two streets from the mines and lent Ren her old token"},
+     "valid_from_chapter": 0, "risk_tier": "low"},
+    {"op": "add", "fact_type": "character_trait", "entity": "Instructor Corvane",
+     "new": {"subject": "Instructor Corvane", "predicate": "role and manner", "object": "Trial proctor at Blaze tier, precise and cold, keeps a private ledger of every failed candidate"},
+     "valid_from_chapter": 0, "risk_tier": "low"},
+    {"op": "add", "fact_type": "character_trait", "entity": "Dellan Marsh",
+     "new": {"subject": "Dellan Marsh", "predicate": "role and manner", "object": "A merchant's son at Spark tier who mocks mine kids and expects to top the trial"},
+     "valid_from_chapter": 0, "risk_tier": "low"}
+  ],
+  "contracts": [
+    {
+      "chapter": 1,
+      "title": "Dead Fuel",
+      "goal": "Ren sneaks into the academy trial on a borrowed token, fails to raise flame at the brazier, and under pressure discovers his cracked core burns ash that holds heat longer than fire, reaching Spark tier.",
+      "must_advance": ["Ren reaches Spark tier by burning ash at the trial brazier"],
+      "must_include_entities": ["Ren Halloway", "Dellan Marsh", "Trial Brazier"],
+      "must_not_reveal": ["Ash burning was the founding art of the Academy before it was outlawed"],
+      "must_not_resolve": ["Whether Ren's borrowed token will be discovered"],
+      "success_criteria": ["The prose shows how Ren gets past the gate", "The prose shows the physical cost of forcing his cracked core", "The chapter ends with someone noticing what Ren did"],
+      "hook_text": "When the ash finally cooled, Instructor Corvane was standing over the brazier, reading Ren's borrowed token with a look of slow recognition.",
+      "target_emotion": "Humiliation turning into defiance",
+      "opening_hook_type": "action",
+      "hook_type": "new_threat",
+      "expectation_score": 4,
+      "polarity": "+",
+      "turning_point": "action",
+      "beats": [
+        {"seq": 1, "beat_type": "setup", "summary": "Ren slipped through the trial gate on Tamsin's old token while Dellan loudly mocked the mine kids in line", "value_axis": "Shame"},
+        {"seq": 2, "beat_type": "turn", "summary": "At the brazier Ren's core sputtered and no flame came, and the crowd started laughing", "value_axis": "Hope to failure", "constraint_level": "hard"},
+        {"seq": 3, "beat_type": "payoff_beat", "summary": "Ren forced the cracked core anyway, gray ash poured into the brazier and held its heat past one hundred heartbeats, and he broke into Spark tier", "value_axis": "Written off to proven", "witnesses": ["Dellan Marsh"], "constraint_level": "hard"},
+        {"seq": 4, "beat_type": "hook", "summary": "Instructor Corvane recognized the borrowed token", "value_axis": "Threat"}
+      ]
+    },
+    {
+      "chapter": 2,
+      "title": "The Ledger",
+      "goal": "Corvane lets Ren stay for the sparring round instead of expelling him; Ren uses ash to smother Dellan's flame and wins his bout, earning a probationary place, but Corvane adds his name to a private ledger.",
+      "must_advance": ["Ren wins his sparring bout against Dellan and earns probationary admission"],
+      "must_include_entities": ["Ren Halloway", "Tamsin Vale", "Instructor Corvane", "Cinder Academy"],
+      "must_not_reveal": ["Ash burning was the founding art of the Academy before it was outlawed", "Corvane once burned ash himself"],
+      "must_not_resolve": ["Why Corvane keeps a ledger of failed candidates"],
+      "success_criteria": ["The prose shows the bout move by move with a clear tactical turn", "At least two onlookers react visibly to Ren's win", "The chapter ends on a new threat tied to Corvane"],
+      "hook_text": "That night Tamsin found the ledger open on Corvane's desk; under a column of crossed-out names, Ren's was written in fresh ink.",
+      "target_emotion": "Triumph shadowed by dread",
+      "opening_hook_type": "dialogue",
+      "hook_type": "new_threat",
+      "expectation_score": 4,
+      "polarity": "±",
+      "turning_point": "action",
+      "beats": [
+        {"seq": 1, "beat_type": "setup", "summary": "Corvane pocketed the token and, to everyone's surprise, sent Ren to the sparring ring instead of the gate", "value_axis": "Doom to reprieve"},
+        {"seq": 2, "beat_type": "tension_point", "summary": "Dellan's flame scorched Ren's sleeve and drove him to the edge of the ring", "value_axis": "Danger rising", "constraint_level": "hard"},
+        {"seq": 3, "beat_type": "payoff_beat", "summary": "Ren spread a ring of ash that starved Dellan's fire of air and knocked him down while the hall went silent", "value_axis": "Mocked to feared", "witnesses": ["Tamsin Vale", "Dellan Marsh"], "constraint_level": "hard"},
+        {"seq": 4, "beat_type": "aftermath", "summary": "Ren received a probationary badge, and Tamsin warned him not to thank Corvane yet", "value_axis": "Relief"},
+        {"seq": 5, "beat_type": "hook", "summary": "Tamsin found Ren's name freshly written in Corvane's ledger", "value_axis": "New threat"}
+      ]
+    }
+  ]
+}

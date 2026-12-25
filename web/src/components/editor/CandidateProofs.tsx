@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import type { JSX } from 'react';
 import type { PipelineRunDetail } from '../../api/types';
 import '../../styles/writing-redesign.css';
 

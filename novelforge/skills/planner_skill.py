@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import re
+from typing import Any
 
 from ..control_plane.llm.tiers import ModelTier
 from ..control_plane.skill_base import DoDOutcome, SkillContext, SkillResult
@@ -69,10 +70,10 @@ class PlannerSkill:
     contract = _CONTRACT
 
     def run(self, ctx: SkillContext) -> SkillResult:
-        recall: object = ctx.workspace.get("recall_pack")
+        recall: Any = ctx.workspace.get("recall_pack")
         chapter_goal: str = ctx.workspace.get("chapter_goal", "")
         profile = ctx.workspace.get("writing_profile") or get_project_writing_profile(
-            ctx.conn,
+            ctx.require_conn(),
             chapter=ctx.target_chapter,
         )
         is_english = str(profile.get("content_language") or "").startswith("en")
@@ -128,13 +129,14 @@ class PlannerSkill:
 
         from ..control_plane.llm.provider import CacheHint, Message
 
-        model_id = ctx.llm.model_for(ModelTier.MID)
-        caps = ctx.llm._provider.capabilities(model_id)
+        llm = ctx.require_llm()
+        model_id = llm.model_for(ModelTier.MID)
+        caps = llm._provider.capabilities(model_id)
         max_out = min(caps.max_tokens_out, 4096)  # Planner 输出短，4096 够用
 
         # P0#2（generate_validated 全场景覆盖）：MID 起跑，JSON 畸形/无 hook 等
         # 结构性失败自动升 STRONG 抢救，而非静默落进单条 setup 兜底。
-        result = ctx.llm.generate_validated(
+        result = llm.generate_validated(
             ModelTier.MID,
             [Message(role="user", content=user_msg)],
             parse=lambda text: _parse_beats_strict(

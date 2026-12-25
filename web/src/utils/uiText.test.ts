@@ -6,22 +6,30 @@ import {
   arcTypeLabel,
   audienceRatingLabel,
   beatTypeLabel,
+  blueprintStageLabel,
+  blueprintStatusLabel,
+  characterSlotLabel,
   contentLanguageLabel,
   contentUnitLabel,
   factTypeLabel,
   genreLabel,
   governanceModeLabel,
   interactionModeLabel,
+  endingHookLabel,
   memoryWarningText,
+  openingHookLabel,
   planActionLabel,
   planReasonLabel,
   planStatusLabel,
+  polarityLabel,
   publicationFormatLabel,
+  referenceRoleLabel,
   riskTierLabel,
   searchModeLabel,
   targetMarketLabel,
   targetStateKeyLabel,
   targetStateValueLabel,
+  turningPointLabel,
   userFacingError,
   systemCopyText,
   writingProfileDescription,
@@ -79,6 +87,32 @@ describe('uiText', () => {
     expect(systemCopyText('模型裁决失败，已确定性回退：TypeError')).toBe(
       '智能推荐暂不可用：已按候选评分自动选择。',
     );
+  });
+
+  it('labels reference-blueprint enums in Chinese and never leaks raw keys', () => {
+    expect(referenceRoleLabel('structure')).toBe('结构骨架');
+    expect(referenceRoleLabel('setting')).toBe('世界观设定');
+    expect(referenceRoleLabel('bogus')).toBe('综合学习');
+    expect(characterSlotLabel('love_interest')).toBe('情感线');
+    expect(characterSlotLabel('antagonist')).toBe('反派');
+    expect(characterSlotLabel('sidekick')).toBe('其他');
+    expect(polarityLabel('+')).toBe('扬');
+    expect(polarityLabel('-')).toBe('抑');
+    expect(polarityLabel('±')).toBe('抑扬交错');
+    expect(polarityLabel(null)).toBe('未标注');
+    expect(turningPointLabel('revelation')).toBe('揭示转折');
+    expect(turningPointLabel(null)).toBe('无明显转折');
+    expect(blueprintStatusLabel('analyzing')).toBe('拆解中');
+    expect(blueprintStatusLabel('applied')).toBe('已应用');
+    expect(blueprintStageLabel('archetype')).toBe('拆解人物与设定');
+    expect(blueprintStageLabel('unknown_stage')).toBe('准备拆解');
+    // 同一个英文 key 在章首/章尾枚举里含义不同：action 是章首"动作"，reveal 是章尾"揭秘"。
+    expect(openingHookLabel('action')).toBe('动作');
+    expect(openingHookLabel('flashback')).toBe('倒叙');
+    expect(endingHookLabel('power_tease')).toBe('力量预告');
+    expect(endingHookLabel('cliffhanger')).toBe('命悬一线');
+    expect(endingHookLabel('other')).toBe('其他');
+    expect(openingHookLabel('cliffhanger')).toBe('其他');
   });
 
   it('translates real memory health warnings without exposing storage-layer names', () => {

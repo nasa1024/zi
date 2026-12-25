@@ -377,6 +377,78 @@ const SYSTEM_COPY_EXACT: TextMap = {
   project_create: '创建作品时生成',
 };
 
+// 参考书拆解（Reference Blueprint）
+const REFERENCE_ROLES: TextMap = {
+  all: '综合学习',
+  structure: '结构骨架',
+  style: '文风笔触',
+  setting: '世界观设定',
+};
+
+const CHARACTER_SLOTS: TextMap = {
+  protagonist: '主角',
+  rival: '对手',
+  ally: '盟友',
+  mentor: '导师',
+  love_interest: '情感线',
+  antagonist: '反派',
+  other: '其他',
+};
+
+const POLARITIES: TextMap = {
+  '+': '扬',
+  '-': '抑',
+  '±': '抑扬交错',
+};
+
+const TURNING_POINTS: TextMap = {
+  action: '行动转折',
+  revelation: '揭示转折',
+};
+
+const BLUEPRINT_STATUSES: TextMap = {
+  analyzing: '拆解中',
+  analyzed: '已拆解',
+  failed: '失败',
+  applied: '已应用',
+};
+
+const BLUEPRINT_STAGES: TextMap = {
+  structure: '拆解结构骨架',
+  style: '拆解文风笔触',
+  archetype: '拆解人物与设定',
+  done: '整理拆解结果',
+};
+
+// 与 novelforge/craft/hooks.py 的 OPENING_HOOK_TYPES / ENDING_HOOK_TYPES 中文名一致。
+const OPENING_HOOKS: TextMap = {
+  suspense: '悬念',
+  conflict: '冲突',
+  dialogue: '对话切入',
+  action: '动作',
+  anomaly: '反常',
+  crisis: '危机',
+  flashback: '倒叙',
+  other: '其他',
+};
+
+const ENDING_HOOKS: TextMap = {
+  cliffhanger: '命悬一线',
+  reversal: '反转',
+  reveal: '揭秘',
+  new_threat: '新威胁',
+  mystery: '新谜团',
+  promise: '承诺约战',
+  arrival: '神秘登场',
+  decision: '重大抉择',
+  countdown: '倒计时',
+  loss: '失去代价',
+  power_tease: '力量预告',
+  relationship: '关系变化',
+  humiliation: '受辱蓄势',
+  other: '其他',
+};
+
 const TARGET_STATE_VALUES: TextMap = {
   advanced: '已推进',
   unchanged: '保持不变',
@@ -556,6 +628,38 @@ export function planReasonLabel(value: unknown, status?: unknown): string {
   if (PLAN_REASONS[text]) return PLAN_REASONS[text];
   if (containsChinese(text)) return text;
   return status === 'active' ? '系统生成的当前版本' : '历史计划调整';
+}
+
+export function referenceRoleLabel(value: unknown): string {
+  return mapped(value, REFERENCE_ROLES, '综合学习');
+}
+
+export function characterSlotLabel(value: unknown): string {
+  return mapped(value, CHARACTER_SLOTS, '其他');
+}
+
+export function polarityLabel(value: unknown): string {
+  return mapped(value, POLARITIES, '未标注');
+}
+
+export function turningPointLabel(value: unknown): string {
+  return mapped(value, TURNING_POINTS, '无明显转折');
+}
+
+export function blueprintStatusLabel(value: unknown): string {
+  return mapped(value, BLUEPRINT_STATUSES, '状态待确认');
+}
+
+export function blueprintStageLabel(value: unknown): string {
+  return mapped(value, BLUEPRINT_STAGES, '准备拆解');
+}
+
+export function openingHookLabel(value: unknown): string {
+  return mapped(value, OPENING_HOOKS, '其他');
+}
+
+export function endingHookLabel(value: unknown): string {
+  return mapped(value, ENDING_HOOKS, '其他');
 }
 
 export function systemCopyText(value: unknown, fallback = '创作信息已记录'): string {

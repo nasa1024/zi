@@ -1,10 +1,15 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import type { JSX } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { ApiError, api } from '../api/client';
 import { useHealth, useProjects } from '../api/hooks';
-import type { AgentSessionSummary, ProjectResponse } from '../api/types';
+import type { AgentSessionSummary, ColdStartJobInfo, ProjectResponse } from '../api/types';
 import ArchiveProjectDialog from '../components/studio/ArchiveProjectDialog';
 import CreateProjectModal from '../components/studio/CreateProjectModal';
+import type { CreateProjectCreatedOptions } from '../components/studio/CreateProjectModal';
+import ImportManuscriptModal from '../components/studio/ImportManuscriptModal';
+import type { ImportResumeTarget } from '../components/studio/ImportManuscriptModal';
+import ExportMenu from '../components/ui/ExportMenu';
 import SkipLink from '../components/ui/SkipLink';
 import { useDocumentTitle } from '../hooks/useDocumentTitle';
 import {
@@ -270,6 +275,9 @@ export default function StudioPage(): JSX.Element {
   const navigate = useNavigate();
   const location = useLocation();
   const [modalOpen, setModalOpen] = useState(false);
+  const [importModalOpen, setImportModalOpen] = useState(false);
+  const [resumeImportTarget, setResumeImportTarget] = useState<ImportResumeTarget | null>(null);
+  const [importJobByProject, setImportJobByProject] = useState<Record<string, ColdStartJobInfo | null>>({});
   const [search, setSearch] = useState('');
   const [filter, setFilter] = useState<ShelfFilter>('all');
   const [sort, setSort] = useState<ShelfSort>('recent');
@@ -362,11 +370,50 @@ export default function StudioPage(): JSX.Element {
     return () => { alive = false; };
   }, [activeProjects, sessionRefreshKey]);
 
-  const handleCreated = useCallback((project: ProjectResponse) => {
+  // Query active or errored cold-start import jobs per project so authors can
+  // monitor or resume imports after refreshing Studio.
+  useEffect(() => {
+    let alive = true;
+    if (projects.length === 0) {
+      setImportJobByProject({});
+      return () => { alive = false; };
+    }
+    const loadJobs = async () => {
+      const entries = await Promise.all(projects.map(async (project) => {
+        try {
+          const jobs = await api.listColdStartJobs(project.project_id);
+          const relevant = jobs.find((j) => j.status === 'running' || j.status === 'error') ?? null;
+          return [project.project_id, relevant] as const;
+        } catch {
+          return [project.project_id, null] as const;
+        }
+      }));
+      if (alive) {
+        setImportJobByProject(Object.fromEntries(entries));
+      }
+    };
+    void loadJobs();
+    return () => { alive = false; };
+  }, [projects, sessionRefreshKey]);
+
+  const hasRunningImport = useMemo(
+    () => Object.values(importJobByProject).some((job) => job?.status === 'running'),
+    [importJobByProject],
+  );
+
+  useEffect(() => {
+    if (!hasRunningImport) return undefined;
+    const timer = window.setTimeout(() => {
+      setSessionRefreshKey((value) => value + 1);
+    }, 3000);
+    return () => window.clearTimeout(timer);
+  }, [hasRunningImport, importJobByProject]);
+
+  const handleCreated = useCallback((project: ProjectResponse, options?: CreateProjectCreatedOptions) => {
     addProject(project);
     setModalOpen(false);
     refetch();
-    navigate(`/studio/${encodeURIComponent(project.project_id)}/plan`);
+    navigate(`/studio/${encodeURIComponent(project.project_id)}/plan${options?.reference ? '#reference' : ''}`);
   }, [addProject, navigate, refetch]);
 
   const handleArchived = useCallback((archived: ProjectResponse) => {
@@ -464,7 +511,19 @@ export default function StudioPage(): JSX.Element {
             <p>每一本书都记得你停在哪里。选一本，zi 会把下一步放到你面前。</p>
           </div>
           <div className="shelf-hero-actions">
-            <button type="button" className="picker-new-book" onClick={() => setModalOpen(true)}>＋ 新建一本书</button>
+            <div className="shelf-hero-btn-group">
+              <button type="button" className="picker-new-book" onClick={() => setModalOpen(true)}>＋ 新建一本书</button>
+              <button
+                type="button"
+                className="picker-import-book"
+                onClick={() => {
+                  setResumeImportTarget(null);
+                  setImportModalOpen(true);
+                }}
+              >
+                导入存量稿件
+              </button>
+            </div>
             <div className="shelf-hero-stats" aria-label="书架概览">
               <span><b>{chapterCount}</b> 已写章节</span>
               <span><b>{decisionCount}</b> 待你决定</span>
@@ -486,7 +545,19 @@ export default function StudioPage(): JSX.Element {
             <span>书架空空</span>
             <h2>说一句脑洞，先把第一幕点亮</h2>
             <p>不用先填完整设定。告诉 zi 你想写什么，它会先给你 3 条可比较的故事方向。</p>
-            <button type="button" onClick={() => setModalOpen(true)}>开始第一本书</button>
+            <div className="shelf-empty-actions">
+              <button type="button" onClick={() => setModalOpen(true)}>开始第一本书</button>
+              <button
+                type="button"
+                className="secondary"
+                onClick={() => {
+                  setResumeImportTarget(null);
+                  setImportModalOpen(true);
+                }}
+              >
+                导入存量稿件
+              </button>
+            </div>
           </section>
         ) : (
           <>
@@ -668,6 +739,34 @@ export default function StudioPage(): JSX.Element {
                         <div><dt>章节</dt><dd>{project.chapter_count}</dd></div>
                         <div><dt>已确认设定</dt><dd>{project.canon_fact_count}</dd></div>
                       </dl>
+                      {importJobByProject[project.project_id] && (() => {
+                        const activeJob = importJobByProject[project.project_id]!;
+                        return (
+                          <div className={`shelf-import-banner status-${activeJob.status}`}>
+                            <div>
+                              <strong>
+                                {activeJob.status === 'running'
+                                  ? `正在导入：${activeJob.chapters_done}/${activeJob.chapters_total} 章`
+                                  : `导入失败：${activeJob.error || '请查看详情'}`}
+                              </strong>
+                              <small>已抽取 {activeJob.proposals_extracted} 条提案</small>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setResumeImportTarget({
+                                  projectId: project.project_id,
+                                  projectName: project.name,
+                                  job: activeJob,
+                                });
+                                setImportModalOpen(true);
+                              }}
+                            >
+                              查看进度
+                            </button>
+                          </div>
+                        );
+                      })()}
                       {project.archived ? (
                         <div className="project-book-actions">
                           <button
@@ -676,6 +775,20 @@ export default function StudioPage(): JSX.Element {
                           >
                             看规划
                           </button>
+                          <ExportMenu
+                            projectId={project.project_id}
+                            buttonLabel="导出"
+                            buttonClassName="shelf-export-btn"
+                            align="right"
+                            placement="up"
+                            options={[
+                              { id: 'book-md', label: '全书 Markdown (.md)', detail: '按章升序合并正文', params: { format: 'md', scope: 'book' } },
+                              { id: 'book-md-bible', label: '全书 + 世界观 (.md)', detail: '附带 Story Bible 附录', params: { format: 'md', scope: 'book', include_bible: true } },
+                              { id: 'book-txt', label: '全书纯文本 (.txt)', detail: '适合本地阅读与备份', params: { format: 'txt', scope: 'book' } },
+                              { id: 'bible-md', label: '世界观设定集 (.md)', detail: '仅导出已确认设定', params: { format: 'md', scope: 'bible' } },
+                              { id: 'bible-txt', label: '世界观纯文本 (.txt)', detail: '纯文本格式世界观', params: { format: 'txt', scope: 'bible' } },
+                            ]}
+                          />
                           <button
                             type="button"
                             className="primary"
@@ -689,6 +802,20 @@ export default function StudioPage(): JSX.Element {
                       ) : (
                         <div className="project-book-actions">
                           <button type="button" onClick={() => navigate(`/studio/${encodeURIComponent(project.project_id)}/plan`)}>看规划</button>
+                          <ExportMenu
+                            projectId={project.project_id}
+                            buttonLabel="导出"
+                            buttonClassName="shelf-export-btn"
+                            align="right"
+                            placement="up"
+                            options={[
+                              { id: 'book-md', label: '全书 Markdown (.md)', detail: '按章升序合并正文', params: { format: 'md', scope: 'book' } },
+                              { id: 'book-md-bible', label: '全书 + 世界观 (.md)', detail: '附带 Story Bible 附录', params: { format: 'md', scope: 'book', include_bible: true } },
+                              { id: 'book-txt', label: '全书纯文本 (.txt)', detail: '适合本地阅读与备份', params: { format: 'txt', scope: 'book' } },
+                              { id: 'bible-md', label: '世界观设定集 (.md)', detail: '仅导出已确认设定', params: { format: 'md', scope: 'bible' } },
+                              { id: 'bible-txt', label: '世界观纯文本 (.txt)', detail: '纯文本格式世界观', params: { format: 'txt', scope: 'bible' } },
+                            ]}
+                          />
                           <button
                             type="button"
                             className="primary"
@@ -722,6 +849,22 @@ export default function StudioPage(): JSX.Element {
         )}
       </main>
       <CreateProjectModal open={modalOpen} onClose={() => setModalOpen(false)} onCreated={handleCreated} />
+      <ImportManuscriptModal
+        open={importModalOpen}
+        onClose={() => {
+          setImportModalOpen(false);
+          setResumeImportTarget(null);
+          setSessionRefreshKey((value) => value + 1);
+        }}
+        onProjectCreated={(created) => {
+          addProject(created);
+        }}
+        onImportCompleted={() => {
+          refetch();
+          setSessionRefreshKey((value) => value + 1);
+        }}
+        resumeTarget={resumeImportTarget}
+      />
       <ArchiveProjectDialog
         project={archiveTarget?.project ?? null}
         open={Boolean(archiveTarget)}

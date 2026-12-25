@@ -595,12 +595,15 @@ CREATE TABLE IF NOT EXISTS scene_vec (
     chapter      INTEGER NOT NULL,
     dim          INTEGER NOT NULL,
     vec_json     TEXT NOT NULL,
+    vec_blob     BLOB,
     model        TEXT,
     version      TEXT,
     content_hash TEXT,
     created_at   TEXT NOT NULL DEFAULT (datetime('now'))
 );
 CREATE INDEX IF NOT EXISTS idx_scene_vec_chapter ON scene_vec(chapter);
+CREATE INDEX IF NOT EXISTS idx_scene_vec_lookup
+    ON scene_vec(model, version, dim, chapter);
 
 -- 9) governance: staging + audit + review queue (tables created now; flow=MVP1)
 CREATE TABLE IF NOT EXISTS fact_candidates (

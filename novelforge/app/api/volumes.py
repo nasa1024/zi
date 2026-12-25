@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import sqlite3
 import uuid
+from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Response
 
@@ -205,7 +206,7 @@ def _load_plot_setting(conn) -> dict:
         "target_audience",
         "tone",
     )
-    setting = {k: get_meta(conn, k) for k in keys}
+    setting: dict[str, Any] = {k: get_meta(conn, k) for k in keys}
     ranks = conn.execute("SELECT rank_name FROM power_ranks ORDER BY rank_order").fetchall()
     setting["power_ranks"] = [r["rank_name"] for r in ranks]
     return setting
@@ -711,7 +712,7 @@ def update_chapter_card(
         updates = req.model_dump(exclude_none=True)
         if not updates:
             return current
-        payload = {
+        payload: dict[str, Any] = {
             "chapter": chapter,
             "title": current.title,
             "goal": current.goal or "推进本章目标",
@@ -754,9 +755,8 @@ def update_chapter_card(
             source="manual_edit",
             options=[option],
         )
-        service = PlanningService(
-            db_path=(registry.get(project_id).db_path if registry.get(project_id) else None)
-        )
+        meta = registry.get(project_id)
+        service = PlanningService(db_path=(meta.db_path if meta else None))
         decision = service.create_compatibility_decision(
             conn,
             project_id=project_id,
@@ -772,7 +772,10 @@ def update_chapter_card(
             reason="manual_edit",
         )
         conn.commit()
-        return _load_chapter_card(conn, chapter)
+        updated = _load_chapter_card(conn, chapter)
+        if updated is None:
+            raise HTTPException(404, f"chapter_cards 无第 {chapter} 章")
+        return updated
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
     finally:

@@ -27,6 +27,7 @@ from typing import Any
 from ..config import PromiseConfig
 from ..ids import new_id
 from ..planning.contract_fields import normalize_promise_actions
+from ..text_metrics import language_matches
 
 logger = logging.getLogger(__name__)
 
@@ -956,6 +957,16 @@ def _ctx_language(ctx: Any) -> str:
     return "zh-CN"
 
 
+def _rows_in_language(rows: list[dict], language: str) -> list[dict]:
+    """English projects: drop old Chinese ledger rows (they stay in the ledger, still settled).
+
+    Shared by ``craft_checks`` and ``draft_brief`` so the check never warns about a
+    promise the drafter was not reminded of."""
+    if _lang(language) != "en":
+        return rows
+    return [r for r in rows if language_matches(f"{r['label']} {r['description'] or ''}", language)]
+
+
 def craft_checks(ctx: Any) -> list[dict]:
     """Deterministic promise-ledger warnings for the chapter being checked.
 
@@ -972,12 +983,12 @@ def craft_checks(ctx: Any) -> list[dict]:
     if not cfg.enabled or not draft.strip():
         return []
 
-    open_rows = fetch_open_promises(conn, as_of_chapter=chapter)
+    language = _ctx_language(ctx)
+    open_rows = _rows_in_language(fetch_open_promises(conn, as_of_chapter=chapter), language)
     actions = contract_promise_actions(workspace, chapter)
     opening = chapter == cfg.opening_window_chapters
     if not open_rows and not actions and not (opening and _ledger_has_rows(conn)):
         return []
-    language = _ctx_language(ctx)
     lang = _lang(language)
     matcher = DraftMatcher(draft)
     all_rows = fetch_promises(conn, as_of_chapter=chapter, open_only=False) if actions else []
@@ -1198,7 +1209,7 @@ def _check_contract(
     limit = max(1, _int(cfg.max_payoffs_per_chapter, 2) or 2)
     if len(payoffs) > limit and _volume_end(workspace) != chapter:
         labels = [
-            (row or {}).get("label") or action.get("label") or action.get("promise_id")
+            str((row or {}).get("label") or action.get("label") or action.get("promise_id") or "")
             for action, row in payoffs
         ]
         out.append(
@@ -1261,7 +1272,7 @@ def draft_brief(
     nouns = _ACTION_NOUNS[lang]
     desc_limit = 60 if lang == "zh" else 140
 
-    open_rows = fetch_open_promises(conn, as_of_chapter=chapter)
+    open_rows = _rows_in_language(fetch_open_promises(conn, as_of_chapter=chapter), language)
     actions = contract_promise_actions(workspace, chapter)
     if not open_rows and not actions:
         return ""

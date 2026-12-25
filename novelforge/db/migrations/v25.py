@@ -1,7 +1,7 @@
-"""Migration v24 -> v25: add covering indexes on sessions and decision_sets.
+"""Migration v24 -> v25: add nullable vec_blob column and composite lookup index to scene_vec.
 
-Eliminates full table scans and temporary B-tree sorting when listing recent
-agent sessions and looking up the latest resolved decision per session.
+Existing rows preserve vec_json with vec_blob=NULL so semantic recall falls back
+to vec_json seamlessly without requiring an immediate full re-embed on startup.
 """
 
 from __future__ import annotations
@@ -13,14 +13,10 @@ from . import column_exists, register, table_exists
 
 @register("25")
 def migrate_v25(conn: sqlite3.Connection) -> None:
-    if table_exists(conn, "sessions") and column_exists(conn, "sessions", "ended_at"):
-        conn.execute(
-            "CREATE INDEX IF NOT EXISTS idx_sessions_started_at"
-            " ON sessions(started_at DESC, actor, client, id, ended_at)"
-        )
-    if table_exists(conn, "decision_sets") and column_exists(conn, "decision_sets", "resolved_at"):
-        conn.execute(
-            "CREATE INDEX IF NOT EXISTS idx_decision_sets_session_resolved"
-            " ON decision_sets(session_id, resolved_at)"
-            " WHERE status IN ('selected', 'auto_selected')"
-        )
+    if not table_exists(conn, "scene_vec"):
+        return
+    if not column_exists(conn, "scene_vec", "vec_blob"):
+        conn.execute("ALTER TABLE scene_vec ADD COLUMN vec_blob BLOB")
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_scene_vec_lookup ON scene_vec(model, version, dim, chapter)"
+    )

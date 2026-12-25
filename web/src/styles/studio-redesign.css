@@ -481,6 +481,127 @@
 .shelf-empty h2 { font-size: clamp(1.8rem, 4vw, 2.55rem); }
 .shelf-load-error > span { color: var(--orange-text); }
 
+.shelf-hero-btn-group {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 10px;
+}
+
+.picker-import-book {
+  padding: 14px 20px;
+  border: 2px solid var(--ink);
+  border-radius: 999px;
+  background: var(--cream);
+  color: var(--ink);
+  box-shadow: 4px 4px 0 var(--ink);
+  font: 400 .94rem/1 var(--font-cn);
+  cursor: pointer;
+  transition: transform .12s, box-shadow .12s, background .12s;
+}
+
+.picker-import-book:hover {
+  background: var(--lime);
+  transform: translate(-2px, -2px);
+  box-shadow: 6px 6px 0 var(--ink);
+}
+
+.shelf-empty-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 12px;
+  margin-top: 20px;
+}
+
+.shelf-empty-actions > button {
+  margin-top: 0;
+}
+
+.shelf-empty-actions > button.secondary {
+  background: var(--cream);
+  color: var(--ink);
+  border: 2px solid var(--ink);
+  box-shadow: 4px 4px 0 var(--ink);
+}
+
+.shelf-import-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-top: 12px;
+  padding: 9px 11px;
+  border: 1.5px solid var(--ink);
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--blue) 12%, var(--cream));
+  font-size: .74rem;
+}
+
+.shelf-import-banner.status-error {
+  border-color: var(--pink);
+  background: color-mix(in srgb, var(--pink) 14%, var(--cream));
+}
+
+.shelf-import-banner strong {
+  display: block;
+  font-size: .75rem;
+}
+
+.shelf-import-banner small {
+  color: var(--ink-soft);
+  font: 500 .62rem/1.3 var(--font-mono);
+}
+
+.shelf-import-banner button {
+  flex: none;
+  padding: 6px 10px;
+  border: 1.5px solid var(--ink);
+  border-radius: 999px;
+  background: var(--cream);
+  color: var(--ink);
+  font: 600 .68rem/1 var(--font-body);
+  cursor: pointer;
+}
+
+.shelf-project-card .project-book-actions {
+  flex-wrap: wrap;
+}
+
+.shelf-export-btn {
+  padding: 10px 13px;
+  border: 2px solid var(--ink);
+  border-radius: 999px;
+  background: var(--cream);
+  color: var(--ink);
+  font: 500 .78rem/1 var(--font-body);
+  cursor: pointer;
+  transition: background .12s, transform .12s;
+}
+
+.shelf-export-btn:hover:not(:disabled) {
+  background: var(--lime);
+}
+
+.shelf-project-card .project-book-actions .nf-export-popover {
+  left: 50%;
+  right: auto;
+  transform: translateX(-50%);
+}
+
+.shelf-project-card .project-book-actions .nf-export-item {
+  border: 1.5px solid transparent;
+  border-radius: 9px;
+  box-shadow: none;
+  background: transparent;
+  padding: 9px 11px;
+}
+
+.shelf-project-card .project-book-actions .nf-export-item:hover:not(:disabled) {
+  border-color: var(--ink);
+  background: var(--cream-2);
+}
+
 @media (max-width: 860px) {
   .shelf-hero { align-items: start; flex-direction: column; gap: 22px; }
   .shelf-hero-actions { width: 100%; justify-items: start; }
