@@ -6,6 +6,7 @@ from fastapi import APIRouter, Depends, HTTPException
 
 from ...writing_profiles import (
     WritingProfileError,
+    build_selection_profile_envelope,
     get_project_writing_profile,
     normalize_writing_selection,
 )
@@ -227,16 +228,7 @@ def suggest_setting(req: SettingSuggestRequest):
             "avoid": req.avoid,
             **writing,
         }
-        ws["writing_profile"] = {
-            **writing,
-            "profile_id": writing["writing_profile_id"],
-            "profile_version": 1,
-            "writing_profile_version": 1,
-            "cache_key": (
-                f"{writing['content_language']}:{writing['writing_profile_id']}:"
-                f"1:{writing['prompt_version']}"
-            ),
-        }
+        ws["writing_profile"] = build_selection_profile_envelope(writing, normalized=True)
         if not ws.get("genre"):
             ws["genre"] = writing.get("primary_genre")
         ctx = SkillContext(
@@ -264,8 +256,11 @@ def suggest_setting(req: SettingSuggestRequest):
 
 
 @router.get("", response_model=list[ProjectResponse])
-def list_projects(registry: ProjectRegistry = Depends(get_registry)):
-    return [_response(registry, pm) for pm in registry.list_all()]
+def list_projects(
+    include_archived: bool = False,
+    registry: ProjectRegistry = Depends(get_registry),
+):
+    return [_response(registry, pm) for pm in registry.list_all(include_archived=include_archived)]
 
 
 @router.get("/{project_id}", response_model=ProjectResponse)
@@ -287,3 +282,14 @@ def archive_project(
     ok = registry.archive(project_id)
     if not ok:
         raise HTTPException(404, f"项目不存在: {project_id}")
+
+
+@router.post("/{project_id}/restore", response_model=ProjectResponse)
+def restore_project(
+    project_id: str,
+    registry: ProjectRegistry = Depends(get_registry),
+):
+    pm = registry.restore(project_id)
+    if pm is None:
+        raise HTTPException(404, f"项目不存在: {project_id}")
+    return _response(registry, pm)

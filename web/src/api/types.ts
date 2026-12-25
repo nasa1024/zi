@@ -780,7 +780,7 @@ export interface ChapterDraft {
 
 export interface ChapterDraftUpdateRequest {
   draft_text: string;
-  base_revision_id: string;
+  base_revision_id: string | null;
 }
 
 export interface PlanningWindowGenerateRequest {

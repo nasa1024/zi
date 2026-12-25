@@ -592,8 +592,9 @@ export const api = {
     return request<HealthResponse>('GET', '/health');
   },
 
-  listProjects(): Promise<ProjectResponse[]> {
-    return request<ProjectResponse[]>('GET', '/v1/projects');
+  listProjects(options?: { includeArchived?: boolean }): Promise<ProjectResponse[]> {
+    const query = options?.includeArchived ? '?include_archived=true' : '';
+    return request<ProjectResponse[]>('GET', `/v1/projects${query}`);
   },
 
   createProject(req: ProjectCreateRequest): Promise<ProjectResponse> {
@@ -785,6 +786,10 @@ export const api = {
 
   archiveProject(id: string): Promise<void> {
     return request<void>('DELETE', `/v1/projects/${encodeURIComponent(id)}`);
+  },
+
+  restoreProject(id: string): Promise<ProjectResponse> {
+    return request<ProjectResponse>('POST', `/v1/projects/${encodeURIComponent(id)}/restore`);
   },
 
   seed(id: string, req: SeedRequest): Promise<SeedResponse> {
