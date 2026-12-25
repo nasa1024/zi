@@ -376,7 +376,7 @@ class ChapterBatchDraftSkill:
 
         ws = ctx.workspace
         profile = ws.get("writing_profile") or get_project_writing_profile(
-            ctx.conn,
+            ctx.require_conn(),
             chapter=ctx.target_chapter,
         )
         language = str(profile.get("content_language") or "zh-CN")
@@ -397,12 +397,13 @@ class ChapterBatchDraftSkill:
         )
 
         per_chapter = per_chapter_output_tokens(profile, target_chars)
-        caps = provider_capabilities(ctx.llm)
+        llm = ctx.require_llm()
+        caps = provider_capabilities(llm)
         max_out = len(chapters) * per_chapter
         if caps is not None:
             max_out = min(max_out, int(caps.max_tokens_out))
 
-        resp = ctx.llm.generate(
+        resp = llm.generate(
             ModelTier.STRONG,
             [Message(role="user", content=user_msg)],
             system=compile_system_prompt(_SYSTEM, profile, english_system=_SYSTEM_EN),

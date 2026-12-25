@@ -160,7 +160,7 @@ class SettingGenSkill:
 
         from ..control_plane.llm.provider import CacheHint, Message
 
-        result = ctx.llm.generate_validated(
+        result = ctx.require_llm().generate_validated(
             ModelTier.MID,
             [Message(role="user", content=user_msg)],
             parse=lambda txt: _parse_candidates(

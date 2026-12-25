@@ -24,7 +24,9 @@ _ASCII_RE = re.compile(r"[a-z0-9]+")
 class Embedder(Protocol):
     """embedding 后端协议。换本地模型/在线 API 只需实现这三样。"""
 
-    dim: int
+    @property
+    def dim(self) -> int: ...
+
     name: str
     version: str
 

@@ -12,6 +12,7 @@ from __future__ import annotations
 import json
 import re
 import sqlite3
+from typing import Any
 
 from ..control_plane.llm.tiers import ModelTier
 from ..ids import new_id
@@ -50,7 +51,7 @@ def settle_foreshadow(
 
     解析/调用失败抛异常，由调用方（orchestrator 结算块降级保护）处理。
     """
-    report = {
+    report: dict[str, Any] = {
         "mentions": 0,
         "advances": 0,
         "payoffs": 0,

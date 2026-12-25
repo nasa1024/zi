@@ -21,14 +21,16 @@ def _canonical_json(value: dict) -> str:
 
 
 def _atom_text(proposal: dict) -> str:
-    payload = proposal.get("new") if isinstance(proposal.get("new"), dict) else {}
+    raw_new = proposal.get("new")
+    payload = raw_new if isinstance(raw_new, dict) else {}
     parts = [payload.get("subject"), payload.get("predicate"), payload.get("object")]
     text = " ".join(str(p).strip() for p in parts if p is not None and str(p).strip())
     return text or _canonical_json(proposal)
 
 
 def _evidence_tokens(proposal: dict) -> list[tuple[str, int]]:
-    payload = proposal.get("new") if isinstance(proposal.get("new"), dict) else {}
+    raw_new = proposal.get("new")
+    payload = raw_new if isinstance(raw_new, dict) else {}
     raw: list[tuple[object, int]] = [
         (payload.get("object"), 4),
         (payload.get("predicate"), 2),
@@ -74,7 +76,7 @@ def persist_proposal_atoms(
     extracted_by: str = "chapter_draft_proposal_v1",
     cold_start: bool = False,
     commit: bool = True,
-) -> dict[str, object]:
+) -> dict[str, int]:
     """幂等保存 proposals 为 L1 atoms，并标记对应 draft 已完成 L1。"""
     proposal_list = [normalize_proposal_fact_type(dict(p)) for p in proposals]
     ids = list(candidate_ids or [])

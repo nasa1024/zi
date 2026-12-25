@@ -79,7 +79,7 @@ class ChapterDraftSkill:
         chapter_goal: str = ctx.workspace.get("chapter_goal", "")
         target_chars: int = ctx.extra.get("draft_target_chars", 3000)
         profile = ctx.workspace.get("writing_profile") or get_project_writing_profile(
-            ctx.conn,
+            ctx.require_conn(),
             chapter=ctx.target_chapter,
         )
         language = str(profile.get("content_language") or "zh-CN")
@@ -155,8 +155,9 @@ class ChapterDraftSkill:
         from ..control_plane.llm.provider import CacheHint, Message
 
         # 根据 provider 能力动态选 max_tokens：取模型上限的一半（留余量），最少 8192
-        model_id = ctx.llm.model_for(ModelTier.STRONG)
-        caps = ctx.llm._provider.capabilities(model_id)
+        llm = ctx.require_llm()
+        model_id = llm.model_for(ModelTier.STRONG)
+        caps = llm._provider.capabilities(model_id)
         if is_english:
             # A safe upper bound derived from the requested word range.  English
             # prose usually needs fewer than two output tokens per word, with a
@@ -188,7 +189,7 @@ class ChapterDraftSkill:
                     return None
             return d, p, text
 
-        result = ctx.llm.generate_validated(
+        result = llm.generate_validated(
             ModelTier.STRONG,
             [Message(role="user", content=user_msg)],
             parse=_parse_draft,

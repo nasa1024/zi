@@ -346,7 +346,7 @@ def tier_route_proposals(
     from ..db.write import with_retry
     from ..governance.commit import commit_canon
 
-    out = {
+    out: dict[str, list] = {
         "candidate_ids": [],
         "auto_promoted": [],
         "staged_low": [],
@@ -443,7 +443,7 @@ def tier_route_proposals(
                 target_fact_id=row["target_fact_id"],
                 evidence_refs=row["evidence_refs"],
             )
-            with_retry(lambda c=cand: commit_canon(c, conn, policy_mode="human_gate", actor=actor))
+            with_retry(lambda: commit_canon(cand, conn, policy_mode="human_gate", actor=actor))
             out["auto_promoted"].append(cid)
         except Exception as e:
             out["staged_low"].append(cid)

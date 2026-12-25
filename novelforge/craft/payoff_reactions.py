@@ -561,9 +561,9 @@ def _attribute(
         pools = [[m for m in sentence_mentions if m.end <= cue.start]]
         pools += [mentions for _, mentions in history]
         for pool in pools:
-            others = _non_protagonist(pool)
-            if others:
-                return others[-1:], 0.6, clause
+            non_protagonists = _non_protagonist(pool)
+            if non_protagonists:
+                return non_protagonists[-1:], 0.6, clause
         return [], 0.0, clause
 
     # D. 承前省略主语："王长老看着林凡，脸色大变"。

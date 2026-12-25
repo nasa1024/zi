@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json as _json
 from concurrent.futures import ThreadPoolExecutor
+from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import StreamingResponse
@@ -45,7 +46,9 @@ def _build_orch(cfg: NovelForgeConfig) -> Orchestrator:
 
 
 def _make_cfg(
-    project_id: str, req: PipelineRunRequest, registry: ProjectRegistry
+    project_id: str,
+    req: PipelineRunRequest | BatchRunRequest,
+    registry: ProjectRegistry,
 ) -> NovelForgeConfig:
     from ...control_plane.llm.runtime import build_project_config
 
@@ -103,7 +106,9 @@ def pipeline_run(
     stage_acc: list[StageResult] = []
 
     def on_stage(stage: str, status: str, detail: dict) -> None:
-        stage_acc.append(StageResult(stage=stage, status=status, detail=detail))
+        stage_acc.append(
+            StageResult.model_validate({"stage": stage, "status": status, "detail": detail})
+        )
 
     try:
         orch = _build_orch(cfg)
@@ -1028,7 +1033,7 @@ def select_candidate(
         content_language = writing_profile["content_language"]
         stable = recall_pack.to_stable_context_str(content_language)
         validation_beats = list(detail.get("beats") or plan_context.selected_beats or [])
-        validation_workspace = {
+        validation_workspace: dict[str, Any] = {
             "chapter_goal": ((plan_context.current_contract or {}).get("goal") or ""),
             "beats": validation_beats,
             "plan_context": plan_context,

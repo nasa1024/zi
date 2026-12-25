@@ -43,7 +43,7 @@ def apply_gate_routes(ctx, gate, chapter_meta: dict) -> GateOutcome:
         if route is Route.COMMIT:
             try:
                 fact_id = with_retry(
-                    lambda c=cand: commit_canon(c, ctx.conn, policy_mode=pm, actor=actor)
+                    lambda: commit_canon(cand, ctx.conn, policy_mode=pm, actor=actor)
                 )
                 committed.append((cand.candidate_id, fact_id))
             except ProjectionError as e:

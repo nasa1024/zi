@@ -130,7 +130,8 @@ def _proposal_supported_by_text(proposal: dict, draft_text: str) -> bool:
     quotes = [quote for quote in quotes if quote]
     if quotes:
         return any(quote in draft_text for quote in quotes)
-    new = proposal.get("new") if isinstance(proposal.get("new"), dict) else {}
+    raw_new = proposal.get("new")
+    new = raw_new if isinstance(raw_new, dict) else {}
     values = [
         new.get("object"),
         new.get("value"),
@@ -165,19 +166,21 @@ def validate_final_candidate(
         workspace.get("writing_profile")
         or skill_ctx.extra.get("writing_profile")
         or get_project_writing_profile(
-            skill_ctx.conn,
+            skill_ctx.require_conn(),
             chapter=skill_ctx.target_chapter,
         )
     )
     workspace["writing_profile"] = writing_profile
     context = plan_context or workspace.get("plan_context")
     if context is None:
-        context = gather_plan_context(skill_ctx.conn, skill_ctx.target_chapter)
+        context = gather_plan_context(skill_ctx.require_conn(), skill_ctx.target_chapter)
     workspace["plan_context"] = context
     if not workspace.get("beats") and context is not None:
         workspace["beats"] = list(context.selected_beats)
     if workspace.get("world_state") is None:
-        workspace["world_state"] = get_world_state(skill_ctx.as_of_chapter, skill_ctx.conn)
+        workspace["world_state"] = get_world_state(
+            skill_ctx.as_of_chapter, skill_ctx.require_conn()
+        )
 
     check_ctx = SkillContext(
         project_id=skill_ctx.project_id,
@@ -1117,12 +1120,13 @@ class Orchestrator:
                 or plan_context.due_milestones
             )
         )
-        if has_future_plan and draft_text:
+        if has_future_plan and plan_context is not None and draft_text:
+            active_plan_context = plan_context
 
             def _reconcile() -> None:
                 out["plan_reconcile"] = reconcile_plan(
                     conn,
-                    plan_context,
+                    active_plan_context,
                     draft_text,
                     chapter,
                     actuals=workspace.get("chapter_actuals"),
@@ -1232,7 +1236,7 @@ class Orchestrator:
                 text,
                 ctx.extra.get("writing_profile")
                 or get_project_writing_profile(
-                    ctx.conn,
+                    ctx.require_conn(),
                     chapter=ctx.target_chapter,
                 ),
             )
@@ -1285,11 +1289,15 @@ class Orchestrator:
                         if new_detail is not None
                         else None
                     )
-                    if new_verdict is not None and is_improvement(
-                        score,
-                        verdict,
-                        new_detail["score"],
-                        new_verdict,
+                    if (
+                        new_detail is not None
+                        and new_verdict is not None
+                        and is_improvement(
+                            score,
+                            verdict,
+                            new_detail["score"],
+                            new_verdict,
+                        )
                     ):
                         score = new_detail["score"]
                         dims = dict(new_detail["dimensions"] or {})
@@ -1333,7 +1341,7 @@ class Orchestrator:
 
         draft_text: str = ctx.workspace.get("draft_text", "")
         profile = ctx.workspace.get("writing_profile") or get_project_writing_profile(
-            ctx.conn,
+            ctx.require_conn(),
             chapter=ctx.target_chapter,
         )
         is_english = profile["content_language"].startswith("en")
@@ -1378,7 +1386,7 @@ class Orchestrator:
         # P1#9：润色是文风敏感环节，注入锚点块（锚点补丁分支不注入——局部修复
         # 引入风格样本反而引导改写过多）
         anchor_block = ctx.workspace.get("style_anchor_block", "")
-        resp = ctx.llm.generate(
+        resp = ctx.require_llm().generate(
             ModelTier.MID,
             [
                 Message(
@@ -1407,7 +1415,7 @@ class Orchestrator:
         issues_str = findings_to_issues_str(hard_blocks)
         stable = ctx.workspace.get("stable_context", "")
         profile = ctx.workspace.get("writing_profile") or get_project_writing_profile(
-            ctx.conn,
+            ctx.require_conn(),
             chapter=ctx.target_chapter,
         )
         is_english = profile["content_language"].startswith("en")
@@ -1451,7 +1459,7 @@ class Orchestrator:
             if is_english
             else f"一致性问题：\n{issues_str}\n\n当前草稿：\n{draft_text[:4000]}"
         )
-        resp = ctx.llm.generate(
+        resp = ctx.require_llm().generate(
             ModelTier.STRONG,
             [Message(role="user", content=user_msg)],
             system=system,
@@ -1491,7 +1499,7 @@ def gather_recall_pack(
     mcfg = getattr(cfg, "memory", None)
     _vec_on = getattr(cfg.recall, "enable_vector", False) and mcfg is not None
     _embedder = None
-    if _vec_on:
+    if _vec_on and mcfg is not None:
         from ..memory.embedding import build_embedder
 
         _embedder = build_embedder(mcfg, dim=mcfg.embedding_dim)

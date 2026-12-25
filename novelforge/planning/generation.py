@@ -106,7 +106,7 @@ def _setting_context(conn: sqlite3.Connection, *, genre: str, project_name: str)
         "target_audience",
         "tone",
     )
-    setting = {key: get_meta(conn, key) for key in keys}
+    setting: dict[str, Any] = {key: get_meta(conn, key) for key in keys}
     setting["genre"] = genre
     setting["project_name"] = project_name
     rows = conn.execute("SELECT rank_name FROM power_ranks ORDER BY rank_order").fetchall()
@@ -681,7 +681,7 @@ def _fallback_story_plans(
             "阵营",
         ),
     ]
-    out: list[StoryPlanPayload] = []
+    out = []
     for index, (title, phase, ending, keyword) in enumerate(templates):
         start = 1
         mid = 8 + index * 2
@@ -1164,7 +1164,9 @@ def _fallback_routes(
                     }
                 )
             routes.append(
-                ChapterRoutePayload(route_title=title, route_summary=summary, chapters=chapters)
+                ChapterRoutePayload.model_validate(
+                    {"route_title": title, "route_summary": summary, "chapters": chapters}
+                )
             )
         return routes
     synopsis = volume.get("synopsis") or "推进当前卷核心冲突"
@@ -1173,7 +1175,7 @@ def _fallback_routes(
         ("冲突加速", "更早引爆人物冲突，以代价换取更强节奏", "紧张"),
         ("悬念优先", "通过线索与信息差驱动读者继续阅读", "疑惑"),
     ]
-    routes: list[ChapterRoutePayload] = []
+    routes = []
     for variant_index, (title, summary, emotion) in enumerate(variants):
         chapters = []
         for offset in range(horizon):
@@ -1238,10 +1240,12 @@ def _fallback_routes(
                 }
             )
         routes.append(
-            ChapterRoutePayload(
-                route_title=title,
-                route_summary=summary,
-                chapters=chapters,
+            ChapterRoutePayload.model_validate(
+                {
+                    "route_title": title,
+                    "route_summary": summary,
+                    "chapters": chapters,
+                }
             )
         )
     return routes

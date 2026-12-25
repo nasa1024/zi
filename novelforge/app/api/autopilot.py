@@ -470,9 +470,7 @@ def seed_bible(
                         evidence_refs=row["evidence_refs"],
                     )
                     with_retry(
-                        lambda c=cand: commit_canon(
-                            c, conn, policy_mode="human_gate", actor=req.actor
-                        )
+                        lambda: commit_canon(cand, conn, policy_mode="human_gate", actor=req.actor)
                     )
                     auto_approved.append(cid)
                 except Exception:

@@ -400,7 +400,15 @@ def pacing_overview(
                 recent_high_streak=state.recent_high_streak,
                 low_streak=state.low_streak,
                 polarity_streak=state.polarity_streak,
-                last_polarity=state.last_polarity,
+                last_polarity=(
+                    "+"
+                    if state.last_polarity == "+"
+                    else "-"
+                    if state.last_polarity == "-"
+                    else "±"
+                    if state.last_polarity == "±"
+                    else None
+                ),
                 needs_turn=state.needs_turn,
                 needs_cooldown=state.needs_cooldown,
                 needs_small_payoff=state.needs_small_payoff,

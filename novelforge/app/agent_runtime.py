@@ -392,7 +392,7 @@ def _prepare_node(state: AgentState) -> dict[str, Any]:
                     else f"第 {current_chapter} 章采用哪一稿？"
                 )
                 scope_type = "draft"
-                scope_id = state.get("last_run_id")
+                draft_scope_id: str | None = state.get("last_run_id")
                 winner = next(
                     (i for i, o in enumerate(options) if o.impact.get("is_current_winner")), 0
                 )
@@ -401,7 +401,7 @@ def _prepare_node(state: AgentState) -> dict[str, Any]:
                     session_id=state["session_id"],
                     stage=stage,
                     scope_type=scope_type,
-                    scope_id=scope_id,
+                    scope_id=draft_scope_id,
                     question=question,
                     options=options,
                     context={"run_id": state.get("last_run_id")},
@@ -504,9 +504,12 @@ def _safety_auto_choice(decision: dict[str, Any], state: AgentState) -> str | No
 
 
 def _choose_node(state: AgentState) -> dict[str, Any]:
+    pending_decision_id = state.get("pending_decision_id")
+    if not pending_decision_id:
+        raise ValueError("pending_decision_id is required")
     conn = _connect(state["db_path"])
     try:
-        decision = load_decision(conn, state["pending_decision_id"])
+        decision = load_decision(conn, pending_decision_id)
     finally:
         conn.close()
     if (

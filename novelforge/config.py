@@ -6,6 +6,7 @@ import json
 import os
 import sqlite3
 from dataclasses import dataclass, field
+from typing import Any
 
 
 @dataclass
@@ -332,7 +333,7 @@ _PROJECT_MEMORY_INT_RANGES: dict[str, tuple[int, int]] = {
 }
 
 
-def _validated_project_memory_updates(raw: object) -> dict[str, object]:
+def _validated_project_memory_updates(raw: object) -> dict[str, Any]:
     """只接受类型正确且位于产品范围内的项目设置。
 
     meta_kv 可能来自旧版本或被手工编辑；这里不能用 ``bool('false')`` 或
@@ -340,7 +341,7 @@ def _validated_project_memory_updates(raw: object) -> dict[str, object]:
     """
     if not isinstance(raw, dict):
         return {}
-    out: dict[str, object] = {}
+    out: dict[str, Any] = {}
     for key in _PROJECT_MEMORY_BOOL_FIELDS:
         value = raw.get(key)
         if isinstance(value, bool):
@@ -353,9 +354,9 @@ def _validated_project_memory_updates(raw: object) -> dict[str, object]:
     return out
 
 
-def load_project_memory_settings(conn: sqlite3.Connection) -> dict[str, object]:
+def load_project_memory_settings(conn: sqlite3.Connection) -> dict[str, Any]:
     """读取项目设置；未保存过时返回面向产品的默认值。"""
-    settings = dict(DEFAULT_PROJECT_MEMORY_SETTINGS)
+    settings: dict[str, Any] = dict(DEFAULT_PROJECT_MEMORY_SETTINGS)
     try:
         row = conn.execute(
             "SELECT value FROM meta_kv WHERE key=?", (PROJECT_MEMORY_META_KEY,)
@@ -369,8 +370,8 @@ def load_project_memory_settings(conn: sqlite3.Connection) -> dict[str, object]:
 
 
 def save_project_memory_settings(
-    conn: sqlite3.Connection, updates: dict[str, object]
-) -> dict[str, object]:
+    conn: sqlite3.Connection, updates: dict[str, Any]
+) -> dict[str, Any]:
     """合并并保存项目记忆设置，返回完整设置。"""
     settings = load_project_memory_settings(conn)
     settings.update(_validated_project_memory_updates(updates))
@@ -385,7 +386,7 @@ def save_project_memory_settings(
 
 def apply_project_memory_settings(
     cfg: NovelForgeConfig, conn: sqlite3.Connection
-) -> dict[str, object]:
+) -> dict[str, Any]:
     """把项目设置注入 cfg；调用后再 apply_runtime_env，使运维 env 拥有最高优先级。"""
     settings = load_project_memory_settings(conn)
     cfg.memory.enable_l2 = settings["enable_l2"]
@@ -399,7 +400,7 @@ def apply_project_memory_settings(
     return settings
 
 
-def effective_memory_settings(cfg: NovelForgeConfig) -> dict[str, object]:
+def effective_memory_settings(cfg: NovelForgeConfig) -> dict[str, Any]:
     return {
         "enable_l2": cfg.memory.enable_l2,
         "enable_vector": cfg.recall.enable_vector,

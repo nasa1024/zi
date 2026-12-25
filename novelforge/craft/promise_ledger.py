@@ -1198,7 +1198,7 @@ def _check_contract(
     limit = max(1, _int(cfg.max_payoffs_per_chapter, 2) or 2)
     if len(payoffs) > limit and _volume_end(workspace) != chapter:
         labels = [
-            (row or {}).get("label") or action.get("label") or action.get("promise_id")
+            str((row or {}).get("label") or action.get("label") or action.get("promise_id") or "")
             for action, row in payoffs
         ]
         out.append(

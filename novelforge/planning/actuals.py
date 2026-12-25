@@ -158,7 +158,8 @@ def _proposal_state_change(
     proposal: dict[str, Any],
     draft_text: str,
 ) -> StateChange | None:
-    new = proposal.get("new") if isinstance(proposal.get("new"), dict) else {}
+    raw_new = proposal.get("new")
+    new = raw_new if isinstance(raw_new, dict) else {}
     subject = str(new.get("subject") or proposal.get("entity") or "").strip()
     field = str(
         new.get("predicate") or new.get("facet") or proposal.get("fact_type") or "state"
@@ -251,7 +252,8 @@ def extract_chapter_actuals(
         )
 
     for proposal in proposals:
-        new = proposal.get("new") if isinstance(proposal.get("new"), dict) else {}
+        raw_new = proposal.get("new")
+        new = raw_new if isinstance(raw_new, dict) else {}
         subject = str(new.get("subject") or proposal.get("entity") or "").strip()
         predicate = str(new.get("predicate") or proposal.get("fact_type") or "发生变化").strip()
         after = new.get("object", new.get("value", new.get("statement")))
@@ -380,7 +382,8 @@ def extract_chapter_actuals(
     for proposal in proposals:
         if proposal.get("fact_type") != "knowledge":
             continue
-        new = proposal.get("new") if isinstance(proposal.get("new"), dict) else {}
+        raw_new = proposal.get("new")
+        new = raw_new if isinstance(raw_new, dict) else {}
         information = str(
             new.get("object") or new.get("statement") or new.get("detail") or ""
         ).strip()

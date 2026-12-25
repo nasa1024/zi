@@ -272,7 +272,7 @@ def rebuild_memory(
             invalidate_vectors=not rebuild_vectors,
         )
 
-    if rebuild_vectors:
+    if embedder is not None:
         store = SceneVectorStore(conn, embedder)
         expected_dim = int(getattr(embedder, "dim", 0) or 0)
         rows = conn.execute(
