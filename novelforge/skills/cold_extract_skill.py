@@ -24,6 +24,7 @@ from ..control_plane.skill_contract import (
     SkillContract,
     SkillTrigger,
 )
+from ..text_metrics import chapter_window
 
 _CONTRACT = SkillContract(
     name="cold_extract",
@@ -72,6 +73,7 @@ _SYSTEM = """\
       "object": "筑基期",
       "detail": "第X章突破"
     },
+    "evidence": "正文中直接写出这条事实的那一句，逐字照抄",
     "valid_from_chapter": 章节号,
     "risk_tier": "low"
   }
@@ -81,6 +83,7 @@ _SYSTEM = """\
 ## 提取规则
 - 只提取**文中明确描写**的信息，不要推断
 - 每个实体的每个属性变化单独一条提案
+- evidence 逐字照抄正文里写出这条事实的那一句，不改写、不拼接；没有这样的单句就留空字符串
 - risk_tier: low（细节）/ medium（人物弧线）/ high（世界规则/重大retcon）
 - 若无任何明确的世界状态变化，返回空数组 []
 - 只输出上述代码块，不要其他解释
@@ -119,6 +122,7 @@ evidence-derived prose must be natural English.
       "object": "Trusted ally of Rowan",
       "detail": "The chapter explicitly establishes their alliance"
     },
+    "evidence": "The chapter sentence that states this fact, copied verbatim",
     "valid_from_chapter": 1,
     "risk_tier": "medium"
   }
@@ -128,6 +132,9 @@ evidence-derived prose must be natural English.
 ## Rules
 - Extract only facts explicitly supported by the supplied chapter; never infer.
 - Emit one proposal per changed attribute.
+- evidence copies, word for word, the one chapter sentence that states the fact;
+  do not paraphrase or stitch sentences, and use an empty string when no single
+  sentence states it.
 - risk_tier is low for local details, medium for character-arc implications,
   and high for world rules or major continuity changes.
 - Return an empty array when there is no explicit state change.
@@ -169,9 +176,9 @@ class ColdExtractSkill:
 
         is_english = str(profile.get("content_language") or "").startswith("en")
         user_msg = (
-            f"Source text for Chapter {chapter_no}:\n\n{source_text[:8000]}"
+            f"Source text for Chapter {chapter_no}:\n\n{chapter_window(source_text, english=True)}"
             if is_english
-            else f"第 {chapter_no} 章正文如下：\n\n{source_text[:8000]}"
+            else f"第 {chapter_no} 章正文如下：\n\n{chapter_window(source_text, english=False)}"
         )
 
         from ..control_plane.llm.provider import Message
@@ -270,6 +277,10 @@ def _parse_proposals_validated(
     try:
         for item in data:
             p = dict(item)
+            # 模型给的原句 → evidence_refs；是否真在正文里由入库前的证据核验判断
+            quote = p.pop("evidence", None)
+            if isinstance(quote, str) and quote.strip() and not p.get("evidence_refs"):
+                p["evidence_refs"] = [{"chapter": chapter_no, "quote": quote.strip()}]
             p.setdefault("op", "add")
             p.setdefault("valid_from_chapter", chapter_no)
             p.setdefault("risk_tier", "low")

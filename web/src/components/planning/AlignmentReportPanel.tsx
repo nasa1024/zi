@@ -1,3 +1,4 @@
+import type { JSX } from 'react';
 import type { AlignmentReport, DivergenceLevel } from '../../api/types';
 import { alignmentEvidenceLabel, divergenceLevelLabel, planActionLabel } from '../../utils/uiText';
 

@@ -181,6 +181,15 @@ class BatchConfig:
 
 
 @dataclass
+class AiToneConfig:
+    """去 AI 腔（craft/ai_tone.py）：起草后确定性检测越界项，做一轮锚点补丁，复检不改善就回退。"""
+
+    enabled: bool = True  # craft_check 报告 ai_tone 问题、选稿时把越界项计入
+    repair: bool = True  # 抽取事实前做一轮局部修订（每章至多一次 MID 调用，只在有越界项时）
+    max_findings: int = 6  # 单次修订最多交给模型的原文片段数
+
+
+@dataclass
 class NovelForgeConfig:
     db_path: str = "novel.db"
     project_id: str = "default"
@@ -198,6 +207,7 @@ class NovelForgeConfig:
     polarity: PolarityConfig = field(default_factory=PolarityConfig)
     payoff: PayoffConfig = field(default_factory=PayoffConfig)
     batch: BatchConfig = field(default_factory=BatchConfig)
+    ai_tone: AiToneConfig = field(default_factory=AiToneConfig)
     max_revise_loops: int = 2  # REVISE 阶段最大迭代次数
     patch_revise: bool = True  # M7: revise/润色先尝试锚点补丁（局部修改），失败回退全文重写
     midpoint_boost: bool = (
@@ -248,20 +258,31 @@ def apply_embedding_env(cfg: NovelForgeConfig) -> None:
     if not provider:
         return
     provider = provider.strip().lower()
-    if provider not in {"hash", "openai"}:
+    if provider not in {"hash", "openai", "gemini"}:
         return
     cfg.memory.embedding_provider = provider
     model = os.environ.get("NOVELFORGE_EMBEDDING_MODEL")
     if model:
         cfg.memory.embedding_model = model
-    cfg.memory.embedding_base_url = (
-        os.environ.get("NOVELFORGE_EMBEDDING_BASE_URL") or cfg.provider.base_url
+    elif provider == "gemini" and cfg.memory.embedding_model == "text-embedding-3-small":
+        cfg.memory.embedding_model = "gemini-embedding-001"
+    cfg.memory.embedding_base_url = os.environ.get("NOVELFORGE_EMBEDDING_BASE_URL") or (
+        "https://generativelanguage.googleapis.com/v1beta/openai"
+        if provider == "gemini"
+        else cfg.provider.base_url
     )
-    cfg.memory.embedding_api_key = (
-        os.environ.get("NOVELFORGE_EMBEDDING_API_KEY")
-        or os.environ.get("OPENAI_API_KEY")
-        or os.environ.get("DEEPSEEK_API_KEY")
-    )
+    if provider == "gemini":
+        cfg.memory.embedding_api_key = (
+            os.environ.get("NOVELFORGE_EMBEDDING_API_KEY")
+            or os.environ.get("GEMINI_API_KEY")
+            or os.environ.get("GOOGLE_API_KEY")
+        )
+    else:
+        cfg.memory.embedding_api_key = (
+            os.environ.get("NOVELFORGE_EMBEDDING_API_KEY")
+            or os.environ.get("OPENAI_API_KEY")
+            or os.environ.get("DEEPSEEK_API_KEY")
+        )
 
 
 def apply_memory_env(cfg: NovelForgeConfig) -> None:
@@ -432,8 +453,8 @@ def memory_env_overrides() -> list[str]:
         if _env_bounded_int(env, minimum, maximum) is not None:
             overrides.append(field_name)
     provider = (os.environ.get("NOVELFORGE_EMBEDDING_PROVIDER") or "").strip().lower()
-    if provider in {"hash", "openai"}:
+    if provider in {"hash", "openai", "gemini"}:
         overrides.append("embedding_provider")
-        if os.environ.get("NOVELFORGE_EMBEDDING_MODEL"):
+        if os.environ.get("NOVELFORGE_EMBEDDING_MODEL") or provider == "gemini":
             overrides.append("embedding_model")
     return overrides

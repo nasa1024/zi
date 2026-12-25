@@ -1,4 +1,5 @@
 import { createElement, createRef } from 'react';
+import type { JSX } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { MemoryRouter } from 'react-router-dom';
 import { describe, expect, it, vi } from 'vitest';
@@ -87,7 +88,7 @@ describe('WorkspaceShellRouteFallback', () => {
       }),
     );
 
-    expect(markup).toContain('<main class="workspace-route-state">');
+    expect(markup).toContain('<main id="main-content" tabindex="-1" class="workspace-route-state">');
     expect(markup).not.toMatch(/<main[^>]*role="alert"/);
     expect(markup).toContain('role="alert"');
     expect(markup).toContain('加载失败');

@@ -1,5 +1,5 @@
 import { useId } from 'react';
-import type { CSSProperties, ReactNode } from 'react';
+import type { CSSProperties, JSX, ReactNode } from 'react';
 
 export interface FormFieldProps {
   label: ReactNode;

@@ -18,7 +18,7 @@ import sqlite3
 from collections.abc import Mapping
 from typing import Any
 
-from ..text_metrics import language_matches
+from ..text_metrics import chapter_window, language_matches
 from ..writing_profiles import normalize_explicit_writing_profile, resolve_writing_profile
 
 # §06.2.3 L3 触发的四类 canon 原子
@@ -255,9 +255,10 @@ def _llm_normalize(
     english = language.lower().replace("_", "-").startswith("en")
     hint = (", " if english else "、").join(sorted({s["type"] for s in signals}))
     user_content = (
-        f"Detected possible canon signal classes: {hint}. Chapter source:\n\n{draft_text[:8000]}"
+        f"Detected possible canon signal classes: {hint}. Chapter source:\n\n"
+        f"{chapter_window(draft_text, english=True)}"
         if english
-        else f"本章疑似含 canon 信号（{hint}）。正文：\n\n{draft_text[:6000]}"
+        else f"本章疑似含 canon 信号（{hint}）。正文：\n\n{chapter_window(draft_text, english=False)}"
     )
     system = compile_system_prompt(
         _L3_SYSTEM,

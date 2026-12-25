@@ -297,6 +297,29 @@ def test_persist_draft_executes_plan_version_and_enforces_locked_cas(tmp_path):
     assert card["draft_id"] == revised_id
     assert card["word_count"] == len("作者修订" * 600)
     assert card["status"] == "drafted"
+
+    # Strict CAS creation with expected_base_revision_id=None succeeds on an
+    # unwritten chapter and raises DraftRevisionConflict once a row exists.
+    initial_ch2 = _persist_draft(
+        conn,
+        "第二章手写初稿",
+        2,
+        "p",
+        str(tmp_path / "draft-cas.db"),
+        expected_base_revision_id=None,
+    )
+    assert initial_ch2
+    with pytest.raises(DraftRevisionConflict) as null_exc:
+        _persist_draft(
+            conn,
+            "第二章重复空白创建",
+            2,
+            "p",
+            str(tmp_path / "draft-cas.db"),
+            expected_base_revision_id=None,
+        )
+    assert null_exc.value.expected_id is None
+    assert null_exc.value.current_id == initial_ch2
     conn.close()
 
 
@@ -341,4 +364,224 @@ def test_manual_candidate_validation_order_and_shape(tmp_path):
     assert result["quality"] is None
     assert "plan_evaluation" in result
     assert result["proposals"]
+    conn.close()
+
+
+def test_parse_option_list_normalizes_hook_labels_and_meta_types():
+    import json
+
+    from novelforge.planning.generation import _parse_option_list
+    from novelforge.planning.models import ChapterRoutePayload, StoryPlanPayload
+
+    raw_routes = {
+        "routes": [
+            {
+                "title": "路线一",
+                "summary": "稳步推进",
+                "chapters": [
+                    {
+                        "chapter": 1,
+                        "goal": "沈岁安在灵堂稳住局势",
+                        "opening_hook_type": "conflict(冲突)",
+                        "hook_type": "reveal(揭秘)",
+                        "target_state": ["拿回账本"],
+                        "success_criteria": [],
+                        "beats": [
+                            {"beat_type": "开场", "summary": "婆母灵堂逼交嫁妆"},
+                            {"beat_type": "爽点", "summary": "沈岁安亮出亏空账册反将一军"},
+                            {"beat_type": "悬念", "summary": "棺中传来异响"},
+                        ],
+                    }
+                ],
+            },
+            {
+                "title": "路线二",
+                "summary": "加速冲突",
+                "chapters": [
+                    {
+                        "chapter": 1,
+                        "goal": "沈岁安当场立威",
+                        "opening_hook_type": "悬念",
+                        "hook_type": "悬念断章",
+                        "beats": ["灵堂发难", "当众对账", "暗卫现身"],
+                    }
+                ],
+            },
+        ]
+    }
+    parsed_routes = _parse_option_list(ChapterRoutePayload)(
+        json.dumps(raw_routes, ensure_ascii=False)
+    )
+    assert parsed_routes is not None and len(parsed_routes) == 2
+    ch1 = parsed_routes[0].chapters[0]
+    assert ch1.opening_hook_type == "conflict"
+    assert ch1.hook_type == "reveal"
+    assert ch1.beats[-1].beat_type == "hook"
+    assert any(b.constraint_level == "hard" for b in ch1.beats)
+
+    raw_stories = [
+        {
+            "title": "方案一",
+            "premise": "世家孤女执掌侯府",
+            "ending_direction": "执掌大权",
+            "phase_summary": "分阶段肃清内宅与朝堂",
+            "constraints": ["保持权谋逻辑"],
+            "arcs": [
+                {
+                    "arc_type": "主线",
+                    "title": "内宅立威",
+                    "priority": 9,
+                    "milestones": [
+                        {
+                            "title": "掌印",
+                            "due_start_chapter": 1,
+                            "due_end_chapter": 3,
+                            "target_state": ["取得对牌"],
+                        }
+                    ],
+                }
+            ],
+        },
+        {
+            "title": "方案二",
+            "premise": "世家孤女查明真相",
+            "ending_direction": "揭开真相",
+            "phase_summary": "以查案带动宅斗",
+            "constraints": "严守伏笔",
+            "arcs": [{"arc_type": "人物", "title": "心境蜕变", "priority": 0, "milestones": []}],
+        },
+    ]
+    parsed_stories = _parse_option_list(StoryPlanPayload)(
+        json.dumps(raw_stories, ensure_ascii=False)
+    )
+    assert parsed_stories is not None and len(parsed_stories) == 2
+    assert parsed_stories[0].arcs[0].arc_type == "main"
+    assert parsed_stories[0].arcs[0].priority == 5
+    assert parsed_stories[0].arcs[0].milestones[0].target_state == {"keywords": ["取得对牌"]}
+
+
+def test_fallback_plans_do_not_leak_opening_hook_into_phase_summary_or_volume():
+    from novelforge.planning.generation import _fallback_story_plans, _fallback_volume_plans
+
+    setting = {
+        "premise": "将门孤女在侯府步步为营",
+        "main_conflict": "肃清内宅眼线并查明父兄冤案",
+        "protagonist": "沈岁安",
+        "opening_hook": "侯府灵堂上婆母逼交嫁妆，棺中传出异响",
+    }
+    stories = _fallback_story_plans(setting)
+    for story in stories:
+        assert setting["opening_hook"] not in (story.phase_summary or "")
+        assert story.arcs[0].milestones[0].summary == setting["opening_hook"]
+
+    volumes = _fallback_volume_plans(stories[0].model_dump(), 1, 20)
+    for vol in volumes:
+        assert setting["opening_hook"] not in vol.synopsis
+
+
+def test_alignment_matches_multi_sentence_scene_and_strips_outline_meta_words():
+    context = PlanContext(
+        target_chapter=2,
+        current_contract={
+            "chapter": 2,
+            "goal": "主角登门拜访核心盟友，自曝被抄斩家族遗孤的身份并换取庇护",
+            "must_advance": ["通过盟友取得第一份旧案卷宗"],
+            "beats": [
+                {
+                    "seq": 1,
+                    "beat_type": "setup",
+                    "summary": "主角夜访靖安王府求见盟友",
+                    "constraint_level": "hard",
+                },
+                {
+                    "seq": 2,
+                    "beat_type": "turn",
+                    "summary": "坦白抄斩家族遗孤身份，换取王府庇护与旧案卷宗",
+                    "constraint_level": "hard",
+                },
+                {
+                    "seq": 3,
+                    "beat_type": "hook",
+                    "summary": "卷宗末尾出现宫中密印，引发新的危机",
+                    "constraint_level": "hard",
+                },
+            ],
+        },
+    )
+    draft = (
+        "夜色深沉，沈岁安披着斗篷登门夜访靖安王府，终于在书房见到了萧景珩。"
+        "她没有再隐瞒，当面坦白了自己正是当年被抄斩的沈氏家族遗孤。"
+        "萧景珩沉默片刻，应允借王府之名予她庇护，并将尘封的第一份旧案卷宗推到她面前。"
+        "沈岁安翻开卷宗末尾，却赫然看见一枚宫中密印，新的危机骤然逼近。"
+    )
+    extraction = extract_chapter_actuals(2, draft, context)
+    report = score_plan_alignment(extraction.actuals, context, draft_text=draft)
+    assert all(b.completed for b in extraction.actuals.completed_beats)
+    assert report.goal_score >= 0.6
+    assert report.beat_score == 1.0
+    assert report.divergence_level in {"normal", "minor"}
+
+
+def test_split_manuscript_ignores_volume_headers_and_blueprint_replaces_placeholders(tmp_path):
+    from novelforge.coldstart import split_manuscript
+    from novelforge.craft import reference_blueprint as rb
+    from novelforge.db.connection import init_db
+
+    manuscript = (
+        "第一卷 孤鸿入局\n"
+        "山雨欲来风满楼。\n\n"
+        "第一章 灵堂立威\n"
+        "沈岁安站在灵堂前。\n\n"
+        "第二章 账房对质\n"
+        "她翻开了尘封的账册。"
+    )
+    chapters = split_manuscript(manuscript)
+    assert [c["chapter_no"] for c in chapters] == [1, 2]
+    assert chapters[0]["title"] == "第一章 灵堂立威"
+
+    conn = init_db(tmp_path / "bp.db")
+    rec = rb.create_blueprint(conn, content_language="zh-CN", blueprint_chapters=2, books=[])
+    rb.update_blueprint(
+        conn,
+        rec["id"],
+        status="analyzed",
+        data_updates={
+            "chapters": [
+                {
+                    "index": 1,
+                    "function": "【人物A】在【地点A】反击【势力E】",
+                    "polarity": "+",
+                    "turning_point": "action",
+                    "opening_hook_type": "conflict",
+                    "hook_type": "reveal",
+                    "target_emotion": "爽快",
+                    "beats": ["【人物A】抵达【地点A】", "反击【势力E】", "揭露真相"],
+                }
+            ],
+            "adaptations": [
+                {
+                    "title": "宅斗换皮",
+                    "summary": "侯府宅斗",
+                    "setting": {"premise": "孤女掌家"},
+                    "characters": [
+                        {"slot": "protagonist", "name": "沈岁安", "identity": "侯府主母"}
+                    ],
+                    "chapter_goals": [
+                        {
+                            "index": 1,
+                            "goal": "沈岁安在【地点A】灵堂反击【势力E】族亲",
+                            "beats": ["沈岁安踏入灵堂", "当众查账反击族亲", "发觉灵柩异样"],
+                        }
+                    ],
+                }
+            ],
+        },
+    )
+    rb.apply_blueprint(
+        conn, rec["id"], project_id="p", adaptation_index=0, adaptation=None, rights_confirmed=False
+    )
+    loaded = rb.load_applied_blueprint(conn)
+    ch = loaded["chapters"][0]
+    assert "【" not in ch["goal"] and "【" not in ch["function"]
+    assert ch["beats"] == ["沈岁安踏入灵堂", "当众查账反击族亲", "发觉灵柩异样"]
     conn.close()

@@ -10,7 +10,7 @@ export default function Pillars() {
         <div className="pillars-grid">
           <div className="pillar p1 reveal">
             <span className="num">01</span>
-            <svg className="picon" viewBox="0 0 64 64" fill="none">
+            <svg className="picon" viewBox="0 0 64 64" fill="none" aria-hidden="true" focusable="false">
               <rect x="10" y="14" width="44" height="38" rx="8" fill="#FBF1E3" stroke="#181624" strokeWidth="4" />
               <line x1="10" y1="26" x2="54" y2="26" stroke="#181624" strokeWidth="3" />
               <rect x="18" y="34" width="20" height="5" rx="2.5" fill="#FF3D8B" />
@@ -23,7 +23,7 @@ export default function Pillars() {
           </div>
           <div className="pillar p2 reveal">
             <span className="num">02</span>
-            <svg className="picon" viewBox="0 0 64 64" fill="none">
+            <svg className="picon" viewBox="0 0 64 64" fill="none" aria-hidden="true" focusable="false">
               <circle cx="32" cy="32" r="24" fill="#FBF1E3" stroke="#181624" strokeWidth="4" />
               <path d="M22 32 l7 8 14 -17" stroke="#16D6B4" strokeWidth="6" fill="none" strokeLinecap="round" strokeLinejoin="round" />
               <circle cx="32" cy="32" r="30" stroke="#181624" strokeWidth="2" strokeDasharray="4 5" fill="none" />
@@ -34,7 +34,7 @@ export default function Pillars() {
           </div>
           <div className="pillar p3 reveal">
             <span className="num">03</span>
-            <svg className="picon" viewBox="0 0 64 64" fill="none">
+            <svg className="picon" viewBox="0 0 64 64" fill="none" aria-hidden="true" focusable="false">
               <path d="M32 6l7 18 19 1-15 12 5 19-16-11-16 11 5-19-15-12 19-1z" fill="#C6F500" stroke="#181624" strokeWidth="4" strokeLinejoin="round" />
             </svg>
             <h3 className="cn">工艺</h3>

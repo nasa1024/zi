@@ -24,4 +24,81 @@ describe('ChapterEditor', () => {
 
     expect(markup).toContain('<span>目标字数</span><strong>—</strong>');
   });
+
+  it('renders an unlocked blank chapter with editable placeholder and no AI lock copy', () => {
+    const markup = renderToStaticMarkup(createElement(ChapterEditor, {
+      chapter: 5,
+      title: '失名列车',
+      text: '',
+      textareaRef: createRef<HTMLTextAreaElement>(),
+      dirty: false,
+      canSave: false,
+      canEdit: true,
+      saving: false,
+      autosaveState: 'idle',
+      saveMessage: '空白章节已解锁，可直接写作，停顿 2 秒后自动保存',
+      generating: false,
+      generationStages: [],
+      contentLanguage: 'zh-CN',
+      onChange: () => undefined,
+      onSave: () => undefined,
+      onGenerate: () => undefined,
+    }));
+
+    expect(markup).not.toContain('readOnly');
+    expect(markup).not.toContain('先使用「生成候选」建立本章修订');
+    expect(markup).toContain('空白稿纸');
+    expect(markup).toContain('停顿 2 秒后自动保存');
+  });
+
+  it('renders autosave states and crash recovery banner', () => {
+    const conflictMarkup = renderToStaticMarkup(createElement(ChapterEditor, {
+      chapter: 5,
+      title: '失名列车',
+      text: '本地正文',
+      textareaRef: createRef<HTMLTextAreaElement>(),
+      dirty: true,
+      canSave: true,
+      canEdit: true,
+      saving: false,
+      autosaveState: 'conflict',
+      saveMessage: '版本冲突：自动保存已暂停，本地正文已保留',
+      pendingBackup: { text: '恢复内容', updatedAt: '2026-12-21T10:00:00Z' },
+      onRestoreBackup: () => undefined,
+      onDiscardBackup: () => undefined,
+      generating: false,
+      generationStages: [],
+      contentLanguage: 'zh-CN',
+      onChange: () => undefined,
+      onSave: () => undefined,
+      onGenerate: () => undefined,
+    }));
+
+    expect(conflictMarkup).toContain('版本冲突');
+    expect(conflictMarkup).toContain('重新保存');
+    expect(conflictMarkup).toContain('检测到未同步的本地草稿备份');
+    expect(conflictMarkup).toContain('恢复本地草稿');
+
+    const offlineMarkup = renderToStaticMarkup(createElement(ChapterEditor, {
+      chapter: 5,
+      title: '失名列车',
+      text: '离线正文',
+      textareaRef: createRef<HTMLTextAreaElement>(),
+      dirty: true,
+      canSave: true,
+      canEdit: true,
+      saving: false,
+      autosaveState: 'offline_backup',
+      saveMessage: '服务端保存失败，已保留本地离线备份',
+      generating: false,
+      generationStages: [],
+      contentLanguage: 'zh-CN',
+      onChange: () => undefined,
+      onSave: () => undefined,
+      onGenerate: () => undefined,
+    }));
+
+    expect(offlineMarkup).toContain('离线备份');
+    expect(offlineMarkup).toContain('已保留本地离线备份');
+  });
 });

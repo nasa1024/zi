@@ -37,9 +37,11 @@ _EN_NUMBER_WORDS = (
     "hundred|thousand|and|first|second|third"
 )
 
+# 行首只吞行内空白（[^\S\n]）：``^\s*`` 会跨行吞掉整段空行再回溯，长空白段是平方级
+# 注意：不含「卷/部/篇」，避免「第一卷 某某」伴随卷首导语时被误判为第1章、导致后续全书章号顺延错位
 _CHAPTER_HEAD = re.compile(
-    rf"""^\s*(?:
-        第\s*(?P<cn>[0-9零一二三四五六七八九十百千两]+)\s*[章回节卷]
+    rf"""^[^\S\n]*(?:
+        第\s*(?P<cn>[0-9零一二三四五六七八九十百千两]+)\s*[章回节]
         |
         (?P<special>prologue|epilogue|interlude)\b
         |
@@ -47,6 +49,11 @@ _CHAPTER_HEAD = re.compile(
         (?=\s|[:.\-–—]|$)
     )[^\n]*$""",
     re.MULTILINE | re.IGNORECASE | re.VERBOSE,
+)
+
+_VOLUME_HEAD_LINE = re.compile(
+    r"^[^\S\n]*(?:第\s*[0-9零一二三四五六七八九十百千两]+\s*[卷部篇]|volume\s+(?:\d+|[ivxlcdm]+))\b[^\n]*$",
+    re.MULTILINE | re.IGNORECASE,
 )
 
 _CN_NUM = {
@@ -184,7 +191,7 @@ def split_manuscript(
         for i, m in enumerate(heads[:max_chapters]):
             start = m.end()
             end = heads[i + 1].start() if i + 1 < len(heads) else len(text)
-            body = text[start:end].strip()
+            body = _VOLUME_HEAD_LINE.sub("", text[start:end]).strip()
             if not body:
                 continue
             no = (

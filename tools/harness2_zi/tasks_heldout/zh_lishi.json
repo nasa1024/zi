@@ -1,0 +1,99 @@
+{
+  "task_id": "zh_lishi",
+  "domain": "zh",
+  "title": "盐引",
+  "writing": {
+    "content_language": "zh-CN",
+    "target_market": "cn_web",
+    "publication_format": "web_serial",
+    "writing_profile_id": "cn_web_novel_v1",
+    "primary_genre": "lishi",
+    "story_tags": ["权谋", "小吏逆袭", "查案"],
+    "writing_profile_overrides": {"chapter_word_range": [2000, 3000]}
+  },
+  "target_length": {"unit": "chars", "value": 2500},
+  "setting": {
+    "premise": "户部最末等的书吏沈知还在年底清账时，算出一笔对不上的盐引账，从此被卷进牵连半个朝堂的两淮盐案。",
+    "world_setting": "虚构的大衡朝，盐由官府专卖，商人凭户部签发的盐引到两淮盐运司兑盐；京城衙门等级森严，小吏说错一句话就可能丢了饭碗。",
+    "protagonist": "沈知还，二十四岁，户部架阁库书吏，过目不忘、珠算极快，家里只剩一个常年服药的妹妹，平日谨小慎微，被逼急了却寸步不让。",
+    "main_conflict": "沈知还想保住差事和妹妹，又不肯在假账上落笔；户部侍郎冯延寿要他闭嘴，都察院御史裴昭要他开口。",
+    "opening_hook": "腊月二十三封印前夜，架阁库里多出一叠盖了双印却从未登记的空白盐引。",
+    "target_audience": "男频历史读者",
+    "tone": "克制、绵里藏针、以账为刀"
+  },
+  "entities": [
+    {"name": "沈知还", "type": "character", "aliases": ["沈书吏"]},
+    {"name": "裴昭", "type": "character", "aliases": ["裴御史"]},
+    {"name": "冯延寿", "type": "character", "aliases": ["冯侍郎"]},
+    {"name": "沈蘅", "type": "character", "aliases": ["阿蘅"]},
+    {"name": "两淮盐运司", "type": "faction"},
+    {"name": "户部架阁库", "type": "location"},
+    {"name": "空白盐引", "type": "item"}
+  ],
+  "facts": [
+    {"op": "add", "fact_type": "world_rule", "entity": "空白盐引",
+     "new": {"subject": "盐引", "predicate": "制度", "object": "每张盐引须同时盖户部印与两淮盐运司印方可兑盐，签发后必须在架阁库登记编号"},
+     "valid_from_chapter": 0, "risk_tier": "low"},
+    {"op": "add", "fact_type": "character_trait", "entity": "沈知还",
+     "new": {"subject": "沈知还", "predicate": "处境", "object": "在户部当了六年书吏未得升迁，每月俸银大半花在妹妹的药上"},
+     "valid_from_chapter": 0, "risk_tier": "low"},
+    {"op": "add", "fact_type": "relationship", "entity": "沈蘅",
+     "new": {"subject": "沈蘅", "predicate": "与沈知还的关系", "object": "沈知还的妹妹，十六岁，自幼体弱，靠城南一家药铺的方子吊着，比哥哥更会看人脸色"},
+     "valid_from_chapter": 0, "risk_tier": "low"},
+    {"op": "add", "fact_type": "character_trait", "entity": "冯延寿",
+     "new": {"subject": "冯延寿", "predicate": "身份与作风", "object": "户部右侍郎，主管盐课，待下属和气，从不亲手做脏事"},
+     "valid_from_chapter": 0, "risk_tier": "low"},
+    {"op": "add", "fact_type": "knowledge", "entity": "两淮盐运司",
+     "new": {"subject": "两淮盐课", "predicate": "去年账目", "object": "去年两淮盐课比定额短缺三十万两，户部以水灾减产为由报了核销"},
+     "valid_from_chapter": 0, "risk_tier": "low"}
+  ],
+  "contracts": [
+    {
+      "chapter": 1,
+      "title": "多出来的盐引",
+      "goal": "封印前夜清账，沈知还发现一叠盖了双印却未登记的空白盐引，拒绝上司让他改账的暗示，连夜用算盘算出亏空规模，并偷偷留下一张作凭据。",
+      "must_advance": ["沈知还算清空白盐引背后的亏空规模并留下凭据"],
+      "must_include_entities": ["沈知还", "沈蘅", "空白盐引"],
+      "must_not_reveal": ["空白盐引是冯延寿为掩盖亏空私下加印的", "裴昭的父亲死于上一次盐案"],
+      "must_not_resolve": ["三十万两亏空的去向"],
+      "success_criteria": ["正文写出沈知还发现账目不对的具体细节", "正文写出算账的过程与他面对上司暗示时的取舍", "章末出现都察院的人"],
+      "hook_text": "天还没亮，都察院御史裴昭带人封了架阁库，点名要见那个算错账的书吏。",
+      "target_emotion": "逼近真相的不安",
+      "opening_hook_type": "anomaly",
+      "hook_type": "new_threat",
+      "expectation_score": 4,
+      "polarity": "-",
+      "turning_point": "revelation",
+      "beats": [
+        {"seq": 1, "beat_type": "setup", "summary": "封印前夜架阁库只剩沈知还一人清账，他在旧档柜底摸到一叠没有编号的盐引", "value_axis": "例行→异常"},
+        {"seq": 2, "beat_type": "turn", "summary": "上司主事看见盐引，轻描淡写让他照去年的数抄一遍", "value_axis": "安稳→站队", "constraint_level": "hard"},
+        {"seq": 3, "beat_type": "tension_point", "summary": "沈知还回家后对着妹妹的药方打了一夜算盘，算出这叠盐引足以兑出三十万两的盐", "value_axis": "怀疑→确证", "witnesses": ["沈蘅"], "constraint_level": "hard"},
+        {"seq": 4, "beat_type": "hook", "summary": "都察院封库，点名要见他", "value_axis": "新威胁"}
+      ]
+    },
+    {
+      "chapter": 2,
+      "title": "堂上对账",
+      "goal": "裴昭提审沈知还，沈知还用一本只有他看得懂的流水账自保，与裴昭达成交易；冯延寿以妹妹的药方施压，沈知还在会审堂上当众核出一笔假账，让冯延寿手下的主事下不来台。",
+      "must_advance": ["沈知还在会审堂上当众核出一笔假账"],
+      "must_include_entities": ["沈知还", "裴昭", "冯延寿", "两淮盐运司"],
+      "must_not_reveal": ["空白盐引是冯延寿为掩盖亏空私下加印的", "裴昭的父亲死于上一次盐案"],
+      "must_not_resolve": ["三十万两亏空的去向"],
+      "success_criteria": ["正文写出沈知还与裴昭交易的条件", "正文写出堂上核账的完整过程", "至少两名在场者对假账被揭穿作出可见反应"],
+      "hook_text": "散衙时，冯延寿亲自在门口等他，笑着递来一纸调令：明日起，调任两淮盐运司。",
+      "target_emotion": "扬眉吐气",
+      "opening_hook_type": "dialogue",
+      "hook_type": "reversal",
+      "expectation_score": 4,
+      "polarity": "±",
+      "turning_point": "action",
+      "beats": [
+        {"seq": 1, "beat_type": "setup", "summary": "裴昭在都察院后堂审他，沈知还只认算错，不认私藏", "value_axis": "试探"},
+        {"seq": 2, "beat_type": "turn", "summary": "冯延寿派人送来妹妹常用的那味药，话里话外都是威胁", "value_axis": "退路→死路"},
+        {"seq": 3, "beat_type": "payoff_beat", "summary": "会审堂上，沈知还当众把主事呈上的账逐笔复算，指出一笔水灾核销与仓储记录对不上", "value_axis": "打脸：轻视→哑口", "witnesses": ["裴昭", "冯延寿"], "constraint_level": "hard"},
+        {"seq": 4, "beat_type": "aftermath", "summary": "主事被当堂收押，裴昭看沈知还的眼神多了几分掂量", "value_axis": "余波"},
+        {"seq": 5, "beat_type": "hook", "summary": "冯延寿亲手递来调任两淮的调令", "value_axis": "反转"}
+      ]
+    }
+  ]
+}
