@@ -64,20 +64,22 @@ export function WorkspaceShellRouteFallback({
   }
 
   return (
-    <main className="workspace-route-state" role="alert">
-      <span className="workspace-route-mark">加载失败</span>
-      <h1>工作区暂时无法打开</h1>
-      <p>{error}</p>
-      <div className="workspace-route-actions">
-        <button
-          type="button"
-          className="nf-btn"
-          onClick={onRetry}
-          disabled={retrying}
-        >
-          {retrying ? '正在重试…' : '重新加载'}
-        </button>
-        <Link className="nf-btn ghost" to="/studio">返回项目书架</Link>
+    <main className="workspace-route-state">
+      <div className="workspace-route-alert" role="alert">
+        <span className="workspace-route-mark">加载失败</span>
+        <h1>工作区暂时无法打开</h1>
+        <p>{error}</p>
+        <div className="workspace-route-actions">
+          <button
+            type="button"
+            className="nf-btn"
+            onClick={onRetry}
+            disabled={retrying}
+          >
+            {retrying ? '正在重试…' : '重新加载'}
+          </button>
+          <Link className="nf-btn ghost" to="/studio">返回项目书架</Link>
+        </div>
       </div>
     </main>
   );
