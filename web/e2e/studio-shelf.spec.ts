@@ -88,8 +88,14 @@ async function mockShelfApi(page: Page): Promise<void> {
     if (path === '/v1/draft-agent/agent/sessions') {
       return json(route, [agentSession('draft-agent', 'draft_choice', 4)]);
     }
+    if (path === '/v1/draft-agent/agent/session-draft-agent') {
+      return json(route, agentSession('draft-agent', 'draft_choice', 4));
+    }
     if (path === '/v1/post-agent/agent/sessions') {
       return json(route, [agentSession('post-agent', 'post_chapter', 9)]);
+    }
+    if (path === '/v1/post-agent/agent/session-post-agent') {
+      return json(route, agentSession('post-agent', 'post_chapter', 9));
     }
     if (path.endsWith('/agent/sessions')) return json(route, []);
     if (path.endsWith('/story-map')) return json(route, emptyStoryMap);

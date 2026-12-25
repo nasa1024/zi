@@ -1428,22 +1428,80 @@ class AgentRuntime:
             running_in_background=background,
         )
 
-    def list_sessions(self, project_id: str) -> list[dict[str, Any]]:
+    def list_sessions(
+        self,
+        project_id: str,
+        *,
+        view: str = "full",
+    ) -> list[dict[str, Any]]:
+        is_summary = view == "summary"
+        pm = self.registry.get(project_id)
+        if pm is None:
+            raise KeyError(f"project not found: {project_id}")
         conn = self.registry.open_conn(project_id)
         try:
             rows = conn.execute(
-                "SELECT id FROM sessions WHERE actor LIKE 'agent:%' OR client='web'"
+                "SELECT id, ended_at FROM sessions WHERE actor LIKE 'agent:%' OR client='web'"
                 " ORDER BY started_at DESC LIMIT 20"
             ).fetchall()
+            if not rows:
+                return []
+
+            conn.execute(_CHECKPOINT_DDL)
+            session_ids = [row["id"] for row in rows]
+            placeholders = ",".join("?" for _ in session_ids)
+            checkpoints: dict[str, tuple[AgentState, str | None]] = {}
+            for cp_row in conn.execute(
+                f"SELECT session_id, state_json, next_node FROM agent_checkpoints"
+                f" WHERE session_id IN ({placeholders})",
+                session_ids,
+            ).fetchall():
+                checkpoints[cp_row["session_id"]] = (
+                    json.loads(cp_row["state_json"]),
+                    cp_row["next_node"],
+                )
+
+            out: list[dict[str, Any]] = []
+            shared_story_map: dict[str, Any] | None = None
+            dirty_ended_at = False
+
+            for row in rows:
+                session_id = row["id"]
+                try:
+                    background = is_running_in_background(session_id)
+                    loaded = checkpoints.get(session_id)
+                    if loaded is None:
+                        loaded = _legacy_checkpoint(conn, project_id, pm.db_path, session_id)
+                    if loaded is None:
+                        continue
+                    state, next_node = loaded
+                    if not is_summary and shared_story_map is None:
+                        shared_story_map = story_map(conn)
+                    item, updated = self._build_response(
+                        project_id,
+                        session_id,
+                        state,
+                        next_node,
+                        running_in_background=background,
+                        conn=conn,
+                        include_decisions=not is_summary,
+                        include_story_map=not is_summary,
+                        preloaded_story_map=shared_story_map,
+                        already_ended=row["ended_at"] is not None,
+                        commit_ended_at=False,
+                        summary=is_summary,
+                    )
+                    if updated:
+                        dirty_ended_at = True
+                    out.append(item)
+                except Exception:
+                    continue
+
+            if dirty_ended_at:
+                conn.commit()
+            return out
         finally:
             conn.close()
-        out = []
-        for row in rows:
-            try:
-                out.append(self.get(project_id, row["id"]))
-            except Exception:
-                continue
-        return out
 
     def _response(
         self,
@@ -1454,73 +1512,135 @@ class AgentRuntime:
         *,
         running_in_background: bool | None = None,
     ) -> dict[str, Any]:
+        item, _ = self._build_response(
+            project_id,
+            session_id,
+            state,
+            next_node,
+            running_in_background=running_in_background,
+        )
+        return item
+
+    def _build_response(
+        self,
+        project_id: str,
+        session_id: str,
+        state: AgentState,
+        next_node: str | None,
+        *,
+        running_in_background: bool | None = None,
+        conn: sqlite3.Connection | None = None,
+        include_decisions: bool = True,
+        include_story_map: bool = True,
+        preloaded_story_map: dict[str, Any] | None = None,
+        already_ended: bool = False,
+        commit_ended_at: bool = True,
+        summary: bool = False,
+    ) -> tuple[dict[str, Any], bool]:
         if running_in_background is None:
             running_in_background = is_running_in_background(session_id)
         decision = None
         last_decision = None
-        conn = self.registry.open_conn(project_id)
-        try:
-            decision_id = state.get("pending_decision_id")
-            # A decision checkpointed mid-run is answered by the background
-            # thread itself; exposing it would only invite a 409 choice.
-            if decision_id and not running_in_background:
-                try:
-                    decision = load_decision(conn, decision_id)
-                except KeyError:
-                    decision = None
-            last_row = conn.execute(
-                "SELECT id FROM decision_sets WHERE session_id=?"
-                " AND status IN ('selected','auto_selected')"
-                # SQLite datetime('now') has one-second precision; a fast
-                # autonomous run can resolve several stages in the same second.
-                # rowid provides the required insertion-order tie-breaker.
-                " ORDER BY resolved_at DESC, rowid DESC LIMIT 1",
-                (session_id,),
-            ).fetchone()
-            if last_row is not None:
-                try:
-                    last_decision = load_decision(conn, last_row["id"])
-                except KeyError:
-                    last_decision = None
-            current_map = story_map(conn)
-            if _is_finished(state):
-                conn.execute(
-                    "UPDATE sessions SET ended_at=COALESCE(ended_at, datetime('now')) WHERE id=?",
-                    (session_id,),
-                )
-                conn.commit()
-        finally:
-            conn.close()
+        current_map: dict[str, Any] | None = preloaded_story_map
+        is_finished = _is_finished(state)
+        needs_ended_update = is_finished and not already_ended
+        needs_conn = (
+            include_decisions or (include_story_map and current_map is None) or needs_ended_update
+        )
+        updated_ended_at = False
+
+        owns_conn = False
+        if needs_conn:
+            if conn is None:
+                conn = self.registry.open_conn(project_id)
+                owns_conn = True
+            try:
+                if include_decisions:
+                    decision_id = state.get("pending_decision_id")
+                    # A decision checkpointed mid-run is answered by the background
+                    # thread itself; exposing it would only invite a 409 choice.
+                    if decision_id and not running_in_background:
+                        try:
+                            decision = load_decision(conn, decision_id)
+                        except KeyError:
+                            decision = None
+                    last_row = conn.execute(
+                        "SELECT id FROM decision_sets WHERE session_id=?"
+                        " AND status IN ('selected','auto_selected')"
+                        # SQLite datetime('now') has one-second precision; a fast
+                        # autonomous run can resolve several stages in the same second.
+                        # rowid provides the required insertion-order tie-breaker.
+                        " ORDER BY resolved_at DESC, rowid DESC LIMIT 1",
+                        (session_id,),
+                    ).fetchone()
+                    if last_row is not None:
+                        try:
+                            last_decision = load_decision(conn, last_row["id"])
+                        except KeyError:
+                            last_decision = None
+                if include_story_map and current_map is None:
+                    current_map = story_map(conn)
+                if needs_ended_update:
+                    cursor = conn.execute(
+                        "UPDATE sessions SET ended_at=datetime('now')"
+                        " WHERE id=? AND ended_at IS NULL",
+                        (session_id,),
+                    )
+                    updated_ended_at = cursor.rowcount > 0
+                    if commit_ended_at and updated_ended_at:
+                        conn.commit()
+            finally:
+                if owns_conn:
+                    conn.close()
+
         status = (
             "finished"
-            if _is_finished(state)
+            if is_finished
             else "running"
             if running_in_background
             else "awaiting_choice"
             if next_node == "choose"
             else state.get("status", "running")
         )
-        public_state = {
-            key: value for key, value in state.items() if key not in {"db_path", "choice"}
-        }
         error = state.get("last_error") or state.get("background_error")
-        if state.get("background_active") and not running_in_background and not _is_finished(state):
+        if state.get("background_active") and not running_in_background and not is_finished:
             # The checkpoint says a background thread owns the run, but none
             # of this process does: the server restarted mid-run.
             error = INTERRUPTED_ERROR
-        return {
-            "session_id": session_id,
-            "project_id": project_id,
-            "interaction_mode": state.get("interaction_mode", "guided"),
-            "stage": state.get("stage", "bootstrap"),
-            "status": status,
-            "decision": decision,
-            "last_decision": last_decision,
-            "state": public_state,
-            "story_map": current_map,
-            "error": error,
-            "running_in_background": bool(running_in_background),
+        if summary:
+            return (
+                {
+                    "session_id": session_id,
+                    "project_id": project_id,
+                    "interaction_mode": state.get("interaction_mode", "guided"),
+                    "stage": state.get("stage", "bootstrap"),
+                    "status": status,
+                    "state": {"current_chapter": state.get("current_chapter")},
+                    "error": error,
+                    "running_in_background": bool(running_in_background),
+                },
+                updated_ended_at,
+            )
+
+        public_state = {
+            key: value for key, value in state.items() if key not in {"db_path", "choice"}
         }
+        return (
+            {
+                "session_id": session_id,
+                "project_id": project_id,
+                "interaction_mode": state.get("interaction_mode", "guided"),
+                "stage": state.get("stage", "bootstrap"),
+                "status": status,
+                "decision": decision,
+                "last_decision": last_decision,
+                "state": public_state,
+                "story_map": current_map if current_map is not None else {},
+                "error": error,
+                "running_in_background": bool(running_in_background),
+            },
+            updated_ended_at,
+        )
 
     def _finish_turn(self, project_id: str, turn_id: str, response: dict[str, Any]) -> None:
         conn = self.registry.open_conn(project_id)

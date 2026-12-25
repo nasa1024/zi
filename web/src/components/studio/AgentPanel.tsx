@@ -7,6 +7,7 @@ import type {
   AgentDecisionOption,
   AgentInteractionMode,
   AgentSessionResponse,
+  AgentSessionSummary,
   StoryMap,
 } from '../../api/types';
 import {
@@ -351,7 +352,7 @@ export default function AgentPanel({ projectId, contentLanguage, onChanged }: Ag
   const [planningHorizon, setPlanningHorizon] = useState(5);
   const [autoChapters, setAutoChapters] = useState(1);
   const [session, setSession] = useState<AgentSessionResponse | null>(null);
-  const [recent, setRecent] = useState<AgentSessionResponse[]>([]);
+  const [recent, setRecent] = useState<AgentSessionSummary[]>([]);
   const [storyMap, setStoryMap] = useState<StoryMap>(EMPTY_MAP);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
@@ -385,8 +386,8 @@ export default function AgentPanel({ projectId, contentLanguage, onChanged }: Ag
     setRecent([]);
     setStoryMap(EMPTY_MAP);
 
-    Promise.all([api.listAgentSessions(projectId), api.storyMap(projectId)])
-      .then(([sessions, map]) => {
+    Promise.all([api.listAgentSessions(projectId, 'summary'), api.storyMap(projectId)])
+      .then(async ([sessions, map]) => {
         if (!alive) return;
         setRecent(sessions);
         setStoryMap(map);
@@ -394,9 +395,10 @@ export default function AgentPanel({ projectId, contentLanguage, onChanged }: Ag
           ?? sessions.find((item) => item.status === 'awaiting_choice' || item.status === 'running')
           ?? null;
         if (recovered) {
-          setSession(recovered);
-          setStoryMap(recovered.story_map || map);
-          setMode(recovered.interaction_mode);
+          const hydrated = await api.getAgentSession(projectId, recovered.session_id);
+          if (!alive) return;
+          setSession(hydrated);
+          setMode(hydrated.interaction_mode);
         }
       })
       .catch((err) => {

@@ -1195,6 +1195,17 @@ class AgentChoiceRequest(BaseModel):
     hints: str | None = Field(default=None, max_length=2000)
 
 
+class AgentSessionSummaryResponse(BaseModel):
+    session_id: str
+    project_id: str
+    interaction_mode: str
+    stage: str
+    status: str
+    state: dict = Field(default_factory=dict)
+    error: str | None = None
+    running_in_background: bool = False
+
+
 class AgentSessionResponse(BaseModel):
     session_id: str
     project_id: str

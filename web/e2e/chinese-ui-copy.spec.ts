@@ -462,7 +462,20 @@ test('planning and writing translate workflow enums and author-facing terminolog
 });
 
 test('real Agent decisions explain English actions and impact fields in Chinese', async ({ page }) => {
-  await page.route('**/v1/locale-book/agent/sessions', (route) => json(route, [activeAgentSession]));
+  const activeSummary = {
+    session_id: activeAgentSession.session_id,
+    project_id: activeAgentSession.project_id,
+    interaction_mode: activeAgentSession.interaction_mode,
+    stage: activeAgentSession.stage,
+    status: activeAgentSession.status,
+    state: { current_chapter: activeAgentSession.state.current_chapter },
+    error: null,
+  };
+  await page.route('**/v1/locale-book/agent/sessions*', (route) => json(route, [activeSummary]));
+  await page.route(
+    `**/v1/locale-book/agent/${activeAgentSession.session_id}`,
+    (route) => json(route, activeAgentSession),
+  );
   await page.goto('/studio/locale-book/plan?session=session-locale-active');
 
   await expect(page.getByRole('heading', { name: '第 5 章已经规划完成，下一步怎么做？' })).toBeVisible();

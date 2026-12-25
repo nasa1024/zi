@@ -393,14 +393,14 @@ export interface StoryMap {
   chapters: StoryMapChapter[];
 }
 
-export interface AgentSessionResponse {
+export type AgentSessionListView = 'full' | 'summary';
+
+export interface AgentSessionSummary {
   session_id: string;
   project_id: string;
   interaction_mode: AgentInteractionMode;
   stage: AgentStage;
   status: 'running' | 'awaiting_choice' | 'finished' | string;
-  decision?: AgentDecision | null;
-  last_decision?: AgentDecision | null;
   state: Record<string, unknown> & {
     current_chapter?: number | null;
     chapters_generated?: number;
@@ -408,7 +408,6 @@ export interface AgentSessionResponse {
     last_run_id?: string | null;
     last_error?: string | null;
   };
-  story_map: StoryMap;
   error?: string | null;
   running_in_background?: boolean;
 }
@@ -620,6 +619,12 @@ export interface AppliedReferenceBlueprint {
     target_emotion: string;
     beats: string[];
   }>;
+}
+
+export interface AgentSessionResponse extends AgentSessionSummary {
+  decision?: AgentDecision | null;
+  last_decision?: AgentDecision | null;
+  story_map: StoryMap;
 }
 
 export interface CandidateInfo {
