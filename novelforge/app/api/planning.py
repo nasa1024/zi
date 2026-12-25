@@ -332,7 +332,7 @@ def get_chapter_draft(
     conn = registry.open_conn(project_id)
     try:
         row = conn.execute(
-            "SELECT id, revision_round, word_count, status, created_at FROM draft_index"
+            "SELECT id, revision_round, word_count, status, created_at, sha256 FROM draft_index"
             " WHERE chapter=? ORDER BY revision_round DESC LIMIT 1",
             (chapter,),
         ).fetchone()
@@ -344,6 +344,7 @@ def get_chapter_draft(
                 "draft_text": "",
                 "word_count": 0,
                 "status": "empty",
+                "sha256": None,
             }
         from ...db.l0 import load_latest_draft_text
 
@@ -355,6 +356,7 @@ def get_chapter_draft(
             "word_count": row["word_count"] or 0,
             "status": row["status"],
             "created_at": row["created_at"],
+            "sha256": row["sha256"],
         }
     finally:
         conn.close()
@@ -425,7 +427,8 @@ def update_chapter_draft(
         )
         conn.commit()
         row = conn.execute(
-            "SELECT revision_round, word_count, status, created_at FROM draft_index WHERE id=?",
+            "SELECT revision_round, word_count, status, created_at, sha256"
+            " FROM draft_index WHERE id=?",
             (draft_id,),
         ).fetchone()
         return {
@@ -436,6 +439,7 @@ def update_chapter_draft(
             "word_count": row["word_count"],
             "status": row["status"],
             "created_at": row["created_at"],
+            "sha256": row["sha256"],
             "alignment_status": "stale",
         }
     finally:

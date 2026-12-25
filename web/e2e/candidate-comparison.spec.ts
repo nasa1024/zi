@@ -176,3 +176,181 @@ test('a newer saved draft keeps completed-run candidates visible but read-only',
   }
   expect(selectionRequests).toBe(0);
 });
+
+test('chapter load filters runs, renders editor before run detail resolves, and expands candidates on demand', async ({ page }) => {
+  const listUrls: string[] = [];
+  const detailUrls: string[] = [];
+  let releaseInitialDetail: () => void = () => undefined;
+  const initialDetailGate = new Promise<void>((resolve) => {
+    releaseInitialDetail = resolve;
+  });
+
+  await page.route('**/health', (route) => json(route, { status: 'ok', version: 'test' }));
+  await page.route('**/v1/**', async (route) => {
+    const url = new URL(route.request().url());
+    const path = url.pathname;
+    const method = route.request().method();
+
+    if (path === '/v1/projects/candidate-book') return json(route, project);
+    if (path === '/v1/candidate-book/story-map') {
+      return json(route, { plan: null, arcs: [], volumes: [], chapters: [] });
+    }
+    if (path === '/v1/candidate-book/chapter-cards') {
+      return json(route, [{ chapter: 4, title: '月台尽头', goal: '找到未来来信的寄件人', status: 'planned' }]);
+    }
+    if (path === '/v1/candidate-book/chapters/4/draft') {
+      return json(route, {
+        chapter: 4,
+        revision_id: 'revision-current',
+        revision_round: 1,
+        draft_text: candidateTexts[0],
+        word_count: candidateTexts[0].length,
+        sha256: 'hash-current',
+      });
+    }
+    if (
+      path === '/v1/candidate-book/chapters/4/contract'
+      || path === '/v1/candidate-book/chapters/4/alignment'
+    ) {
+      return json(route, { detail: 'not found' }, 404);
+    }
+    if (path === '/v1/candidate-book/chapters/4/plan-versions') return json(route, []);
+    if (path === '/v1/candidate-book/pipeline/runs') {
+      listUrls.push(url.search);
+      return json(route, [{
+        run_id: 'run-completed-4',
+        chapter: 4,
+        status: 'completed',
+        started_at: '2026-08-30T08:10:00Z',
+        finished_at: '2026-08-30T08:11:00Z',
+      }]);
+    }
+    if (path === '/v1/candidate-book/pipeline/runs/run-completed-4' && method === 'GET') {
+      detailUrls.push(url.search);
+      const excerptChars = url.searchParams.get('candidate_excerpt_chars');
+      if (excerptChars != null) {
+        await initialDetailGate;
+        const limit = Number(excerptChars);
+        return json(route, {
+          ...runDetail(0, 'auto'),
+          draft_text: '',
+          draft_id: 'revision-current',
+          draft_sha256: 'hash-current',
+          draft_matches_current: true,
+          candidates_truncated: true,
+          candidates: candidates(0).map((c) => ({
+            ...c,
+            draft_text: c.draft_text.slice(0, limit),
+          })),
+        });
+      }
+      return json(route, {
+        ...runDetail(0, 'auto'),
+        draft_text: '',
+        draft_id: 'revision-current',
+        draft_sha256: 'hash-current',
+        draft_matches_current: true,
+        candidates_truncated: false,
+      });
+    }
+
+    return json(route, { detail: `unmocked request: ${method} ${path}` }, 404);
+  });
+
+  await page.goto('/studio/candidate-book/write/4');
+
+  // Editor renders immediately while run detail is still blocked.
+  const editor = page.getByRole('textbox', { name: '第 4 章正文' });
+  await expect(editor).toHaveValue(candidateTexts[0]);
+  await expect(page.locator('#candidates')).toHaveCount(0);
+  expect(listUrls).toContain('?limit=10&chapter=4');
+
+  // Release initial lightweight detail request.
+  releaseInitialDetail?.();
+  const comparison = page.locator('#candidates');
+  const candidateCards = comparison.locator('.writing-candidate-card');
+  await expect(candidateCards).toHaveCount(3);
+  expect(detailUrls).toEqual(['?include_draft_text=false&candidate_excerpt_chars=220']);
+  await expect(candidateCards.nth(0).locator('.writing-candidate-copy p')).not.toContainText('【版本 A 全文终点】');
+  await expect(candidateCards.nth(1).getByRole('button', { name: '采用此稿' })).toBeEnabled();
+
+  // Edit the chapter draft before expanding to verify expansion preserves unsaved editor state.
+  const editedText = `${candidateTexts[0]}\n未保存的本地修改`;
+  await editor.fill(editedText);
+
+  // Expanding a single candidate fetches full text once on demand without losing editor edits.
+  await candidateCards.nth(0).getByRole('button', { name: '查看全文' }).click();
+  await expect(candidateCards.nth(0).locator('.writing-candidate-copy p')).toContainText('【版本 A 全文终点】');
+  await expect(editor).toHaveValue(editedText);
+  expect(detailUrls).toEqual([
+    '?include_draft_text=false&candidate_excerpt_chars=220',
+    '?include_draft_text=false',
+  ]);
+
+  // Expanding another candidate reuses the already-fetched full detail without a third request.
+  await candidateCards.nth(1).getByRole('button', { name: '查看全文' }).click();
+  await expect(candidateCards.nth(1).locator('.writing-candidate-copy p')).toContainText('【版本 B 全文终点】');
+  expect(detailUrls).toHaveLength(2);
+});
+
+test('omitted draft_text still marks historical candidates read-only via draft_matches_current', async ({ page }) => {
+  await page.route('**/health', (route) => json(route, { status: 'ok', version: 'test' }));
+  await page.route('**/v1/**', async (route) => {
+    const url = new URL(route.request().url());
+    const path = url.pathname;
+
+    if (path === '/v1/projects/candidate-book') return json(route, project);
+    if (path === '/v1/candidate-book/story-map') {
+      return json(route, { plan: null, arcs: [], volumes: [], chapters: [] });
+    }
+    if (path === '/v1/candidate-book/chapter-cards') {
+      return json(route, [{ chapter: 4, title: '月台尽头', goal: '找到未来来信的寄件人', status: 'planned' }]);
+    }
+    if (path === '/v1/candidate-book/chapters/4/draft') {
+      return json(route, {
+        chapter: 4,
+        revision_id: 'revision-newer',
+        revision_round: 2,
+        draft_text: existingDraft,
+        word_count: existingDraft.length,
+        sha256: 'hash-newer',
+      });
+    }
+    if (
+      path === '/v1/candidate-book/chapters/4/contract'
+      || path === '/v1/candidate-book/chapters/4/alignment'
+    ) {
+      return json(route, { detail: 'not found' }, 404);
+    }
+    if (path === '/v1/candidate-book/chapters/4/plan-versions') return json(route, []);
+    if (path === '/v1/candidate-book/pipeline/runs') {
+      return json(route, [{
+        run_id: 'run-completed-4',
+        chapter: 4,
+        status: 'completed',
+        started_at: '2026-08-30T08:10:00Z',
+        finished_at: '2026-08-30T08:11:00Z',
+      }]);
+    }
+    if (path === '/v1/candidate-book/pipeline/runs/run-completed-4') {
+      return json(route, {
+        ...runDetail(0, 'auto'),
+        draft_text: '',
+        draft_id: 'revision-older',
+        draft_sha256: 'hash-older',
+        draft_matches_current: false,
+        candidates_truncated: true,
+        candidates: candidates(0).map((c) => ({
+          ...c,
+          draft_text: c.draft_text.slice(0, 220),
+        })),
+      });
+    }
+    return json(route, { detail: `unmocked request: ${path}` }, 404);
+  });
+
+  await page.goto('/studio/candidate-book/write/4#candidates');
+  const comparison = page.locator('#candidates');
+  await expect(comparison.getByText('历史候选 / 只读')).toBeVisible();
+  await expect(comparison.getByRole('button', { name: '只读，不可采用' })).toHaveCount(3);
+});

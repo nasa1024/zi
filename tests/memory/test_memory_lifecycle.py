@@ -919,3 +919,201 @@ def test_openai_embedder_thread_safe_dim_discovery():
         results = list(pool.map(emb.embed, [[f"t{i}"] for i in range(8)]))
     assert len(results) == 8
     assert emb.dim == 4
+
+
+def test_fts_search_batches_draft_lookups_and_reads_each_chapter_once(tmp_path, monkeypatch):
+    from pathlib import Path
+
+    from novelforge.db.l0 import load_draft_text_by_id
+
+    db = tmp_path / "fts_batch" / "novel.db"
+    db.parent.mkdir()
+    conn = init_db(db)
+    try:
+        chapters = {
+            1: "\n\n".join(f"第一章第{i}段：林枫在青云山门巡视石阶。" for i in range(1, 5)),
+            2: "\r\n\r\n".join(f"第二章第{i}段：青云山门外风雪骤起。" for i in range(1, 5)),
+            3: "\n\n".join(f"第三章第{i}段：守山弟子在青云山门点燃烽火。" for i in range(1, 5)),
+        }
+        for ch, text in chapters.items():
+            assert _persist_draft(conn, text, ch, "p", str(db))
+
+        l0_root = (db.parent / "l0").resolve()
+        orig_read_text = Path.read_text
+        l0_reads: list[Path] = []
+
+        def _counting_read_text(self: Path, *args, **kwargs) -> str:
+            resolved = self.resolve()
+            try:
+                resolved.relative_to(l0_root)
+            except ValueError:
+                pass
+            else:
+                l0_reads.append(resolved)
+            return orig_read_text(self, *args, **kwargs)
+
+        monkeypatch.setattr(Path, "read_text", _counting_read_text)
+
+        sql_counts = {"draft_index": 0, "pragma_database_list": 0}
+
+        def _trace(sql: str) -> None:
+            upper = " ".join(sql.upper().split())
+            if "FROM DRAFT_INDEX" in upper:
+                sql_counts["draft_index"] += 1
+            if "PRAGMA DATABASE_LIST" in upper:
+                sql_counts["pragma_database_list"] += 1
+
+        conn.set_trace_callback(_trace)
+        try:
+            hits = _fts_search("青云山门", 3, 30, conn)
+        finally:
+            conn.set_trace_callback(None)
+
+        assert len(hits) == 12
+        assert sql_counts["draft_index"] == 1
+        assert sql_counts["pragma_database_list"] == 1
+        assert len(l0_reads) == 3
+
+        # 验证每条召回片段与逐条读取单稿切行结果完全一致。
+        for hit in hits:
+            text = load_draft_text_by_id(conn, hit["draft_id"])
+            assert text is not None
+            lines = text.replace("\r\n", "\n").replace("\r", "\n").split("\n")
+            start = max(1, int(hit["line_start"] or 1))
+            end = max(start, int(hit["line_end"] or start))
+            expected = "\n".join(lines[start - 1 : end]).strip()
+            assert hit["snippet"] == expected
+
+        # 空 FTS 结果不得触发 draft_index 查询、PRAGMA database_list 或文件读取。
+        sql_counts["draft_index"] = 0
+        sql_counts["pragma_database_list"] = 0
+        l0_reads.clear()
+        conn.set_trace_callback(_trace)
+        try:
+            empty_hits = _fts_search("绝不存在的词条", 3, 30, conn)
+        finally:
+            conn.set_trace_callback(None)
+
+        assert empty_hits == []
+        assert sql_counts["draft_index"] == 0
+        assert sql_counts["pragma_database_list"] == 0
+        assert l0_reads == []
+    finally:
+        conn.close()
+
+
+def test_fts_search_batch_falls_back_to_tokenized_snippet_per_draft(tmp_path):
+    db = tmp_path / "fts_fallback" / "novel.db"
+    db.parent.mkdir()
+    conn = init_db(db)
+    try:
+        good_id = _persist_draft(
+            conn,
+            "第一章首段：林枫拾起玄铁令。\n\n第一章次段：玄铁令泛起寒光。",
+            1,
+            "p",
+            str(db),
+        )
+        missing_id = _persist_draft(
+            conn,
+            "第二章首段：缺失文件里的玄铁令。\n\n第二章次段：另一段玄铁令线索。",
+            2,
+            "p",
+            str(db),
+        )
+        escape_id = _persist_draft(
+            conn,
+            "第三章首段：越界路径里的玄铁令。\n\n第三章次段：越界路径次段玄铁令。",
+            3,
+            "p",
+            str(db),
+        )
+        unreadable_id = _persist_draft(
+            conn,
+            "第四章首段：坏编码文件里的玄铁令。\n\n第四章次段：坏编码次段玄铁令。",
+            4,
+            "p",
+            str(db),
+        )
+        assert good_id and missing_id and escape_id and unreadable_id
+
+        # 第 2 章：删除 L0 文件
+        missing_rel = conn.execute(
+            "SELECT file_path FROM draft_index WHERE id=?", (missing_id,)
+        ).fetchone()["file_path"]
+        (db.parent / missing_rel).unlink()
+
+        # 第 3 章：file_path 越出 l0 目录
+        (tmp_path / "secret.txt").write_text("机密内容不应泄露", encoding="utf-8")
+        conn.execute(
+            "UPDATE draft_index SET file_path=? WHERE id=?",
+            ("../secret.txt", escape_id),
+        )
+        conn.commit()
+
+        # 第 4 章：写入非法 UTF-8 字节导致读取失败
+        unreadable_rel = conn.execute(
+            "SELECT file_path FROM draft_index WHERE id=?", (unreadable_id,)
+        ).fetchone()["file_path"]
+        (db.parent / unreadable_rel).write_bytes(b"\xff\xfe\xfd")
+
+        hits = _fts_search("玄铁令", 4, 20, conn)
+        assert len(hits) == 8
+
+        by_chapter: dict[int, list[dict]] = {}
+        for hit in hits:
+            by_chapter.setdefault(hit["chapter"], []).append(hit)
+
+        assert set(by_chapter.keys()) == {1, 2, 3, 4}
+        assert {h["snippet"] for h in by_chapter[1]} == {
+            "第一章首段：林枫拾起玄铁令。",
+            "第一章次段：玄铁令泛起寒光。",
+        }
+        for broken_chapter in (2, 3, 4):
+            for hit in by_chapter[broken_chapter]:
+                assert hit["tokenized_snippet"]
+                assert hit["snippet"] == hit["tokenized_snippet"]
+                assert "机密内容不应泄露" not in hit["snippet"]
+    finally:
+        conn.close()
+
+
+def test_load_draft_texts_by_ids_in_memory_fallback_and_chunking(tmp_path, monkeypatch):
+    from novelforge.db.connection import connect, init_db_from_conn
+    from novelforge.db.l0 import atomic_write_l0, load_draft_texts_by_ids
+
+    monkeypatch.chdir(tmp_path)
+    atomic_write_l0(tmp_path / "l0", "ch0001_r00.txt", "内存库回退正文")
+
+    conn = connect(":memory:")
+    init_db_from_conn(conn)
+    try:
+        conn.execute(
+            "INSERT INTO draft_index(id, chapter, revision_round, file_path, sha256)"
+            " VALUES('d_mem', 1, 0, 'l0/ch0001_r00.txt', 'abc')"
+        )
+        conn.commit()
+
+        # 空输入或仅含空值时不查询数据库
+        assert load_draft_texts_by_ids(conn, []) == {}
+        assert load_draft_texts_by_ids(conn, [None, ""]) == {}
+
+        # 内存库保持 Path.cwd() 回退，且 >500 个 ID 自动分片查询
+        ids = [f"missing_{i}" for i in range(505)] + ["d_mem", "d_mem"]
+        draft_index_queries = 0
+
+        def _trace(sql: str) -> None:
+            nonlocal draft_index_queries
+            if "FROM DRAFT_INDEX" in " ".join(sql.upper().split()):
+                draft_index_queries += 1
+
+        conn.set_trace_callback(_trace)
+        try:
+            texts = load_draft_texts_by_ids(conn, ids)
+        finally:
+            conn.set_trace_callback(None)
+
+        assert texts == {"d_mem": "内存库回退正文"}
+        assert draft_index_queries == 2
+    finally:
+        conn.close()
