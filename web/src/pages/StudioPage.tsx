@@ -5,6 +5,8 @@ import { useHealth, useProjects } from '../api/hooks';
 import type { AgentSessionResponse, ProjectResponse } from '../api/types';
 import ArchiveProjectDialog from '../components/studio/ArchiveProjectDialog';
 import CreateProjectModal from '../components/studio/CreateProjectModal';
+import SkipLink from '../components/ui/SkipLink';
+import { useDocumentTitle } from '../hooks/useDocumentTitle';
 import {
   contentLanguageLabel,
   genreLabel,
@@ -264,6 +266,7 @@ function StudioNav(): JSX.Element {
 }
 
 export default function StudioPage(): JSX.Element {
+  useDocumentTitle('创作书架 · zi');
   const navigate = useNavigate();
   const location = useLocation();
   const [modalOpen, setModalOpen] = useState(false);
@@ -451,8 +454,9 @@ export default function StudioPage(): JSX.Element {
 
   return (
     <>
+      <SkipLink />
       <StudioNav />
-      <main className="studio-picker-page shelf-redesign">
+      <main id="main-content" tabIndex={-1} className="studio-picker-page shelf-redesign">
         <header className="shelf-hero">
           <div className="shelf-hero-copy">
             <span className="shelf-eyebrow">你的创作书桌 · {activeProjects.length} 本作品</span>

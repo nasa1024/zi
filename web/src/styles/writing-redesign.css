@@ -58,6 +58,77 @@
   background: var(--orange);
 }
 
+.writing-draft-state.is-saving {
+  background: var(--blue);
+  color: var(--cream);
+}
+
+.writing-draft-state.is-offline {
+  background: var(--orange);
+}
+
+.writing-draft-state.is-conflict {
+  background: var(--pink);
+  color: var(--cream);
+}
+
+.writing-recovery-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 14px;
+  margin: 0 0 12px;
+  padding: 11px 14px;
+  border: 2px solid var(--ink);
+  border-radius: 13px;
+  background: color-mix(in srgb, var(--orange) 22%, var(--cream));
+  box-shadow: 4px 4px 0 var(--ink);
+}
+
+.writing-recovery-copy {
+  min-width: 0;
+  display: grid;
+  gap: 3px;
+}
+
+.writing-recovery-copy strong {
+  color: var(--ink);
+  font: 700 .78rem/1.3 var(--font-body);
+}
+
+.writing-recovery-copy span {
+  color: var(--ink-soft);
+  font: 500 .62rem/1.35 var(--font-mono);
+}
+
+.writing-recovery-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.writing-recovery-actions button {
+  min-height: 34px;
+  padding: 7px 12px;
+  border: 2px solid var(--ink);
+  border-radius: 999px;
+  cursor: pointer;
+  font: 700 .68rem/1 var(--font-cn);
+  background: var(--cream);
+  color: var(--ink);
+}
+
+.writing-recovery-actions button.restore {
+  background: var(--lime);
+}
+
+.writing-recovery-actions button:hover {
+  transform: translate(-1px, -1px);
+  box-shadow: 3px 3px 0 var(--ink);
+}
+
 .writing-workspace .manuscript-title h1 {
   margin: 9px 0 7px;
   font-size: clamp(1.75rem, 3.1vw, 2.65rem);
@@ -94,7 +165,7 @@
 }
 
 .writing-workspace .desk-button.primary {
-  color: var(--cream);
+  color: var(--ink);
   background: var(--pink);
 }
 

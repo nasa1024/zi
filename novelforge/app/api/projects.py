@@ -6,6 +6,7 @@ from fastapi import APIRouter, Depends, HTTPException
 
 from ...writing_profiles import (
     WritingProfileError,
+    build_selection_profile_envelope,
     get_project_writing_profile,
     normalize_writing_selection,
 )
@@ -227,16 +228,7 @@ def suggest_setting(req: SettingSuggestRequest):
             "avoid": req.avoid,
             **writing,
         }
-        ws["writing_profile"] = {
-            **writing,
-            "profile_id": writing["writing_profile_id"],
-            "profile_version": 1,
-            "writing_profile_version": 1,
-            "cache_key": (
-                f"{writing['content_language']}:{writing['writing_profile_id']}:"
-                f"1:{writing['prompt_version']}"
-            ),
-        }
+        ws["writing_profile"] = build_selection_profile_envelope(writing, normalized=True)
         if not ws.get("genre"):
             ws["genre"] = writing.get("primary_genre")
         ctx = SkillContext(
