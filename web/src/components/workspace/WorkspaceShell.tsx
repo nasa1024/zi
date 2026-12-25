@@ -1,8 +1,11 @@
+import { useState } from 'react';
 import { Link, NavLink, Outlet, useLocation, useOutletContext, useParams } from 'react-router-dom';
+import { api } from '../../api/client';
 import { type ProjectErrorKind, useHealth, useProject } from '../../api/hooks';
 import type { ProjectResponse } from '../../api/types';
 import {
   contentLanguageLabel,
+  userFacingError,
   writingProfileLabel,
 } from '../../utils/uiText';
 import SkipLink from '../ui/SkipLink';
@@ -91,6 +94,8 @@ export default function WorkspaceShell(): JSX.Element {
   const location = useLocation();
   const { project, loading, error, errorKind, refetch } = useProject(projectId);
   const { online } = useHealth();
+  const [restoring, setRestoring] = useState(false);
+  const [restoreError, setRestoreError] = useState<string | null>(null);
 
   if (loading && !project && !error) {
     return (
@@ -180,6 +185,38 @@ export default function WorkspaceShell(): JSX.Element {
         currentStep={currentStep}
         workspaceSearch={workspaceSearch}
       />
+
+      {project.archived && (
+        <div className="workspace-archived-banner" role="status" aria-live="polite">
+          <div className="workspace-archived-copy">
+            <span className="workspace-archived-badge">已归档</span>
+            <span>这部作品当前已从活跃书架隐藏，本地章节与设定仍完整保留。</span>
+            {restoreError && <span className="workspace-archived-error" role="alert">{restoreError}</span>}
+          </div>
+          <button
+            type="button"
+            className="workspace-archived-restore"
+            disabled={restoring}
+            onClick={() => {
+              if (restoring) return;
+              setRestoring(true);
+              setRestoreError(null);
+              void api.restoreProject(project.project_id)
+                .then(() => {
+                  refetch();
+                })
+                .catch((err: unknown) => {
+                  setRestoreError(userFacingError(err, '恢复作品失败，请稍后重试。'));
+                })
+                .finally(() => {
+                  setRestoring(false);
+                });
+            }}
+          >
+            {restoring ? '恢复中…' : '恢复到书架'}
+          </button>
+        </div>
+      )}
 
       <WorkspaceErrorBoundary resetKey={location.pathname}>
         <Outlet context={{ project, refetchProjects: refetch } satisfies WorkspaceOutletContext} />

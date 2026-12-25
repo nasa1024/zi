@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { ApiError, api } from '../../api/client';
 import type {
   ExportFormat,
@@ -8,6 +9,7 @@ import type {
   ProjectWritingProfileResponse,
   WritingProfileCatalogItem,
 } from '../../api/types';
+import ArchiveProjectDialog from '../../components/studio/ArchiveProjectDialog';
 import MemoryPanel from '../../components/studio/MemoryPanel';
 import { LoadingStatus, StatusBanner } from '../../components/ui/StatusBanner';
 import { useWorkspaceOutlet } from '../../components/workspace/WorkspaceShell';
@@ -85,6 +87,7 @@ function parseMappedList(
 }
 
 export default function SettingsWorkspacePage(): JSX.Element {
+  const navigate = useNavigate();
   const { project, refetchProjects } = useWorkspaceOutlet();
   useDocumentTitle(`项目设置 · ${project.name} · zi`);
   const [current, setCurrent] = useState<ProjectWritingProfileResponse | null>(null);
@@ -95,6 +98,10 @@ export default function SettingsWorkspacePage(): JSX.Element {
   const [editing, setEditing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [savedMessage, setSavedMessage] = useState<string | null>(null);
+  const [archiveDialogOpen, setArchiveDialogOpen] = useState(false);
+  const [hasRunningSession, setHasRunningSession] = useState(false);
+  const [restoring, setRestoring] = useState(false);
+  const [lifecycleError, setLifecycleError] = useState<string | null>(null);
 
   const [contentLanguage, setContentLanguage] = useState(project.content_language ?? 'zh-CN');
   const [targetMarket, setTargetMarket] = useState('cn_web');
@@ -156,6 +163,38 @@ export default function SettingsWorkspacePage(): JSX.Element {
   }, [applyCurrent, project.project_id]);
 
   useEffect(() => { void load(); }, [load]);
+
+  useEffect(() => {
+    if (project.archived) {
+      setHasRunningSession(false);
+      return;
+    }
+    let cancelled = false;
+    void api.listAgentSessions(project.project_id)
+      .then((sessions) => {
+        if (!cancelled) {
+          setHasRunningSession(sessions.some((session) => session.status === 'running'));
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setHasRunningSession(false);
+      });
+    return () => { cancelled = true; };
+  }, [project.archived, project.project_id]);
+
+  const handleRestore = async (): Promise<void> => {
+    if (restoring) return;
+    setRestoring(true);
+    setLifecycleError(null);
+    try {
+      await api.restoreProject(project.project_id);
+      refetchProjects();
+    } catch (restoreError) {
+      setLifecycleError(message(restoreError, '恢复作品失败，请稍后重试。'));
+    } finally {
+      setRestoring(false);
+    }
+  };
 
   useEffect(() => {
     if (!editing || !current) return;
@@ -421,6 +460,60 @@ export default function SettingsWorkspacePage(): JSX.Element {
       </section>
 
       <MemoryPanel projectId={project.project_id} />
+
+      <section className="project-lifecycle-panel" aria-labelledby="project-lifecycle-title">
+        <div className="panel-head">
+          <div>
+            <span>{project.archived ? '项目生命周期 · 当前已归档' : '项目生命周期 · 可随时恢复'}</span>
+            <h2 id="project-lifecycle-title">归档作品</h2>
+            <p>
+              {project.archived
+                ? `《${project.name}》目前已从活跃书架隐藏，本地章节、设定与历史记录都完整保留。你可以随时将它恢复到书架。`
+                : `将《${project.name}》从活跃书架隐藏，让书桌只保留正在推进的作品。本地数据不会删除，随时可以从「已归档」恢复。`}
+            </p>
+          </div>
+          {project.archived ? (
+            <button
+              type="button"
+              className="nf-btn"
+              onClick={() => void handleRestore()}
+              disabled={restoring}
+            >
+              {restoring ? '恢复中…' : '恢复到书架'}
+            </button>
+          ) : (
+            <button
+              type="button"
+              className="nf-btn ghost lifecycle-archive-btn"
+              onClick={() => {
+                setLifecycleError(null);
+                setArchiveDialogOpen(true);
+              }}
+            >
+              归档作品
+            </button>
+          )}
+        </div>
+        {lifecycleError && (
+          <div className="nf-msg err" role="alert">
+            <span>⚠</span>
+            <span>{lifecycleError}</span>
+          </div>
+        )}
+      </section>
+
+      <ArchiveProjectDialog
+        project={project}
+        open={archiveDialogOpen}
+        isWorking={hasRunningSession}
+        onClose={() => setArchiveDialogOpen(false)}
+        onArchived={(archived) => {
+          refetchProjects();
+          navigate('/studio', {
+            state: { notice: `已将《${archived.name}》移至归档。` },
+          });
+        }}
+      />
     </main>
   );
 }

@@ -144,7 +144,9 @@ class ProjectRegistry:
     def get(self, project_id: str) -> ProjectMeta | None:
         return self._projects.get(project_id)
 
-    def list_all(self) -> list[ProjectMeta]:
+    def list_all(self, include_archived: bool = False) -> list[ProjectMeta]:
+        if include_archived:
+            return list(self._projects.values())
         return [p for p in self._projects.values() if not p.archived]
 
     def archive(self, project_id: str) -> bool:
@@ -154,6 +156,14 @@ class ProjectRegistry:
         pm.archived = True
         self._save()
         return True
+
+    def restore(self, project_id: str) -> ProjectMeta | None:
+        pm = self._projects.get(project_id)
+        if not pm:
+            return None
+        pm.archived = False
+        self._save()
+        return pm
 
     def open_conn(self, project_id: str) -> sqlite3.Connection:
         pm = self.get(project_id)

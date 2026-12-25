@@ -256,8 +256,11 @@ def suggest_setting(req: SettingSuggestRequest):
 
 
 @router.get("", response_model=list[ProjectResponse])
-def list_projects(registry: ProjectRegistry = Depends(get_registry)):
-    return [_response(registry, pm) for pm in registry.list_all()]
+def list_projects(
+    include_archived: bool = False,
+    registry: ProjectRegistry = Depends(get_registry),
+):
+    return [_response(registry, pm) for pm in registry.list_all(include_archived=include_archived)]
 
 
 @router.get("/{project_id}", response_model=ProjectResponse)
@@ -279,3 +282,14 @@ def archive_project(
     ok = registry.archive(project_id)
     if not ok:
         raise HTTPException(404, f"项目不存在: {project_id}")
+
+
+@router.post("/{project_id}/restore", response_model=ProjectResponse)
+def restore_project(
+    project_id: str,
+    registry: ProjectRegistry = Depends(get_registry),
+):
+    pm = registry.restore(project_id)
+    if pm is None:
+        raise HTTPException(404, f"项目不存在: {project_id}")
+    return _response(registry, pm)
