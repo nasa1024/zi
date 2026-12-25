@@ -43,7 +43,7 @@ class ReplanRequest(BaseModel):
 
 class DraftUpdateRequest(BaseModel):
     draft_text: str = Field(min_length=1)
-    base_revision_id: str
+    base_revision_id: str | None = None
 
 
 def _project(registry: ProjectRegistry, project_id: str):
@@ -373,18 +373,18 @@ def update_chapter_draft(
     conn = registry.open_conn(project_id)
     try:
         latest = conn.execute(
-            "SELECT id FROM draft_index WHERE chapter=? ORDER BY revision_round DESC LIMIT 1",
+            "SELECT id FROM draft_index WHERE chapter=?"
+            " ORDER BY revision_round DESC, created_at DESC LIMIT 1",
             (chapter,),
         ).fetchone()
-        if latest is None:
-            raise HTTPException(404, f"第 {chapter} 章尚无可编辑草稿")
-        if latest["id"] != req.base_revision_id:
+        latest_id = latest["id"] if latest is not None else None
+        if latest_id != req.base_revision_id:
             raise HTTPException(
                 409,
                 {
                     "message": "草稿已产生新修订，请刷新后再保存",
                     "expected_revision_id": req.base_revision_id,
-                    "current_revision_id": latest["id"],
+                    "current_revision_id": latest_id,
                 },
             )
         from ...control_plane.orchestrator import (
