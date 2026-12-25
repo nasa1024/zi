@@ -5,6 +5,7 @@ import {
   contentLanguageLabel,
   writingProfileLabel,
 } from '../../utils/uiText';
+import SkipLink from '../ui/SkipLink';
 import StoryFlowRail, { type StoryFlowStepKey } from './StoryFlowRail';
 import WorkspaceErrorBoundary from './WorkspaceErrorBoundary';
 
@@ -52,7 +53,7 @@ export function WorkspaceShellRouteFallback({
   const isNotFound = errorKind === 'not_found' || !error;
   if (isNotFound) {
     return (
-      <main className="workspace-route-state">
+      <main id="main-content" tabIndex={-1} className="workspace-route-state">
         <span className="workspace-route-mark">未找到</span>
         <h1>这本书不在书架上</h1>
         <p>{error ?? '没有找到这本书，请返回书架重新选择。'}</p>
@@ -64,20 +65,22 @@ export function WorkspaceShellRouteFallback({
   }
 
   return (
-    <main className="workspace-route-state" role="alert">
-      <span className="workspace-route-mark">加载失败</span>
-      <h1>工作区暂时无法打开</h1>
-      <p>{error}</p>
-      <div className="workspace-route-actions">
-        <button
-          type="button"
-          className="nf-btn"
-          onClick={onRetry}
-          disabled={retrying}
-        >
-          {retrying ? '正在重试…' : '重新加载'}
-        </button>
-        <Link className="nf-btn ghost" to="/studio">返回项目书架</Link>
+    <main id="main-content" tabIndex={-1} className="workspace-route-state">
+      <div className="workspace-route-alert" role="alert">
+        <span className="workspace-route-mark">加载失败</span>
+        <h1>工作区暂时无法打开</h1>
+        <p>{error}</p>
+        <div className="workspace-route-actions">
+          <button
+            type="button"
+            className="nf-btn"
+            onClick={onRetry}
+            disabled={retrying}
+          >
+            {retrying ? '正在重试…' : '重新加载'}
+          </button>
+          <Link className="nf-btn ghost" to="/studio">返回项目书架</Link>
+        </div>
       </div>
     </main>
   );
@@ -91,7 +94,7 @@ export default function WorkspaceShell(): JSX.Element {
 
   if (loading && !project && !error) {
     return (
-      <main className="workspace-route-state" aria-live="polite">
+      <main id="main-content" tabIndex={-1} className="workspace-route-state" aria-live="polite">
         <span className="nf-spin" /> 正在装订创作现场…
       </main>
     );
@@ -134,6 +137,7 @@ export default function WorkspaceShell(): JSX.Element {
 
   return (
     <div className="workspace-shell">
+      <SkipLink />
       <header className="workspace-topbar">
         <Link to="/" className="workspace-brand" aria-label="zi 主页">
           <span className="workspace-spark" aria-hidden="true">✦</span>

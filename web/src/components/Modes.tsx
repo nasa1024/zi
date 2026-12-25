@@ -46,13 +46,17 @@ export function Modes() {
           <h2 className="cn" style={{ fontSize: '2.6rem', margin: '14px 0 26px' }}>一处设置，<br />两种活法。</h2>
           <div className="switch">
             <button
+              type="button"
               className={active === 'gate' ? 'act' : undefined}
               data-mode="gate"
+              aria-pressed={active === 'gate'}
               onClick={() => setActive('gate')}
             >🧑‍⚖️ 人审模式</button>
             <button
+              type="button"
               className={active === 'auto' ? 'act' : undefined}
               data-mode="auto"
+              aria-pressed={active === 'auto'}
               onClick={() => setActive('auto')}
             >🤖 全自动</button>
           </div>

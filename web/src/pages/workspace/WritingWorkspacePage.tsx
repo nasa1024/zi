@@ -35,6 +35,7 @@ import StorySpine from '../../components/workspace/StorySpine';
 import WorkspaceErrorState from '../../components/workspace/WorkspaceErrorState';
 import { resolveWorkspaceViewState } from '../../components/workspace/workspaceLoadState';
 import { useWorkspaceOutlet } from '../../components/workspace/WorkspaceShell';
+import { useDocumentTitle } from '../../hooks/useDocumentTitle';
 import {
   clearDraftBackup,
   readDraftBackup,
@@ -219,6 +220,7 @@ export default function WritingWorkspacePage(): JSX.Element {
   const navigate = useNavigate();
   const location = useLocation();
   const chapter = Math.max(1, Number.parseInt(chapterParam, 10) || 1);
+  useDocumentTitle(`写作台 · 第 ${chapter} 章 · ${project.name} · zi`);
   const chapterKey = `${project.project_id}:${chapter}`;
   const editorRef = useRef<HTMLTextAreaElement>(null);
   const generationAbortRef = useRef<AbortController | null>(null);

@@ -31,8 +31,8 @@ from ..control_plane.skill_contract import (
     SkillTrigger,
 )
 from ..writing_profiles import (
+    build_selection_profile_envelope,
     compile_system_prompt,
-    normalize_writing_selection,
     profile_prompt_block,
 )
 
@@ -140,18 +140,7 @@ class SettingGenSkill:
 
         profile = ws.get("writing_profile")
         if not isinstance(profile, dict):
-            profile = normalize_writing_selection(ws)
-            profile.update(
-                {
-                    "profile_id": profile["writing_profile_id"],
-                    "profile_version": 1,
-                    "writing_profile_version": 1,
-                    "cache_key": (
-                        f"{profile['content_language']}:{profile['writing_profile_id']}:"
-                        f"1:{profile['prompt_version']}"
-                    ),
-                }
-            )
+            profile = build_selection_profile_envelope(ws)
         ws["writing_profile"] = profile
         ws.setdefault("content_language", profile["content_language"])
 

@@ -234,7 +234,7 @@ export default function ChapterEditor({
   const backupCount = pendingBackup ? countContentUnits(pendingBackup.text, contentLanguage) : null;
 
   return (
-    <main className="manuscript-desk">
+    <main id="main-content" tabIndex={-1} className="manuscript-desk">
       <header className="manuscript-head">
         <div className="manuscript-number" aria-hidden="true">{String(chapter).padStart(2, '0')}</div>
         <div className="manuscript-title">

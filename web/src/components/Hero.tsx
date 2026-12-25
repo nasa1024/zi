@@ -30,7 +30,7 @@ export default function Hero({ onStart }: HeroProps) {
               写出
               <span className="hi-underline">
                 滚烫的故事
-                <svg viewBox="0 0 200 12" preserveAspectRatio="none">
+                <svg viewBox="0 0 200 12" preserveAspectRatio="none" aria-hidden="true" focusable="false">
                   <path
                     d="M2 8 Q50 2 100 7 T198 5"
                     stroke="#FF3D8B"
@@ -48,16 +48,13 @@ export default function Hero({ onStart }: HeroProps) {
             同时把每一章都写出<b>追更的爽感</b>。
           </p>
           <div className="hero-cta">
-            <a
-              href="#cta"
+            <button
+              type="button"
               className="btn"
-              onClick={(e) => {
-                e.preventDefault();
-                onStart();
-              }}
+              onClick={onStart}
             >
               ⚡ 立即开写
-            </a>
+            </button>
             <a href="#saga" className="btn ghost">
               看它怎么救场 ↓
             </a>
@@ -109,6 +106,8 @@ export default function Hero({ onStart }: HeroProps) {
               className="deco slow"
               style={{ top: '18px', left: '24px', width: '40px', height: '40px' }}
               viewBox="0 0 40 40"
+              aria-hidden="true"
+              focusable="false"
             >
               <path
                 d="M20 2l4 12 12 4-12 4-4 12-4-12-12-4 12-4z"
@@ -121,13 +120,15 @@ export default function Hero({ onStart }: HeroProps) {
               className="deco"
               style={{ bottom: '22px', right: '30px', width: '34px', height: '34px' }}
               viewBox="0 0 34 34"
+              aria-hidden="true"
+              focusable="false"
             >
               <circle cx="17" cy="17" r="14" fill="#FF6A2C" stroke="#181624" strokeWidth="2.5" />
             </svg>
           </div>
 
           {/* 中央创作小人：拿魔法笔的角色 */}
-          <svg className="hero-char" viewBox="0 0 300 320" fill="none">
+          <svg className="hero-char" viewBox="0 0 300 320" fill="none" aria-hidden="true" focusable="false">
             {/* 书桌底座 */}
             <rect x="40" y="250" width="220" height="44" rx="12" fill="#181624" />
             <rect
