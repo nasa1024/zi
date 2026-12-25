@@ -231,6 +231,7 @@ def replan_after_chapter(
             source_chapter=chapter,
             horizon=req.horizon,
             reason=reason,
+            mode=req.mode,
         )
         service = PlanningService(db_path=project.db_path)
         window = service.generate_window(
@@ -239,7 +240,7 @@ def replan_after_chapter(
             start_chapter=chapter + 1,
             horizon=req.horizon,
             source="replan",
-            hints=render_replan_hints(replan_context),
+            hints=render_replan_hints(replan_context, mode=req.mode),
             candidate_count=3,
         )
         if window.error:

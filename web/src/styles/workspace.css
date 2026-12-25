@@ -634,6 +634,7 @@
 /* ── Replan modal ────────────────────────────────────────────── */
 .replan-backdrop { position: fixed; inset: 0; z-index: 150; display: grid; place-items: center; padding: 24px; background: rgba(24,22,36,.72); backdrop-filter: blur(4px); }
 .replan-dialog { position: relative; width: min(620px, 100%); max-height: calc(100vh - 48px); overflow: auto; padding: 30px; border: var(--bd); border-radius: 24px; background: var(--cream); box-shadow: 10px 10px 0 var(--lime); }
+.replan-dialog.has-preview { width: min(960px, 100%); }
 .replan-close { position: absolute; top: 13px; right: 13px; width: 34px; height: 34px; border: 2px solid var(--ink); border-radius: 50%; color: var(--ink); background: var(--pink); font-size: 1.2rem; cursor: pointer; }
 .replan-kicker { color: var(--blue-text); font: 500 0.61rem/1 var(--font-mono); letter-spacing: .13em; }
 .replan-dialog h2 { margin: 10px 0; font-family: var(--font-cn); font-size: 2rem; font-weight: 400; }
@@ -647,6 +648,9 @@
 .replan-field select,
 .replan-field textarea { width: 100%; padding: 10px; border: 2px solid var(--ink); border-radius: 10px; color: var(--ink); background: var(--cream); font-family: var(--font-body); }
 .replan-preview { margin-top: 15px; padding: 12px; border: 2px solid var(--ink); border-left: 8px solid var(--blue); background: var(--cream-2); font-size: .75rem; }
+.replan-candidates { grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); margin-top: 14px; }
+.replan-dialog .plan-window-candidates article { border-color: var(--ink); }
+.replan-dialog .plan-window-candidates article.selected { border-color: var(--lime); box-shadow: 5px 5px 0 var(--ink); }
 .replan-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 22px; }
 
 /* ── Routed planning/world/review/settings pages ─────────────── */
@@ -673,16 +677,21 @@
 .plan-window-candidates article > button { padding: 10px 13px; border: 2px solid var(--cream); border-radius: 999px; color: var(--ink); background: var(--lime); font: 400 .78rem/1 var(--font-cn); cursor: pointer; }
 .plan-window-hints { display: grid; grid-template-columns: auto 1fr; align-items: center; gap: 11px; margin-top: 18px; color: #c9c2d2; font: 500 .59rem/1 var(--font-mono); }
 .plan-window-candidates { display: grid; grid-template-columns: repeat(3, minmax(0,1fr)); gap: 13px; margin-top: 20px; }
-.plan-window-candidates article { display: flex; flex-direction: column; padding: 15px; border: 2px solid var(--cream); border-radius: 16px; background: #29263a; }
+.plan-window-candidates article { display: flex; flex-direction: column; padding: 15px; border: 2px solid var(--cream); border-radius: 16px; color: var(--cream); background: #29263a; transition: transform .15s ease, border-color .15s ease, box-shadow .15s ease; }
 .plan-window-candidates article.recommended { transform: translateY(-5px); border-color: var(--lime); box-shadow: 4px 5px 0 var(--lime); }
-.plan-window-index { display: flex; align-items: center; justify-content: space-between; font: 500 .57rem/1 var(--font-mono); }
-.plan-window-index span { padding: 3px 6px; border-radius: 999px; color: var(--ink); background: var(--lime); }
+.plan-window-candidates article.selected { transform: translateY(-5px); border-color: var(--lime); box-shadow: 5px 6px 0 var(--lime); }
+.plan-window-index { display: flex; align-items: center; justify-content: space-between; gap: 6px; font: 500 .57rem/1 var(--font-mono); }
+.plan-window-badges { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
+.plan-window-badge { padding: 3px 6px; border-radius: 999px; color: var(--ink); background: var(--lime); }
+.plan-window-badge.selected { color: var(--cream); background: var(--blue); }
 .plan-window-candidates h3 { margin: 11px 0 6px; font-size: 1rem; }
 .plan-window-candidates p { color: #c9c2d2; font-size: .69rem; }
 .plan-window-candidates ol { display: grid; gap: 6px; margin: 12px 0 16px; list-style: none; }
 .plan-window-candidates li { display: grid; grid-template-columns: 24px 1fr; gap: 6px; font-size: .68rem; }
 .plan-window-candidates li b { color: var(--lime); font-family: var(--font-mono); }
 .plan-window-candidates article > button { margin-top: auto; }
+.plan-window-candidates article > button.is-selected { border-color: var(--lime); color: var(--cream); background: var(--blue); }
+.plan-window-candidates article > button:focus-visible { outline: 3px solid var(--lime); outline-offset: 2px; }
 
 .world-toolbar { display: flex; align-items: end; gap: 8px; margin-bottom: 20px; }
 .world-toolbar label { display: grid; gap: 5px; }
@@ -797,6 +806,7 @@
   .plan-window-board > header { align-items: start; flex-direction: column; }
   .plan-window-controls { flex-wrap: wrap; }
   .plan-window-candidates,
+  .replan-candidates,
   .world-ledger-grid { grid-template-columns: 1fr; }
   .project-bookshelf { grid-template-columns: 1fr; }
   .studio-picker-intro { align-items: start; flex-direction: column; }
