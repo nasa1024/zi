@@ -1382,3 +1382,65 @@ export interface RejectRequest {
   actor: string;
   reason?: string;
 }
+
+// ── Cold-Start Manuscript Import (novelforge/app/models.py) ───────────────────
+
+export interface ColdStartChapterInput {
+  chapter_no: number;
+  text: string;
+}
+
+export interface ColdStartImportRequest {
+  full_text?: string | null;
+  chapters?: ColdStartChapterInput[] | null;
+  auto_promote_low_risk?: boolean;
+  max_concurrency?: number;
+  dry_run?: boolean;
+  actor?: string;
+}
+
+export interface ColdStartSplitChapter {
+  chapter_no: number;
+  title: string;
+  chars: number;
+}
+
+export interface ColdStartSplitPreview {
+  chapters_total: number;
+  chapters: ColdStartSplitChapter[];
+}
+
+export interface ColdStartJobInfo {
+  job_id: string;
+  project_id: string;
+  status: 'running' | 'completed' | 'error' | string;
+  chapters_total: number;
+  chapters_done: number;
+  proposals_extracted: number;
+  dedup_dropped: number;
+  candidates_created: number;
+  auto_promoted: number;
+  staged_low: number;
+  queued_review: number;
+  error?: string | null;
+  started_at: string;
+  finished_at?: string | null;
+}
+
+// ── Markdown / TXT Export ─────────────────────────────────────────────────────
+
+export type ExportFormat = 'md' | 'txt';
+export type ExportScope = 'book' | 'chapter' | 'bible';
+
+export interface ExportProjectParams {
+  format: ExportFormat;
+  scope: ExportScope;
+  chapter_no?: number;
+  include_bible?: boolean;
+}
+
+export interface ExportDownloadResult {
+  blob: Blob;
+  filename: string;
+  contentType: string;
+}

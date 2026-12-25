@@ -26,8 +26,13 @@ import type {
   ChapterPlanVersion,
   ChapterReplanRequest,
   ChapterReplanResponse,
+  ColdStartImportRequest,
+  ColdStartJobInfo,
+  ColdStartSplitPreview,
   DraftBatchDetail,
   DraftBatchInfo,
+  ExportDownloadResult,
+  ExportProjectParams,
   ForeshadowHealth,
   GeneratedPlanWindow,
   GenreCatalogItem,
@@ -252,6 +257,39 @@ async function request<T>(method: HttpMethod, path: string, body?: unknown): Pro
     return undefined as T;
   }
   return JSON.parse(text) as T;
+}
+
+export function parseContentDispositionFilename(
+  header: string | null,
+  fallback: string,
+): string {
+  if (!header) return fallback;
+  const utf8Match = /filename\*\s*=\s*UTF-8''([^;\r\n]+)/i.exec(header);
+  if (utf8Match?.[1]) {
+    try {
+      const decoded = decodeURIComponent(utf8Match[1].trim());
+      if (decoded) return decoded;
+    } catch {
+      // Fall back to quoted filename below.
+    }
+  }
+  const quotedMatch = /filename\s*=\s*"([^"\r\n]+)"/i.exec(header);
+  if (quotedMatch?.[1]) return quotedMatch[1].trim();
+  const bareMatch = /filename\s*=\s*([^;\r\n]+)/i.exec(header);
+  if (bareMatch?.[1]) return bareMatch[1].trim();
+  return fallback;
+}
+
+export function triggerBlobDownload(blob: Blob, filename: string): void {
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = filename;
+  link.rel = 'noopener';
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
 function record(value: unknown): Record<string, unknown> {
@@ -1530,5 +1568,122 @@ export const api = {
       `/v1/${encodeURIComponent(id)}/reviews/${encodeURIComponent(candidateId)}/reject`,
       req,
     );
+  },
+
+  // ── Cold-Start Manuscript Import ──────────────────────────────────────────
+
+  coldStartImportPreview(
+    id: string,
+    req: Omit<ColdStartImportRequest, 'dry_run'>,
+  ): Promise<ColdStartSplitPreview> {
+    return request<ColdStartSplitPreview>(
+      'POST',
+      `/v1/${encodeURIComponent(id)}/cold_start/import`,
+      { ...req, dry_run: true },
+    );
+  },
+
+  coldStartImport(
+    id: string,
+    req: Omit<ColdStartImportRequest, 'dry_run'>,
+  ): Promise<ColdStartJobInfo> {
+    return request<ColdStartJobInfo>(
+      'POST',
+      `/v1/${encodeURIComponent(id)}/cold_start/import`,
+      { ...req, dry_run: false },
+    );
+  },
+
+  listColdStartJobs(id: string): Promise<ColdStartJobInfo[]> {
+    return request<ColdStartJobInfo[]>(
+      'GET',
+      `/v1/${encodeURIComponent(id)}/cold_start/jobs`,
+    );
+  },
+
+  getColdStartJob(id: string, jobId: string): Promise<ColdStartJobInfo> {
+    return request<ColdStartJobInfo>(
+      'GET',
+      `/v1/${encodeURIComponent(id)}/cold_start/jobs/${encodeURIComponent(jobId)}`,
+    );
+  },
+
+  // ── Authenticated Markdown / TXT Export ───────────────────────────────────
+
+  async exportProject(
+    id: string,
+    params: ExportProjectParams,
+  ): Promise<ExportDownloadResult> {
+    const query = new URLSearchParams({
+      format: params.format,
+      scope: params.scope,
+    });
+    if (params.chapter_no != null) {
+      query.set('chapter_no', String(params.chapter_no));
+    }
+    if (params.include_bible) {
+      query.set('include_bible', 'true');
+    }
+
+    const headers: Record<string, string> = {};
+    const key = getApiKey();
+    if (key) {
+      headers['Authorization'] = 'Bearer ' + key;
+    }
+
+    const res = await fetch(
+      `${API_BASE}/v1/${encodeURIComponent(id)}/export?${query.toString()}`,
+      { method: 'GET', headers },
+    );
+
+    if (!res.ok) {
+      let message = res.statusText || '导出失败';
+      let code: string | undefined;
+      try {
+        const text = await res.text();
+        if (text) {
+          try {
+            const data = JSON.parse(text);
+            if (data?.error?.message) {
+              message = String(data.error.message);
+              code = typeof data.error.code === 'string' ? data.error.code : undefined;
+            } else if (data && typeof data === 'object' && 'detail' in data) {
+              message = fastApiDetailMessage(data.detail) ?? text;
+            } else {
+              message = text;
+            }
+          } catch {
+            message = text;
+          }
+        }
+      } catch {
+        // Keep statusText
+      }
+      throw new ApiError(message, res.status, code);
+    }
+
+    const blob = await res.blob();
+    const suffix = params.scope === 'chapter' && params.chapter_no != null
+      ? `-ch${params.chapter_no}`
+      : params.scope === 'bible'
+        ? '-world-bible'
+        : '';
+    const fallbackName = `${id}${suffix}.${params.format}`;
+    const filename = parseContentDispositionFilename(
+      res.headers.get('Content-Disposition'),
+      fallbackName,
+    );
+    const contentType = res.headers.get('Content-Type')
+      ?? (params.format === 'md' ? 'text/markdown; charset=utf-8' : 'text/plain; charset=utf-8');
+    return { blob, filename, contentType };
+  },
+
+  async downloadProjectExport(
+    id: string,
+    params: ExportProjectParams,
+  ): Promise<string> {
+    const result = await this.exportProject(id, params);
+    triggerBlobDownload(result.blob, result.filename);
+    return result.filename;
   },
 };
