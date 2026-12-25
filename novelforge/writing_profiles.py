@@ -658,6 +658,74 @@ def _load_json_meta(conn: sqlite3.Connection, key: str, fallback: Any) -> Any:
         return copy.deepcopy(fallback)
 
 
+def format_profile_cache_key(
+    content_language: Any,
+    writing_profile_id: Any,
+    writing_profile_version: Any = 0,
+    prompt_version: Any = 0,
+) -> str:
+    return f"{content_language}:{writing_profile_id}:{writing_profile_version}:{prompt_version}"
+
+
+def normalize_explicit_writing_profile(
+    writing_profile: Mapping[str, Any] | None,
+) -> dict[str, Any]:
+    profile = dict(writing_profile or {})
+    if "content_language" not in profile and profile.get("language"):
+        profile["content_language"] = profile["language"]
+    if "writing_profile_id" not in profile:
+        profile["writing_profile_id"] = profile.get("profile_id") or profile.get("id")
+    if "writing_profile_version" not in profile and profile.get("profile_version") is not None:
+        profile["writing_profile_version"] = profile["profile_version"]
+    profile.setdefault("content_language", "zh-CN")
+    profile.setdefault("prompt_rules", {})
+    profile.setdefault("quality_rules", {})
+    if not profile.get("cache_key") and profile.get("writing_profile_id"):
+        profile["cache_key"] = format_profile_cache_key(
+            profile["content_language"],
+            profile["writing_profile_id"],
+            profile.get("writing_profile_version", 0),
+            profile.get("prompt_version", 0),
+        )
+    return profile
+
+
+def resolve_writing_profile(
+    conn: sqlite3.Connection,
+    writing_profile: Mapping[str, Any] | None = None,
+    *,
+    chapter: int | None = None,
+) -> dict[str, Any]:
+    if writing_profile is not None:
+        return normalize_explicit_writing_profile(writing_profile)
+    try:
+        return get_project_writing_profile(conn, chapter=chapter)
+    except Exception:
+        return {"content_language": "zh-CN", "prompt_rules": {}, "quality_rules": {}}
+
+
+def build_selection_profile_envelope(
+    selection: Mapping[str, Any] | None,
+    *,
+    normalized: bool = False,
+) -> dict[str, Any]:
+    profile = dict(selection or {}) if normalized else normalize_writing_selection(selection)
+    profile.update(
+        {
+            "profile_id": profile["writing_profile_id"],
+            "profile_version": 1,
+            "writing_profile_version": 1,
+            "cache_key": format_profile_cache_key(
+                profile["content_language"],
+                profile["writing_profile_id"],
+                1,
+                profile["prompt_version"],
+            ),
+        }
+    )
+    return profile
+
+
 def _finalize_resolved_profile(
     profile: dict[str, Any],
     *,
@@ -674,9 +742,11 @@ def _finalize_resolved_profile(
             "legacy": legacy or revision == 0,
         }
     )
-    profile["cache_key"] = (
-        f"{profile['content_language']}:{profile['writing_profile_id']}:"
-        f"{profile['writing_profile_version']}:{profile['prompt_version']}"
+    profile["cache_key"] = format_profile_cache_key(
+        profile["content_language"],
+        profile["writing_profile_id"],
+        profile["writing_profile_version"],
+        profile["prompt_version"],
     )
     return profile
 

@@ -1,11 +1,14 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { JSX } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { ApiError, api } from '../api/client';
 import { useHealth, useProjects } from '../api/hooks';
 import type { AgentSessionResponse, ProjectResponse } from '../api/types';
+import ArchiveProjectDialog from '../components/studio/ArchiveProjectDialog';
 import CreateProjectModal from '../components/studio/CreateProjectModal';
 import type { CreateProjectCreatedOptions } from '../components/studio/CreateProjectModal';
+import SkipLink from '../components/ui/SkipLink';
+import { useDocumentTitle } from '../hooks/useDocumentTitle';
 import {
   contentLanguageLabel,
   genreLabel,
@@ -39,7 +42,7 @@ function projectChapter(project: ProjectResponse, session?: AgentSessionResponse
     : Math.max(1, (project.chapter_count || 0) + 1);
 }
 
-type ShelfFilter = 'all' | 'needs_decision' | 'ready_to_write' | 'new';
+type ShelfFilter = 'all' | 'needs_decision' | 'ready_to_write' | 'new' | 'archived';
 type ShelfSort = 'recent' | 'progress' | 'title';
 type ShelfStatusKey = ShelfFilter | 'working' | 'done' | 'syncing' | 'unknown';
 
@@ -53,9 +56,27 @@ interface ShelfStatus {
   label: string;
   detail: string;
   activity: string;
-  tone: 'decision' | 'working' | 'ready' | 'new' | 'done' | 'unknown';
+  tone: 'decision' | 'working' | 'ready' | 'new' | 'done' | 'unknown' | 'archived';
   path: string | null;
   cta: string;
+}
+
+interface ShelfBanner {
+  message: string;
+  actionLabel?: string;
+  actionFilter?: ShelfFilter;
+}
+
+function archivedStatusForProject(project: ProjectResponse): ShelfStatus {
+  return {
+    key: 'archived',
+    label: '已归档',
+    detail: '已从活跃书架隐藏，本地数据仍完整保留',
+    activity: project.chapter_count > 0 ? `已写完 ${project.chapter_count} 章` : '尚未生成章节',
+    tone: 'archived',
+    path: null,
+    cta: '恢复到书架',
+  };
 }
 
 const STAGE_COPY: Record<string, { label: string; detail: string }> = {
@@ -247,7 +268,9 @@ function StudioNav(): JSX.Element {
 }
 
 export default function StudioPage(): JSX.Element {
+  useDocumentTitle('创作书架 · zi');
   const navigate = useNavigate();
+  const location = useLocation();
   const [modalOpen, setModalOpen] = useState(false);
   const [search, setSearch] = useState('');
   const [filter, setFilter] = useState<ShelfFilter>('all');
@@ -255,21 +278,59 @@ export default function StudioPage(): JSX.Element {
   const [sessionByProject, setSessionByProject] = useState<Record<string, SessionLookup>>({});
   const [sessionsLoading, setSessionsLoading] = useState(false);
   const [sessionRefreshKey, setSessionRefreshKey] = useState(0);
-  const { projects, loading, error, refetch, addProject } = useProjects();
+  const [archiveTarget, setArchiveTarget] = useState<{
+    project: ProjectResponse;
+    isWorking: boolean;
+  } | null>(null);
+  const [restoringId, setRestoringId] = useState<string | null>(null);
+  const [banner, setBanner] = useState<ShelfBanner | null>(() => {
+    const state = location.state as { notice?: string } | null;
+    if (state?.notice) {
+      return {
+        message: state.notice,
+        actionLabel: '查看已归档',
+        actionFilter: 'archived',
+      };
+    }
+    return null;
+  });
+  const [actionError, setActionError] = useState<string | null>(null);
+  const { projects, loading, error, refetch, addProject } = useProjects({ includeArchived: true });
+
+  const activeProjects = useMemo(
+    () => projects.filter((project) => !project.archived),
+    [projects],
+  );
+  const archivedProjects = useMemo(
+    () => projects.filter((project) => project.archived),
+    [projects],
+  );
+
+  useEffect(() => {
+    const state = location.state as { notice?: string } | null;
+    if (state?.notice) {
+      setBanner({
+        message: state.notice,
+        actionLabel: '查看已归档',
+        actionFilter: 'archived',
+      });
+      navigate(location.pathname, { replace: true, state: null });
+    }
+  }, [location.pathname, location.state, navigate]);
 
   useEffect(() => {
     let alive = true;
-    if (projects.length === 0) {
+    if (activeProjects.length === 0) {
       setSessionByProject({});
       setSessionsLoading(false);
       return () => { alive = false; };
     }
 
     setSessionByProject(Object.fromEntries(
-      projects.map((project) => [project.project_id, { state: 'loading' } satisfies SessionLookup]),
+      activeProjects.map((project) => [project.project_id, { state: 'loading' } satisfies SessionLookup]),
     ));
     setSessionsLoading(true);
-    void Promise.all(projects.map(async (project) => {
+    void Promise.all(activeProjects.map(async (project) => {
       try {
         const sessions = await api.listAgentSessions(project.project_id);
         return [project.project_id, {
@@ -301,7 +362,7 @@ export default function StudioPage(): JSX.Element {
       if (alive) setSessionsLoading(false);
     });
     return () => { alive = false; };
-  }, [projects, sessionRefreshKey]);
+  }, [activeProjects, sessionRefreshKey]);
 
   const handleCreated = useCallback((project: ProjectResponse, options?: CreateProjectCreatedOptions) => {
     addProject(project);
@@ -310,18 +371,56 @@ export default function StudioPage(): JSX.Element {
     navigate(`/studio/${encodeURIComponent(project.project_id)}/plan${options?.reference ? '#reference' : ''}`);
   }, [addProject, navigate, refetch]);
 
-  const cards = useMemo(() => projects.map((project, index) => {
+  const handleArchived = useCallback((archived: ProjectResponse) => {
+    addProject({ ...archived, archived: true });
+    setActionError(null);
+    setBanner({
+      message: `已将《${archived.name}》移至归档。`,
+      actionLabel: '查看已归档',
+      actionFilter: 'archived',
+    });
+    refetch();
+  }, [addProject, refetch]);
+
+  const handleRestore = useCallback(async (project: ProjectResponse) => {
+    if (restoringId) return;
+    setRestoringId(project.project_id);
+    setActionError(null);
+    try {
+      const restored = await api.restoreProject(project.project_id);
+      addProject(restored);
+      setBanner({
+        message: `已将《${restored.name}》恢复到书架。`,
+        actionLabel: '查看全部作品',
+        actionFilter: 'all',
+      });
+      refetch();
+    } catch (restoreError) {
+      setActionError(userFacingError(restoreError, '恢复作品失败，请稍后重试。'));
+    } finally {
+      setRestoringId(null);
+    }
+  }, [addProject, refetch, restoringId]);
+
+  const activeCards = useMemo(() => activeProjects.map((project, index) => {
     const lookup = sessionByProject[project.project_id] ?? { state: 'loading' };
     return {
       project,
       status: statusForProject(project, lookup),
       index,
     };
-  }), [projects, sessionByProject]);
+  }), [activeProjects, sessionByProject]);
+
+  const archivedCards = useMemo(() => archivedProjects.map((project, index) => ({
+    project,
+    status: archivedStatusForProject(project),
+    index,
+  })), [archivedProjects]);
 
   const visibleCards = useMemo(() => {
     const query = search.trim().toLocaleLowerCase();
-    const filtered = cards.filter(({ project, status }) => {
+    const sourceCards = filter === 'archived' ? archivedCards : activeCards;
+    const filtered = sourceCards.filter(({ project, status }) => {
       const haystack = [
         project.name,
         project.premise,
@@ -331,6 +430,7 @@ export default function StudioPage(): JSX.Element {
       ].filter(Boolean).join(' ').toLocaleLowerCase();
       const matchesSearch = !query || haystack.includes(query);
       const matchesFilter = filter === 'all'
+        || filter === 'archived'
         || (filter === 'needs_decision' && status.key === 'needs_decision')
         || (filter === 'ready_to_write' && status.key === 'ready_to_write')
         || (filter === 'new' && status.key === 'new');
@@ -342,23 +442,26 @@ export default function StudioPage(): JSX.Element {
       const byDate = Date.parse(b.project.created_at) - Date.parse(a.project.created_at);
       return Number.isFinite(byDate) && byDate !== 0 ? byDate : b.index - a.index;
     });
-  }, [cards, filter, search, sort]);
+  }, [activeCards, archivedCards, filter, search, sort]);
 
-  const spotlight = visibleCards.reduce<(typeof visibleCards)[number] | null>((best, item) => {
-    if (!best || spotlightRank(item.status) > spotlightRank(best.status)) return item;
-    return best;
-  }, null);
-  const decisionCount = cards.filter(({ status }) => status.key === 'needs_decision').length;
-  const chapterCount = cards.reduce((sum, item) => sum + (item.project.chapter_count || 0), 0);
-  const unknownSessionCount = cards.filter(({ status }) => status.key === 'unknown').length;
+  const spotlight = filter === 'archived'
+    ? null
+    : visibleCards.reduce<(typeof visibleCards)[number] | null>((best, item) => {
+      if (!best || spotlightRank(item.status) > spotlightRank(best.status)) return item;
+      return best;
+    }, null);
+  const decisionCount = activeCards.filter(({ status }) => status.key === 'needs_decision').length;
+  const chapterCount = activeCards.reduce((sum, item) => sum + (item.project.chapter_count || 0), 0);
+  const unknownSessionCount = activeCards.filter(({ status }) => status.key === 'unknown').length;
 
   return (
     <>
+      <SkipLink />
       <StudioNav />
-      <main className="studio-picker-page shelf-redesign">
+      <main id="main-content" tabIndex={-1} className="studio-picker-page shelf-redesign">
         <header className="shelf-hero">
           <div className="shelf-hero-copy">
-            <span className="shelf-eyebrow">你的创作书桌 · {projects.length} 本作品</span>
+            <span className="shelf-eyebrow">你的创作书桌 · {activeProjects.length} 本作品</span>
             <h1>今天，从最顺手的下一步开始。</h1>
             <p>每一本书都记得你停在哪里。选一本，zi 会把下一步放到你面前。</p>
           </div>
@@ -389,6 +492,41 @@ export default function StudioPage(): JSX.Element {
           </section>
         ) : (
           <>
+            {banner && (
+              <div className="shelf-status-banner" role="status" aria-live="polite">
+                <span>{banner.message}</span>
+                <div className="shelf-status-banner-actions">
+                  {banner.actionLabel && banner.actionFilter && filter !== banner.actionFilter && (
+                    <button
+                      type="button"
+                      className="shelf-status-banner-link"
+                      onClick={() => {
+                        setFilter(banner.actionFilter!);
+                        setBanner(null);
+                      }}
+                    >
+                      {banner.actionLabel}
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    className="shelf-status-banner-dismiss"
+                    aria-label="关闭提示"
+                    onClick={() => setBanner(null)}
+                  >
+                    ×
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {actionError && (
+              <div className="shelf-session-warning" role="alert">
+                <span>{actionError}</span>
+                <button type="button" onClick={() => setActionError(null)}>知道了</button>
+              </div>
+            )}
+
             {spotlight && (
               <section className="shelf-next-card" aria-labelledby="shelf-next-title">
                 <div className="shelf-next-marker" aria-hidden="true">下一步</div>
@@ -434,6 +572,7 @@ export default function StudioPage(): JSX.Element {
                   <option value="needs_decision">等我做决定</option>
                   <option value="ready_to_write">可以写作</option>
                   <option value="new">刚刚开始</option>
+                  <option value="archived">已归档</option>
                 </select>
               </label>
               <div className="shelf-sort" role="group" aria-label="作品排序">
@@ -456,8 +595,8 @@ export default function StudioPage(): JSX.Element {
               </div>
             </section>
 
-            {sessionsLoading && <div className="shelf-sync-note" role="status"><span className="nf-spin" /> 正在同步每本书的下一步…</div>}
-            {!sessionsLoading && unknownSessionCount > 0 && (
+            {filter !== 'archived' && sessionsLoading && <div className="shelf-sync-note" role="status"><span className="nf-spin" /> 正在同步每本书的下一步…</div>}
+            {filter !== 'archived' && !sessionsLoading && unknownSessionCount > 0 && (
               <div className="shelf-session-warning" role="alert">
                 <span>{unknownSessionCount} 本书的创作进度暂时无法确认，继续入口已安全锁定。</span>
                 <button type="button" onClick={() => setSessionRefreshKey((value) => value + 1)}>重试同步状态</button>
@@ -465,22 +604,53 @@ export default function StudioPage(): JSX.Element {
             )}
 
             {visibleCards.length === 0 ? (
-              <section className="shelf-no-results" role="status">
-                <span>没有匹配</span>
-                <h2>没有符合条件的作品</h2>
-                <p>换一个关键词或清除筛选，书架里的故事还在等你。</p>
-                <button type="button" onClick={() => { setSearch(''); setFilter('all'); }}>清除筛选</button>
-              </section>
+              filter === 'archived' && archivedProjects.length === 0 ? (
+                <section className="shelf-no-results" role="status">
+                  <span>已归档</span>
+                  <h2>暂无已归档作品</h2>
+                  <p>归档后的作品会收在这里，本地数据不会丢失，随时可以恢复到书架。</p>
+                  <button type="button" onClick={() => { setSearch(''); setFilter('all'); }}>返回全部作品</button>
+                </section>
+              ) : filter !== 'archived' && activeProjects.length === 0 && archivedProjects.length > 0 ? (
+                <section className="shelf-no-results" role="status">
+                  <span>书架已清空</span>
+                  <h2>当前没有活跃作品</h2>
+                  <p>你还有 {archivedProjects.length} 部已归档作品，可以随时恢复，或者开始一本新书。</p>
+                  <div className="shelf-empty-actions">
+                    <button type="button" onClick={() => setFilter('archived')}>查看已归档作品</button>
+                    <button type="button" onClick={() => setModalOpen(true)}>＋ 新建一本书</button>
+                  </div>
+                </section>
+              ) : (
+                <section className="shelf-no-results" role="status">
+                  <span>没有匹配</span>
+                  <h2>没有符合条件的作品</h2>
+                  <p>换一个关键词或清除筛选，书架里的故事还在等你。</p>
+                  <button type="button" onClick={() => { setSearch(''); setFilter('all'); }}>清除筛选</button>
+                </section>
+              )
             ) : (
-              <section className="shelf-projects" aria-label="我的作品">
+              <section className="shelf-projects" aria-label={filter === 'archived' ? '已归档作品' : '我的作品'}>
                 <div className="shelf-section-heading">
-                  <div><span className="shelf-section-label">我的作品</span><h2>{visibleCards.length} 本正在生长</h2></div>
-                  <span className="shelf-section-help">状态会随着每次选择自动更新</span>
+                  <div>
+                    <span className="shelf-section-label">{filter === 'archived' ? '已归档' : '我的作品'}</span>
+                    <h2>{filter === 'archived' ? `${visibleCards.length} 本已归档` : `${visibleCards.length} 本正在生长`}</h2>
+                  </div>
+                  <span className="shelf-section-help">
+                    {filter === 'archived'
+                      ? '本地正文与设定已保留，随时可恢复到书架'
+                      : '状态会随着每次选择自动更新'}
+                  </span>
                 </div>
                 <div className="project-bookshelf">
                   {visibleCards.map(({ project, status, index }) => (
-                    <article className="project-book shelf-project-card" key={project.project_id}>
-                      <div className="project-book-index">作品 / {String(index + 1).padStart(2, '0')}</div>
+                    <article
+                      className={`project-book shelf-project-card${project.archived ? ' is-archived' : ''}`}
+                      key={project.project_id}
+                    >
+                      <div className="project-book-index">
+                        {project.archived ? '归档' : '作品'} / {String(index + 1).padStart(2, '0')}
+                      </div>
                       <div className="shelf-card-topline">
                         <span className="project-book-genre">{genreLabel(project.primary_genre || project.genre)}</span>
                         <span className={`shelf-status-pill ${status.tone}`}>{status.label}</span>
@@ -492,7 +662,7 @@ export default function StudioPage(): JSX.Element {
                         <span>{projectProfileLabel(project)}</span>
                       </div>
                       <div className="shelf-next-step">
-                        <span>下一步</span>
+                        <span>{project.archived ? '归档状态' : '下一步'}</span>
                         <b>{status.detail}</b>
                         <small>{status.activity} · {relativeDate(project.created_at)}</small>
                       </div>
@@ -500,20 +670,51 @@ export default function StudioPage(): JSX.Element {
                         <div><dt>章节</dt><dd>{project.chapter_count}</dd></div>
                         <div><dt>已确认设定</dt><dd>{project.canon_fact_count}</dd></div>
                       </dl>
-                      <div className="project-book-actions">
-                        <button type="button" onClick={() => navigate(`/studio/${encodeURIComponent(project.project_id)}/plan`)}>看规划</button>
-                        <button
-                          type="button"
-                          className="primary"
-                          aria-label={`${status.cta}：${project.name}`}
-                          disabled={!status.path}
-                          onClick={() => {
-                            if (status.path) navigate(status.path);
-                          }}
-                        >
-                          {status.cta}{status.path ? ' →' : ''}
-                        </button>
-                      </div>
+                      {project.archived ? (
+                        <div className="project-book-actions">
+                          <button
+                            type="button"
+                            onClick={() => navigate(`/studio/${encodeURIComponent(project.project_id)}/plan`)}
+                          >
+                            看规划
+                          </button>
+                          <button
+                            type="button"
+                            className="primary"
+                            aria-label={`恢复到书架：${project.name}`}
+                            disabled={restoringId === project.project_id}
+                            onClick={() => void handleRestore(project)}
+                          >
+                            {restoringId === project.project_id ? '恢复中…' : '恢复到书架'}
+                          </button>
+                        </div>
+                      ) : (
+                        <div className="project-book-actions">
+                          <button type="button" onClick={() => navigate(`/studio/${encodeURIComponent(project.project_id)}/plan`)}>看规划</button>
+                          <button
+                            type="button"
+                            className="primary"
+                            aria-label={`${status.cta}：${project.name}`}
+                            disabled={!status.path}
+                            onClick={() => {
+                              if (status.path) navigate(status.path);
+                            }}
+                          >
+                            {status.cta}{status.path ? ' →' : ''}
+                          </button>
+                          <button
+                            type="button"
+                            className="shelf-card-archive-btn"
+                            aria-label={`归档：${project.name}`}
+                            onClick={() => setArchiveTarget({
+                              project,
+                              isWorking: status.key === 'working',
+                            })}
+                          >
+                            归档
+                          </button>
+                        </div>
+                      )}
                     </article>
                   ))}
                 </div>
@@ -523,6 +724,13 @@ export default function StudioPage(): JSX.Element {
         )}
       </main>
       <CreateProjectModal open={modalOpen} onClose={() => setModalOpen(false)} onCreated={handleCreated} />
+      <ArchiveProjectDialog
+        project={archiveTarget?.project ?? null}
+        open={Boolean(archiveTarget)}
+        isWorking={archiveTarget?.isWorking ?? false}
+        onClose={() => setArchiveTarget(null)}
+        onArchived={handleArchived}
+      />
     </>
   );
 }

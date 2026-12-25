@@ -389,3 +389,58 @@ describe('reference blueprint client', () => {
     expect(referenceTextLength('𠀀字')).toBe(2);
   });
 });
+
+describe('project lifecycle API methods', () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it('calls GET /v1/projects with optional include_archived query parameter', async () => {
+    const fetchMock = vi.fn().mockImplementation(() => Promise.resolve(
+      new Response(JSON.stringify([]), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      }),
+    ));
+    vi.stubGlobal('fetch', fetchMock);
+
+    await api.listProjects();
+    expect(fetchMock).toHaveBeenLastCalledWith(
+      '/v1/projects',
+      expect.objectContaining({ method: 'GET' }),
+    );
+
+    await api.listProjects({ includeArchived: true });
+    expect(fetchMock).toHaveBeenLastCalledWith(
+      '/v1/projects?include_archived=true',
+      expect.objectContaining({ method: 'GET' }),
+    );
+  });
+
+  it('calls DELETE /v1/projects/{id} and POST /v1/projects/{id}/restore', async () => {
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(new Response(null, { status: 204 }))
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ project_id: 'prj_1', archived: false }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        }),
+      );
+    vi.stubGlobal('fetch', fetchMock);
+
+    await api.archiveProject('prj_1');
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      1,
+      '/v1/projects/prj_1',
+      expect.objectContaining({ method: 'DELETE' }),
+    );
+
+    const restored = await api.restoreProject('prj_1');
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      2,
+      '/v1/projects/prj_1/restore',
+      expect.objectContaining({ method: 'POST' }),
+    );
+    expect(restored.archived).toBe(false);
+  });
+});

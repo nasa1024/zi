@@ -3,7 +3,7 @@
 // - KR 可增删改、手动触发 settle-kr 结算、卷状态流转
 // - 「从设定生成首卷」向导：锁定的情节设定 → 建卷 + 预填前几章细纲
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useId, useState } from 'react';
 import type { JSX } from 'react';
 import { api } from '../../api/client';
 import type { KeyResult, VolumeInfo, VolumeWizardResponse } from '../../api/types';
@@ -12,6 +12,8 @@ import {
   userFacingError,
   volumeStatusLabel,
 } from '../../utils/uiText';
+import FormField from '../ui/FormField';
+import { LoadingStatus, StatusBanner } from '../ui/StatusBanner';
 
 function errMessage(err: unknown, fallback: string): string {
   return userFacingError(err, fallback);
@@ -38,7 +40,7 @@ function KrStatusChip({ kr }: { kr: KeyResult }): JSX.Element {
 }
 
 // 单卷扩展卡片：Objective + KR 编辑器
-function VolumeCard({
+export function VolumeCard({
   projectId,
   vol,
   onChanged,
@@ -153,23 +155,25 @@ function VolumeCard({
 
       {vol.synopsis && <div className="ph-hint" style={{ margin: '0.3rem 0' }}>{vol.synopsis}</div>}
 
-      <div className="nf-field full" style={{ marginTop: '0.5rem' }}>
-        <label>🎯 本卷目标</label>
-        <input
-          className="nf-input"
-          placeholder="例如：李云探索秘境并在外门立足"
-          value={objective}
-          onChange={(e) => setObjective(e.target.value)}
-          disabled={busy}
-        />
-      </div>
+      <FormField label="🎯 本卷目标" full style={{ marginTop: '0.5rem' }}>
+        {(id) => (
+          <input
+            id={id}
+            className="nf-input"
+            placeholder="例如：李云探索秘境并在外门立足"
+            value={objective}
+            onChange={(e) => setObjective(e.target.value)}
+            disabled={busy}
+          />
+        )}
+      </FormField>
 
       <div className="nf-field full" style={{ marginTop: '0.4rem' }}>
-        <label>📌 关键结果</label>
+        <span className="nf-field-label">📌 关键结果</span>
         {krs.length === 0 && (
           <div className="ph-hint">尚无关键结果 —— 在下方添加可判定的结果</div>
         )}
-        {krs.map((kr) => (
+        {krs.map((kr, index) => (
           <div
             key={kr.id}
             style={{ display: 'flex', gap: '0.4rem', alignItems: 'center', marginTop: '0.3rem' }}
@@ -178,6 +182,7 @@ function VolumeCard({
             <input
               className="nf-input"
               style={{ flex: 1 }}
+              aria-label={`关键结果 ${index + 1}`}
               value={kr.text}
               onChange={(e) => editKr(kr.id, e.target.value)}
               disabled={busy}
@@ -187,9 +192,10 @@ function VolumeCard({
               className="nf-btn-sm"
               onClick={() => removeKr(kr.id)}
               disabled={busy}
+              aria-label={kr.text ? `删除关键结果：${kr.text}` : `删除关键结果 ${index + 1}`}
               title="删除此关键结果"
             >
-              ✕
+              <span aria-hidden="true">✕</span>
             </button>
           </div>
         ))}
@@ -197,6 +203,7 @@ function VolumeCard({
           <input
             className="nf-input"
             style={{ flex: 1 }}
+            aria-label="新增关键结果"
             placeholder="新的关键结果，例如：获得天道之眼"
             value={newKr}
             onChange={(e) => setNewKr(e.target.value)}
@@ -244,8 +251,8 @@ function VolumeCard({
         )}
       </div>
 
-      {msg && <div className="nf-msg ok"><span>✓</span><span>{msg}</span></div>}
-      {error && <div className="nf-msg err"><span>⚠</span><span>{error}</span></div>}
+      {msg && <StatusBanner tone="ok">{msg}</StatusBanner>}
+      {error && <StatusBanner tone="err">{error}</StatusBanner>}
     </div>
   );
 }
@@ -262,6 +269,7 @@ export default function VolumesPanel({
   const [error, setError] = useState<string | null>(null);
 
   // 新建卷表单
+  const createFormId = useId();
   const [showCreate, setShowCreate] = useState<boolean>(false);
   const [cTitle, setCTitle] = useState<string>('');
   const [cSynopsis, setCSynopsis] = useState<string>('');
@@ -356,28 +364,26 @@ export default function VolumesPanel({
         <input
           className="nf-input"
           style={{ flex: 1, minWidth: '12rem' }}
+          aria-label="卷大纲方向提示（可选）"
           placeholder="方向提示（可选），例如：本卷以宗门大比收尾"
           value={wizHints}
           onChange={(e) => setWizHints(e.target.value)}
           disabled={wizBusy}
         />
         <button type="button" className="nf-btn" onClick={() => void runWizard()} disabled={wizBusy}>
-          {wizBusy ? (<><span className="nf-spin" /> 生成中…</>) : (<>🪄 生成下一卷</>)}
+          {wizBusy ? (<><span className="nf-spin" aria-hidden="true" /> 生成中…</>) : (<>🪄 生成下一卷</>)}
         </button>
       </div>
-      {wizError && <div className="nf-msg err"><span>⚠</span><span>{wizError}</span></div>}
+      {wizError && <StatusBanner tone="err">{wizError}</StatusBanner>}
       {wizResult && (
-        <div className="nf-msg ok">
-          <span>✓</span>
-          <span>
-            已创建第 {wizResult.volume.volume_no} 卷《{wizResult.volume.title}》
-            {wizResult.plan && wizResult.plan.planned.length > 0 && (
-              <>，预填 {wizResult.plan.planned.length} 章细纲（去「⚙️ 生成章节」查看）</>
-            )}
-            {wizResult.degraded && <>。⚠ 未配置模型服务，已使用确定性兜底大纲；配置后可重试</>}
-            {wizResult.tier_used && <>（已使用配置的模型档位）</>}
-          </span>
-        </div>
+        <StatusBanner tone="ok">
+          已创建第 {wizResult.volume.volume_no} 卷《{wizResult.volume.title}》
+          {wizResult.plan && wizResult.plan.planned.length > 0 && (
+            <>，预填 {wizResult.plan.planned.length} 章细纲（去「⚙️ 生成章节」查看）</>
+          )}
+          {wizResult.degraded && <>。⚠ 未配置模型服务，已使用确定性兜底大纲；配置后可重试</>}
+          {wizResult.tier_used && <>（已使用配置的模型档位）</>}
+        </StatusBanner>
       )}
 
       {/* ── 卷列表 ─────────────────────────────────── */}
@@ -387,6 +393,8 @@ export default function VolumesPanel({
           type="button"
           className="nf-btn-sm"
           style={{ marginLeft: 'auto' }}
+          aria-expanded={showCreate}
+          aria-controls={createFormId}
           onClick={() => setShowCreate((v) => !v)}
         >
           {showCreate ? '收起' : '＋ 手动建卷'}
@@ -394,23 +402,27 @@ export default function VolumesPanel({
       </div>
 
       {showCreate && (
-        <div className="nf-form" style={{ marginTop: '0.5rem' }}>
-          <div className="nf-field">
-            <label>卷名<span className="req">*</span></label>
-            <input className="nf-input" value={cTitle} onChange={(e) => setCTitle(e.target.value)} disabled={creating} />
-          </div>
-          <div className="nf-field">
-            <label>起始章</label>
-            <input className="nf-input" type="number" min={1} value={cStart} onChange={(e) => setCStart(e.target.value)} disabled={creating} />
-          </div>
-          <div className="nf-field">
-            <label>末章</label>
-            <input className="nf-input" type="number" min={1} value={cEnd} onChange={(e) => setCEnd(e.target.value)} disabled={creating} />
-          </div>
-          <div className="nf-field full">
-            <label>卷大纲</label>
-            <textarea className="nf-textarea" rows={2} value={cSynopsis} onChange={(e) => setCSynopsis(e.target.value)} disabled={creating} />
-          </div>
+        <div id={createFormId} className="nf-form" style={{ marginTop: '0.5rem' }}>
+          <FormField label="卷名" required>
+            {(id) => (
+              <input id={id} className="nf-input" value={cTitle} onChange={(e) => setCTitle(e.target.value)} disabled={creating} />
+            )}
+          </FormField>
+          <FormField label="起始章">
+            {(id) => (
+              <input id={id} className="nf-input" type="number" min={1} value={cStart} onChange={(e) => setCStart(e.target.value)} disabled={creating} />
+            )}
+          </FormField>
+          <FormField label="末章">
+            {(id) => (
+              <input id={id} className="nf-input" type="number" min={1} value={cEnd} onChange={(e) => setCEnd(e.target.value)} disabled={creating} />
+            )}
+          </FormField>
+          <FormField label="卷大纲" full>
+            {(id) => (
+              <textarea id={id} className="nf-textarea" rows={2} value={cSynopsis} onChange={(e) => setCSynopsis(e.target.value)} disabled={creating} />
+            )}
+          </FormField>
           <div className="nf-actions" style={{ gridColumn: '1 / -1' }}>
             <button type="button" className="nf-btn" onClick={() => void create()} disabled={creating || !cTitle.trim()}>
               {creating ? '创建中…' : '⚡ 创建卷'}
@@ -419,8 +431,8 @@ export default function VolumesPanel({
         </div>
       )}
 
-      {loading && <span className="nf-loading"><span className="nf-spin" /> 加载中…</span>}
-      {error && <div className="nf-msg err"><span>⚠</span><span>{error}</span></div>}
+      {loading && <LoadingStatus as="span">加载中…</LoadingStatus>}
+      {error && <StatusBanner tone="err">{error}</StatusBanner>}
       {!loading && volumes.length === 0 && (
         <div className="nf-hollow">尚无卷 —— 用上方向导从设定一键生成，或手动建卷。</div>
       )}

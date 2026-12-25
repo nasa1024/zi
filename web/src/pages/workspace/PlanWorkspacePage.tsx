@@ -6,11 +6,13 @@ import ReferenceWorkbench from '../../components/studio/ReferenceWorkbench';
 import VolumesPanel from '../../components/studio/VolumesPanel';
 import PlanWindowBoard from '../../components/planning/PlanWindowBoard';
 import { useWorkspaceOutlet } from '../../components/workspace/WorkspaceShell';
+import { useDocumentTitle } from '../../hooks/useDocumentTitle';
 import '../../styles/plan-redesign.css';
 
 export default function PlanWorkspacePage(): JSX.Element {
   const { project, refetchProjects } = useWorkspaceOutlet();
   const { hash, search } = useLocation();
+  useDocumentTitle(`规划室 · ${project.name} · zi`);
   const nextChapter = Math.max(1, project.chapter_count + 1);
   // 新书（还没有正文）或从"参考书开局"跳进来时默认展开参考书工作台；
   // 应用蓝图并启动创作助手后会带 #direction 回来，此时收起，让方向区紧接页头。
@@ -26,7 +28,7 @@ export default function PlanWorkspacePage(): JSX.Element {
   }, [hash]);
 
   return (
-    <main className="routed-workspace-page plan-route-page">
+    <main id="main-content" tabIndex={-1} className="routed-workspace-page plan-route-page">
       <header className="route-page-head">
         <div>
           <span>当前创作环节 · 定方向</span>

@@ -17,9 +17,12 @@ import Saga from '../components/Saga';
 import Stats from '../components/Stats';
 import CreateProjectModal from '../components/studio/CreateProjectModal';
 import type { CreateProjectCreatedOptions } from '../components/studio/CreateProjectModal';
+import SkipLink from '../components/ui/SkipLink';
+import { useDocumentTitle } from '../hooks/useDocumentTitle';
 import type { ProjectResponse } from '../api/types';
 
 export default function LandingPage(): JSX.Element {
+  useDocumentTitle('zi · 让冷引擎，写出滚烫的故事');
   const navigate = useNavigate();
   const [modalOpen, setModalOpen] = useState<boolean>(false);
 
@@ -52,8 +55,9 @@ export default function LandingPage(): JSX.Element {
 
   return (
     <>
+      <SkipLink />
       <Nav onStart={openModal} />
-      <main>
+      <main id="main-content" tabIndex={-1}>
         <Hero onStart={openModal} />
         <Marquee />
         <Saga />

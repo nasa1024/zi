@@ -133,8 +133,10 @@ test('the chapter URL drives the writing desk and revision guard', async ({ page
 
   await expect(page).toHaveURL(/\/studio\/demo\/write\/7$/);
   await expect(page.getByRole('heading', { name: '第 7 章' })).toBeVisible();
-  await expect(page.getByRole('textbox', { name: '第 7 章正文' })).toBeVisible();
-  await expect(page.getByRole('button', { name: '等待修订' })).toBeDisabled();
+  const editor = page.getByRole('textbox', { name: '第 7 章正文' });
+  await expect(editor).toBeVisible();
+  await expect(editor).toBeEditable();
+  await expect(page.getByRole('button', { name: '待输入' })).toBeDisabled();
 });
 
 test('zero-input quick start submits minimal payload even when catalog endpoints fail', async ({ page }) => {

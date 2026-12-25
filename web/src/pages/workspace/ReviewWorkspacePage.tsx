@@ -5,6 +5,7 @@ import type { ReviewQueueItem } from '../../api/types';
 import WorkspaceErrorState from '../../components/workspace/WorkspaceErrorState';
 import { resolveWorkspaceViewState } from '../../components/workspace/workspaceLoadState';
 import { useWorkspaceOutlet } from '../../components/workspace/WorkspaceShell';
+import { useDocumentTitle } from '../../hooks/useDocumentTitle';
 import {
   factTypeLabel,
   riskTierLabel,
@@ -213,6 +214,7 @@ export function ReviewWorkspaceBody({
 
 export default function ReviewWorkspacePage(): JSX.Element {
   const { project, refetchProjects } = useWorkspaceOutlet();
+  useDocumentTitle(`审核印刷台 · ${project.name} · zi`);
   const [items, setItems] = useState<ReviewQueueItem[]>([]);
   const [loadedKey, setLoadedKey] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
@@ -264,7 +266,7 @@ export default function ReviewWorkspacePage(): JSX.Element {
   };
 
   return (
-    <main className="routed-workspace-page review-route-page">
+    <main id="main-content" tabIndex={-1} className="routed-workspace-page review-route-page">
       <header className="route-page-head">
         <div><span>人工审核 · 设定确认</span><h1>审核印刷台</h1></div>
         <p>正文可以自由生长，只有经过这里盖章的事实才会成为已确认设定。</p>
