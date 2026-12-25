@@ -50,16 +50,13 @@ export default function Nav({ onStart }: NavProps) {
           <span className="dot" style={{ background: dotColor }} />
           {label}
         </div>
-        <a
-          href="#cta"
+        <button
+          type="button"
           className="btn nav-cta pink"
-          onClick={(e) => {
-            e.preventDefault();
-            onStart();
-          }}
+          onClick={onStart}
         >
           开始创作 →
-        </a>
+        </button>
         <Link to="/studio" className="burger" aria-label="进入工作台">
           ☰
         </Link>

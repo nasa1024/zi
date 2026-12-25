@@ -33,7 +33,7 @@ export default function CTA({ onStart }: CTAProps) {
               strokeWidth="3"
             />
           </svg>
-          <span className="eyebrow" style={{ color: 'var(--cream)', justifyContent: 'center' }}>
+          <span className="eyebrow" style={{ justifyContent: 'center' }}>
             现在开始
           </span>
           <h2>

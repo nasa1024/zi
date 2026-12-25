@@ -17,6 +17,7 @@ from typing import Any
 
 from ..ids import new_id
 from ..text_metrics import iter_words, language_matches
+from ..writing_profiles import normalize_explicit_writing_profile, resolve_writing_profile
 from .embedding import Embedder
 from .vector_store import SceneVectorStore
 
@@ -129,7 +130,7 @@ def aggregate_chapter_scenes(
 
     Returns 写入的场景数（空正文返回 0）。
     """
-    profile = _resolve_writing_profile(conn, writing_profile)
+    profile = resolve_writing_profile(conn, writing_profile)
     language = str(profile.get("content_language") or "zh-CN")
     scenes = split_scenes(draft_text, max_scenes=max_scenes)
 
@@ -237,7 +238,7 @@ def _summarize(
     from ..writing_profiles import compile_system_prompt
 
     mt = getattr(ModelTier, _TIER_MAP.get(tier, "FAST"))
-    profile = _normalize_explicit_profile(writing_profile)
+    profile = normalize_explicit_writing_profile(writing_profile)
     language = str(profile.get("content_language") or "zh-CN")
     english = language.lower().replace("_", "-").startswith("en")
     system = compile_system_prompt(
@@ -352,7 +353,7 @@ def run_l2_window(
 ) -> dict:
     """回填窗口内所有缺 L2 的章。draft_loader(chapter)→正文（None 则跳过）。"""
     explicit_profile = (
-        _normalize_explicit_profile(writing_profile) if writing_profile is not None else None
+        normalize_explicit_writing_profile(writing_profile) if writing_profile is not None else None
     )
     processed = scenes = missing_files = 0
     for ch in pending_l2_chapters(conn, up_to_chapter, force=force):
@@ -380,45 +381,8 @@ def run_l2_window(
             embedder=embedder,
             preserve_existing_summaries=preserve_existing_summaries,
             invalidate_vectors=invalidate_vectors,
-            writing_profile=(explicit_profile or _resolve_writing_profile(conn, None, chapter=ch)),
+            writing_profile=(explicit_profile or resolve_writing_profile(conn, None, chapter=ch)),
         )
         processed += 1
         scenes += n
     return {"processed": processed, "scenes": scenes, "missing_files": missing_files}
-
-
-def _resolve_writing_profile(
-    conn: sqlite3.Connection,
-    writing_profile: Mapping[str, Any] | None,
-    *,
-    chapter: int | None = None,
-) -> dict[str, Any]:
-    if writing_profile is not None:
-        return _normalize_explicit_profile(writing_profile)
-    try:
-        from ..writing_profiles import get_project_writing_profile
-
-        return get_project_writing_profile(conn, chapter=chapter)
-    except Exception:
-        return {"content_language": "zh-CN", "prompt_rules": {}, "quality_rules": {}}
-
-
-def _normalize_explicit_profile(
-    writing_profile: Mapping[str, Any] | None,
-) -> dict[str, Any]:
-    profile = dict(writing_profile or {})
-    if "content_language" not in profile and profile.get("language"):
-        profile["content_language"] = profile["language"]
-    if "writing_profile_id" not in profile:
-        profile["writing_profile_id"] = profile.get("profile_id") or profile.get("id")
-    if "writing_profile_version" not in profile and profile.get("profile_version") is not None:
-        profile["writing_profile_version"] = profile["profile_version"]
-    profile.setdefault("content_language", "zh-CN")
-    profile.setdefault("prompt_rules", {})
-    profile.setdefault("quality_rules", {})
-    if not profile.get("cache_key") and profile.get("writing_profile_id"):
-        profile["cache_key"] = (
-            f"{profile['content_language']}:{profile['writing_profile_id']}:"
-            f"{profile.get('writing_profile_version', 0)}:{profile.get('prompt_version', 0)}"
-        )
-    return profile
