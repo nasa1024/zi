@@ -184,27 +184,6 @@ export interface ProjectResponse {
   writing_profile_summary?: WritingProfileSummary | string | null;
 }
 
-export interface SeedProposal {
-  op?: 'add' | 'update' | 'deprecate' | 'retcon';
-  fact_type: string;
-  entity?: string | null;
-  new?: Record<string, unknown> | null;
-  valid_from_chapter?: number;
-  risk_tier?: string;
-}
-
-export interface SeedRequest {
-  proposals: SeedProposal[];
-  auto_approve_low_risk?: boolean;
-  actor?: string;
-}
-
-export interface SeedResponse {
-  candidate_ids: string[];
-  auto_approved: string[];
-  queued: string[];
-}
-
 export interface BibleRenderResponse {
   content: string;
   rendered_from: Record<string, unknown>;
@@ -247,29 +226,6 @@ export interface PipelineRunRequest {
   budget_max_usd?: number | null;
   n_candidates?: number | null;
   quality_check?: boolean | null;
-}
-
-export interface StageResult {
-  stage: string;
-  status: 'ok' | 'blocked' | 'skipped' | 'circuit_broken' | 'degraded';
-  detail: Record<string, unknown>;
-}
-
-export interface BudgetSpent {
-  tokens: number;
-  usd: number;
-  revise_rounds?: number;
-}
-
-export interface PipelineRunResponse {
-  run_id: string;
-  chapter_no: number;
-  stages: StageResult[];
-  final_gate: string;
-  draft_text: string;
-  budget_spent: BudgetSpent;
-  circuit_breaker_tripped: boolean;
-  error?: string | null;
 }
 
 export interface PipelineRunRecord {
@@ -468,13 +424,6 @@ export interface CandidateInfo {
   quality_score?: number | null;
 }
 
-export interface NextChapterSuggestion {
-  next_chapter: number;
-  last_completed_chapter: number;
-  suggested_goal: string;
-  sources: string[];
-}
-
 // P2#13 卷级 Objective/KR
 export interface KeyResult {
   id: string;
@@ -538,31 +487,6 @@ export interface VolumeWizardResponse {
   plan?: VolumePlanResponse | null;
   tier_used?: string | null;
   degraded: boolean;
-}
-
-// POST-v15 P2#7 三层摘要看板
-export interface SummaryChapterItem {
-  chapter: number;
-  summary: string;
-  volume_no?: number | null;
-  title?: string | null;
-  word_count?: number | null;
-  created_at?: string | null;
-}
-
-export interface SummaryVolumeItem {
-  volume_no: number;
-  title: string;
-  rolling_summary?: string | null;
-  start_chapter?: number | null;
-  end_chapter?: number | null;
-  status: string;
-}
-
-export interface SummaryBoardResponse {
-  global_synopsis?: string | null;
-  volumes: SummaryVolumeItem[];
-  chapters: SummaryChapterItem[];
 }
 
 // 项目级记忆管线设置。env_overrides 中的字段由服务端环境变量接管，
@@ -825,11 +749,6 @@ export interface ChapterReplanResponse {
   applied?: AppliedPlanWindow | null;
 }
 
-export interface VolumePlanRequest {
-  from_chapter?: number | null;
-  to_chapter?: number | null;
-}
-
 export interface VolumePlanResponse {
   volume_no: number;
   from_chapter: number;
@@ -837,114 +756,6 @@ export interface VolumePlanResponse {
   planned: ChapterCard[];
   skipped: number[];
   error?: string | null;
-}
-
-export interface ChapterCardUpdateRequest {
-  title?: string | null;
-  goal?: string | null;
-  hook_text?: string | null;
-  target_emotion?: string | null;
-  opening_hook_type?: string | null;
-  hook_type?: string | null;
-  expectation_score?: number | null;
-}
-
-export interface AutopilotStartRequest {
-  from_chapter: number;
-  to_chapter: number;
-  chapter_goals?: Record<string, string>;
-  mode?: 'auto_promote' | 'hybrid';
-  budget_max_tokens_per_chapter?: number | null;
-  budget_max_usd_per_chapter?: number | null;
-  budget_session_max_tokens?: number | null;
-  budget_session_max_usd?: number | null;
-  auto_degrade_after_consecutive_issues?: number;
-  quality_check?: boolean;
-  n_candidates?: number;
-  // v22/F6：每次长输出调用起草的章数；缺省 = 自动（模型容量），1 = 逐章
-  batch_size?: number | null;
-}
-
-export interface ChapterStat {
-  chapter: number;
-  word_count?: number | null;
-  quality_score?: number | null;
-  finished_at?: string | null;
-  tokens_spent?: number | null;   // 逐章成本（v11）
-  usd_spent?: number | null;
-  payoff_closed?: boolean;        // P1#10: 本章有确定性爽点闭环证据
-  quality_low?: boolean | null;   // v22/F4: 未过分维度质量门（null=未评分）
-  quality_gate_reasons?: string[]; // v22/F4: 未过线项，如 "hook 4<5"
-  judge_disagreement?: boolean | null; // v22/F4: 评委正反两序胜者不一致（null=未做两序校验）
-}
-
-export interface PipelineStats {
-  series: ChapterStat[];
-  chapters_completed: number;
-  total_words: number;
-  avg_quality_score?: number | null;
-  low_quality_count: number;
-  min_score_threshold: number;
-  total_tokens_spent: number;     // 成本曲线汇总（v11）
-  total_usd_spent: number;
-  payoff_loop_rate?: number | null;  // P1#10: 闭环章/完成章
-  judge_runs?: number;               // v22/F4: 做过正反两序校验的章数
-  judge_disagreements?: number;      // v22/F4: 两序不一致 → 确定性回落的章数
-  judge_disagreement_rate?: number | null;
-}
-
-export interface ForeshadowHealth {
-  open_count: number;
-  overdue_count: number;
-  oldest_overdue_chapter?: number | null;
-  due_soon: { label: string; due_chapter: number }[];
-  status: 'green' | 'yellow' | 'red' | string;
-  dormant_count?: number;  // v22/F1: 已休眠的读者可见长/短线承诺数
-}
-
-// M8: Autopilot 进度 SSE 事件
-// POST-v15 P0#1：reason='degrade_alert' 为降级预警（连续失败自动转人审并暂停）
-export interface AutopilotSessionEvent {
-  event: 'session';
-  reason: 'snapshot' | 'chapter_done' | 'finished' | 'canceled' | 'circuit_broken'
-    | 'degrade_alert' | string;
-  session: AutopilotSessionInfo;
-  chapter?: number;
-  consecutive_hard_issues?: number;
-}
-
-export interface AutopilotStageEvent {
-  event: 'stage';
-  chapter: number;
-  stage: string;
-  status: string;
-  detail: Record<string, unknown>;
-}
-
-export type AutopilotSSEEvent = AutopilotSessionEvent | AutopilotStageEvent;
-
-export interface AutopilotStreamHandlers {
-  onSession?: (e: AutopilotSessionEvent) => void;
-  onStage?: (e: AutopilotStageEvent) => void;
-}
-
-export interface AutopilotSessionInfo {
-  session_id: string;
-  project_id: string;
-  from_chapter: number;
-  to_chapter: number;
-  current_chapter: number;
-  status: 'running' | 'degraded' | 'paused' | 'circuit_broken' | 'completed' | 'error' | 'canceled' | 'interrupted' | string;
-  policy_mode: string;
-  chapters_done: number;
-  chapters_total: number;
-  budget_tokens_total: number;
-  budget_usd_total: number;
-  pending_reviews: number;
-  consecutive_hard_issues: number;
-  last_error?: string | null;
-  started_at: string;
-  finished_at?: string | null;
 }
 
 // SSE 事件类型
@@ -982,163 +793,6 @@ export type SSEPipelineEvent = SSEStageEvent | SSEDoneEvent | SSEErrorEvent;
 export interface PipelineStreamHandlers {
   onStage?: (e: SSEStageEvent) => void;
   onDone?: (e: SSEDoneEvent) => void;
-  onError?: (e: SSEErrorEvent) => void;
-}
-
-// ── v22/F6 多章连写（/pipeline/batch, /pipeline/batch/stream）────────────────
-
-export interface BatchRunRequest {
-  start_chapter?: number | null;          // 缺省 = 下一章
-  chapters?: number | null;               // 1..30；缺省 = 后端 cfg.batch.max_chapters
-  chapter_goals?: Record<string, string>; // {章号: 目标}；缺省逐章自动拼装
-  interaction_mode?: 'guided' | 'copilot' | 'autonomous' | null;
-  mode?: 'human_gate' | 'auto_promote' | 'hybrid' | null;
-  budget_max_tokens?: number | null;
-  budget_max_usd?: number | null;
-  n_candidates?: number | null;           // 仅顺序模式（非长输出模型）生效
-  quality_check?: boolean | null;
-}
-
-export interface BatchChapterResult {
-  chapter: number;
-  ok: boolean;
-  run_id?: string | null;
-  batch_id?: string | null;
-  issues: number;
-  blocks: number;
-  quality_score?: number | null;
-  tokens: number;
-  usd: number;
-  state_degraded: boolean;
-  error?: string | null;
-}
-
-export interface BatchDiscardedChapter {
-  chapter: number;
-  batch_id?: string | null;
-  reason?: string | null;
-}
-
-export type BatchMode = 'batch' | 'sequential';
-export type BatchStatus = 'completed' | 'partial' | 'failed' | 'canceled';
-
-export interface BatchRunResponse {
-  batch_id?: string | null;
-  batch_ids: string[];
-  mode: BatchMode;
-  status: BatchStatus;
-  requested: number[];
-  chapters: BatchChapterResult[];
-  discarded: BatchDiscardedChapter[];
-  regenerations: number;
-  next_chapter: number;
-  tokens: number;
-  usd: number;
-  batch_tokens: number;
-  batch_usd: number;
-  capacity: number;
-  error?: string | null;
-}
-
-export interface DraftBatchChapterInfo {
-  chapter: number;
-  seq: number;
-  status: 'pending' | 'accepted' | 'rejected' | 'discarded' | string;
-  run_id?: string | null;
-  reason?: string | null;
-  length: number;
-  draft_text?: string | null;
-  updated_at?: string | null;
-}
-
-export interface DraftBatchInfo {
-  batch_id: string;
-  start_chapter: number;
-  end_chapter: number;
-  status: 'running' | 'completed' | 'partial' | 'failed' | 'canceled' | string;
-  origin: string;
-  model_id?: string | null;
-  tokens_spent: number;
-  usd_spent: number;
-  created_at: string;
-  updated_at?: string | null;
-  detail: Record<string, unknown>;
-  counts: Record<string, number>;
-}
-
-export interface DraftBatchDetail extends DraftBatchInfo {
-  chapters: DraftBatchChapterInfo[];
-}
-
-export interface SSEBatchStartEvent {
-  event: 'batch_start';
-  batch_id?: string | null;
-  mode: BatchMode;
-  chapters: number[];
-  capacity: number;
-}
-
-export interface SSEBatchDraftEvent {
-  event: 'batch_draft';
-  batch_id: string;
-  from_chapter: number;
-  to_chapter: number;
-  parsed: number[];
-  rejected: Record<string, string>;
-  tokens: number;
-  usd: number;
-  error?: string | null;      // 连写调用本身失败（成本照常通报）
-}
-
-export interface SSEBatchStageEvent {
-  event: 'stage';
-  chapter: number;
-  stage: string;
-  status: string;
-  detail: Record<string, unknown>;
-}
-
-export interface SSEChapterDoneEvent extends BatchChapterResult {
-  event: 'chapter_done';
-}
-
-export interface SSEBatchDiscardedEvent {
-  event: 'batch_discarded';
-  batch_id: string;
-  from_chapter: number;
-  chapters: number[];
-  reason?: string | null;
-}
-
-export interface SSEBatchRegenerateEvent {
-  event: 'batch_regenerate';
-  batch_id: string;
-  from_chapter: number;
-  attempt: number;
-}
-
-export interface SSEBatchDoneEvent extends BatchRunResponse {
-  event: 'batch_done';
-}
-
-export type SSEBatchEvent =
-  | SSEBatchStartEvent
-  | SSEBatchDraftEvent
-  | SSEBatchStageEvent
-  | SSEChapterDoneEvent
-  | SSEBatchDiscardedEvent
-  | SSEBatchRegenerateEvent
-  | SSEBatchDoneEvent
-  | SSEErrorEvent;
-
-export interface BatchStreamHandlers {
-  onStart?: (e: SSEBatchStartEvent) => void;
-  onDraft?: (e: SSEBatchDraftEvent) => void;
-  onStage?: (e: SSEBatchStageEvent) => void;
-  onChapterDone?: (e: SSEChapterDoneEvent) => void;
-  onDiscarded?: (e: SSEBatchDiscardedEvent) => void;
-  onRegenerate?: (e: SSEBatchRegenerateEvent) => void;
-  onDone?: (e: SSEBatchDoneEvent) => void;
   onError?: (e: SSEErrorEvent) => void;
 }
 
