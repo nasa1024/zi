@@ -5,4 +5,4 @@
 """
 
 __version__ = "0.1.0"
-SCHEMA_VERSION = "24"  # +pipeline_run 复合索引（project_id, [chapter], started_at DESC）
+SCHEMA_VERSION = "25"  # +sessions/decision_sets 索引（agent sessions & last_decision）

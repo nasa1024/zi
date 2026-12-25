@@ -888,6 +888,8 @@ CREATE TABLE IF NOT EXISTS sessions (
     budget_spent_usd    REAL    NOT NULL DEFAULT 0.0,
     summary       TEXT
 );
+CREATE INDEX IF NOT EXISTS idx_sessions_started_at
+    ON sessions(started_at DESC, actor, client, id, ended_at);
 
 CREATE TABLE IF NOT EXISTS turns (
     id            TEXT PRIMARY KEY,
@@ -1004,6 +1006,9 @@ CREATE INDEX IF NOT EXISTS idx_decision_sets_session ON decision_sets(session_id
 CREATE INDEX IF NOT EXISTS idx_decision_sets_status ON decision_sets(status, stage);
 CREATE INDEX IF NOT EXISTS idx_decision_sets_pending_scope
     ON decision_sets(session_id, stage, scope_type, scope_id, status);
+CREATE INDEX IF NOT EXISTS idx_decision_sets_session_resolved
+    ON decision_sets(session_id, resolved_at)
+    WHERE status IN ('selected', 'auto_selected');
 
 CREATE TABLE IF NOT EXISTS decision_options (
     id              TEXT PRIMARY KEY,

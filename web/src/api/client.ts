@@ -6,7 +6,9 @@ import type {
   AlignmentReport,
   AppliedPlanWindow,
   AgentChoiceRequest,
+  AgentSessionListView,
   AgentSessionResponse,
+  AgentSessionSummary,
   AgentStartRequest,
   ApproveRequest,
   ApproveResponse,
@@ -626,10 +628,14 @@ export const api = {
     );
   },
 
-  listAgentSessions(id: string): Promise<AgentSessionResponse[]> {
-    return request<AgentSessionResponse[]>(
+  listAgentSessions<V extends AgentSessionListView = 'summary'>(
+    id: string,
+    view?: V,
+  ): Promise<V extends 'full' ? AgentSessionResponse[] : AgentSessionSummary[]> {
+    const resolvedView: AgentSessionListView = view ?? 'summary';
+    return request<V extends 'full' ? AgentSessionResponse[] : AgentSessionSummary[]>(
       'GET',
-      `/v1/${encodeURIComponent(id)}/agent/sessions`,
+      `/v1/${encodeURIComponent(id)}/agent/sessions?view=${encodeURIComponent(resolvedView)}`,
     );
   },
 

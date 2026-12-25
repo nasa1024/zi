@@ -331,7 +331,7 @@ class TestMigrations:
         old, new = migrate(conn)
 
         assert (old, new) == ("18", SCHEMA_VERSION)
-        assert SCHEMA_VERSION == "24"
+        assert SCHEMA_VERSION == "25"
         for table in ("l2_scenes", "scene_vec", "drafts_fts"):
             assert table_exists(conn, table), f"v19 未修复 v18 缺表 {table}"
         assert column_exists(conn, "fact_candidates", "source_draft_id")
@@ -703,6 +703,56 @@ class TestMigrations:
 
         # 幂等重放无副作用
         migrate_v24(conn)
+        conn.commit()
+        conn.close()
+
+    def test_v25_creates_sessions_and_decision_sets_indexes_and_avoids_temp_btree(self, tmp_path):
+        """v24 -> v25 迁移幂等补齐 sessions/decision_sets 索引，消除临时 B-tree 排序。"""
+        from novelforge import SCHEMA_VERSION
+        from novelforge.db.connection import init_db, set_meta
+        from novelforge.db.migrations import migrate
+        from novelforge.db.migrations.v25 import migrate_v25
+
+        conn = init_db(tmp_path / "legacy24.db")
+        conn.execute("DROP INDEX IF EXISTS idx_sessions_started_at")
+        conn.execute("DROP INDEX IF EXISTS idx_decision_sets_session_resolved")
+        set_meta(conn, "schema_version", "24")
+        conn.commit()
+
+        old, new = migrate(conn)
+        assert (old, new) == ("24", SCHEMA_VERSION)
+        session_indexes = {row["name"] for row in conn.execute("PRAGMA index_list(sessions)")}
+        decision_indexes = {row["name"] for row in conn.execute("PRAGMA index_list(decision_sets)")}
+        assert "idx_sessions_started_at" in session_indexes
+        assert "idx_decision_sets_session_resolved" in decision_indexes
+
+        sessions_plan = " ".join(
+            row["detail"]
+            for row in conn.execute(
+                "EXPLAIN QUERY PLAN"
+                " SELECT id, ended_at FROM sessions"
+                " WHERE actor LIKE 'agent:%' OR client='web'"
+                " ORDER BY started_at DESC LIMIT 20"
+            ).fetchall()
+        )
+        assert "idx_sessions_started_at" in sessions_plan
+        assert "USE TEMP B-TREE FOR ORDER BY" not in sessions_plan
+
+        decision_plan = " ".join(
+            row["detail"]
+            for row in conn.execute(
+                "EXPLAIN QUERY PLAN"
+                " SELECT id FROM decision_sets"
+                " WHERE session_id=? AND status IN ('selected','auto_selected')"
+                " ORDER BY resolved_at DESC, rowid DESC LIMIT 1",
+                ("sess-1",),
+            ).fetchall()
+        )
+        assert "idx_decision_sets_session_resolved" in decision_plan
+        assert "USE TEMP B-TREE FOR ORDER BY" not in decision_plan
+
+        # 幂等重放无副作用
+        migrate_v25(conn)
         conn.commit()
         conn.close()
 

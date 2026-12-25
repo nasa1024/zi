@@ -2,12 +2,19 @@
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, HTTPException
+from typing import Literal
+
+from fastapi import APIRouter, Depends, HTTPException, Query
 
 from ...planning.repository import DecisionConflictError
 from ..agent_runtime import AgentRuntime
 from ..deps import ProjectRegistry, get_registry
-from ..models import AgentChoiceRequest, AgentSessionResponse, AgentStartRequest
+from ..models import (
+    AgentChoiceRequest,
+    AgentSessionResponse,
+    AgentSessionSummaryResponse,
+    AgentStartRequest,
+)
 from ..security import sanitize_user_text
 
 router = APIRouter(tags=["agent"])
@@ -35,14 +42,21 @@ def start_agent(
         raise HTTPException(500, f"Agent 启动失败: {exc}") from exc
 
 
-@router.get("/{project_id}/agent/sessions", response_model=list[AgentSessionResponse])
+@router.get(
+    "/{project_id}/agent/sessions",
+    response_model=list[AgentSessionResponse] | list[AgentSessionSummaryResponse],
+)
 def list_agent_sessions(
     project_id: str,
+    view: Literal["full", "summary"] = Query(default="full"),
     registry: ProjectRegistry = Depends(get_registry),
 ):
     if registry.get(project_id) is None:
         raise HTTPException(404, f"项目不存在: {project_id}")
-    return AgentRuntime(registry).list_sessions(project_id)
+    items = AgentRuntime(registry).list_sessions(project_id, view=view)
+    if view == "summary":
+        return [AgentSessionSummaryResponse.model_validate(item) for item in items]
+    return [AgentSessionResponse.model_validate(item) for item in items]
 
 
 @router.get("/{project_id}/agent/{session_id}", response_model=AgentSessionResponse)

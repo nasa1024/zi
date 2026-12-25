@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { ApiError, api } from '../api/client';
 import { useHealth, useProjects } from '../api/hooks';
-import type { AgentSessionResponse, ProjectResponse } from '../api/types';
+import type { AgentSessionSummary, ProjectResponse } from '../api/types';
 import CreateProjectModal from '../components/studio/CreateProjectModal';
 import {
   contentLanguageLabel,
@@ -30,7 +30,7 @@ function projectProfileLabel(project: ProjectResponse): string {
     : mapped;
 }
 
-function projectChapter(project: ProjectResponse, session?: AgentSessionResponse | null): number {
+function projectChapter(project: ProjectResponse, session?: AgentSessionSummary | null): number {
   const current = Number(session?.state.current_chapter);
   return Number.isFinite(current) && current > 0
     ? Math.floor(current)
@@ -43,7 +43,7 @@ type ShelfStatusKey = ShelfFilter | 'working' | 'done' | 'syncing' | 'unknown';
 
 type SessionLookup =
   | { state: 'loading' }
-  | { state: 'known'; session: AgentSessionResponse | null }
+  | { state: 'known'; session: AgentSessionSummary | null }
   | { state: 'unknown'; message: string };
 
 interface ShelfStatus {
@@ -82,7 +82,7 @@ function relativeDate(value: string | undefined): string {
   return new Intl.DateTimeFormat('zh-CN', { month: 'short', day: 'numeric' }).format(time);
 }
 
-function sessionRank(session: AgentSessionResponse | null): number {
+function sessionRank(session: AgentSessionSummary | null): number {
   if (!session) return 0;
   if (session.status === 'running') return 5;
   if (session.status === 'awaiting_choice') return 4;
@@ -91,7 +91,7 @@ function sessionRank(session: AgentSessionResponse | null): number {
   return 1;
 }
 
-function latestSession(sessions: AgentSessionResponse[]): AgentSessionResponse | null {
+function latestSession(sessions: AgentSessionSummary[]): AgentSessionSummary | null {
   return sessions.slice().sort((a, b) => sessionRank(b) - sessionRank(a))[0] ?? null;
 }
 
@@ -269,7 +269,7 @@ export default function StudioPage(): JSX.Element {
     setSessionsLoading(true);
     void Promise.all(projects.map(async (project) => {
       try {
-        const sessions = await api.listAgentSessions(project.project_id);
+        const sessions = await api.listAgentSessions(project.project_id, 'summary');
         return [project.project_id, {
           state: 'known',
           session: latestSession(sessions),

@@ -925,85 +925,197 @@ class AgentRuntime:
             snapshot = graph.get_state(config)
             if not snapshot.values:
                 raise KeyError(f"agent session checkpoint not found: {session_id}")
-            return self._response(project_id, session_id, graph, config)
+            return self._response(project_id, session_id, graph, config, snapshot=snapshot)
         finally:
             saver_ctx.__exit__(None, None, None)
 
-    def list_sessions(self, project_id: str) -> list[dict[str, Any]]:
+    def list_sessions(
+        self,
+        project_id: str,
+        *,
+        view: str = "full",
+    ) -> list[dict[str, Any]]:
+        is_summary = view == "summary"
         conn = self.registry.open_conn(project_id)
         try:
             rows = conn.execute(
-                "SELECT id FROM sessions WHERE actor LIKE 'agent:%' OR client='web'"
+                "SELECT id, ended_at FROM sessions WHERE actor LIKE 'agent:%' OR client='web'"
                 " ORDER BY started_at DESC LIMIT 20"
             ).fetchall()
+            if not rows:
+                return []
+
+            out: list[dict[str, Any]] = []
+            shared_story_map: dict[str, Any] | None = None
+            dirty_ended_at = False
+
+            saver_ctx, graph, _ = self._with_graph(project_id)
+            try:
+                for row in rows:
+                    session_id = row["id"]
+                    try:
+                        config = {"configurable": {"thread_id": session_id}}
+                        snapshot = graph.get_state(config)
+                        if not snapshot.values:
+                            continue
+                        if not is_summary and shared_story_map is None:
+                            shared_story_map = story_map(conn)
+                        item, updated = self._build_response(
+                            project_id,
+                            session_id,
+                            graph,
+                            config,
+                            snapshot=snapshot,
+                            conn=conn,
+                            include_decisions=not is_summary,
+                            include_story_map=not is_summary,
+                            preloaded_story_map=shared_story_map,
+                            already_ended=row["ended_at"] is not None,
+                            commit_ended_at=False,
+                            summary=is_summary,
+                        )
+                        if updated:
+                            dirty_ended_at = True
+                        out.append(item)
+                    except Exception:
+                        continue
+            finally:
+                saver_ctx.__exit__(None, None, None)
+
+            if dirty_ended_at:
+                conn.commit()
+            return out
         finally:
             conn.close()
-        out = []
-        for row in rows:
-            try:
-                out.append(self.get(project_id, row["id"]))
-            except Exception:
-                continue
-        return out
 
-    def _response(self, project_id: str, session_id: str, graph, config) -> dict[str, Any]:
-        snapshot = graph.get_state(config)
+    def _response(
+        self,
+        project_id: str,
+        session_id: str,
+        graph,
+        config,
+        *,
+        snapshot=None,
+    ) -> dict[str, Any]:
+        item, _ = self._build_response(
+            project_id,
+            session_id,
+            graph,
+            config,
+            snapshot=snapshot,
+        )
+        return item
+
+    def _build_response(
+        self,
+        project_id: str,
+        session_id: str,
+        graph,
+        config,
+        *,
+        snapshot=None,
+        conn=None,
+        include_decisions: bool = True,
+        include_story_map: bool = True,
+        preloaded_story_map: dict[str, Any] | None = None,
+        already_ended: bool = False,
+        commit_ended_at: bool = True,
+        summary: bool = False,
+    ) -> tuple[dict[str, Any], bool]:
+        if snapshot is None:
+            snapshot = graph.get_state(config)
         state = dict(snapshot.values or {})
         decision = None
         last_decision = None
-        conn = self.registry.open_conn(project_id)
-        try:
-            decision_id = state.get("pending_decision_id")
-            if decision_id:
-                try:
-                    decision = load_decision(conn, decision_id)
-                except KeyError:
-                    decision = None
-            last_row = conn.execute(
-                "SELECT id FROM decision_sets WHERE session_id=?"
-                " AND status IN ('selected','auto_selected')"
-                # SQLite datetime('now') has one-second precision; a fast
-                # autonomous run can resolve several stages in the same second.
-                # rowid provides the required insertion-order tie-breaker.
-                " ORDER BY resolved_at DESC, rowid DESC LIMIT 1",
-                (session_id,),
-            ).fetchone()
-            if last_row is not None:
-                try:
-                    last_decision = load_decision(conn, last_row["id"])
-                except KeyError:
-                    last_decision = None
-            current_map = story_map(conn)
-            if state.get("status") == "finished" or state.get("stage") == "finished":
-                conn.execute(
-                    "UPDATE sessions SET ended_at=COALESCE(ended_at, datetime('now')) WHERE id=?",
-                    (session_id,),
-                )
-                conn.commit()
-        finally:
-            conn.close()
+        current_map: dict[str, Any] | None = preloaded_story_map
+        is_finished = state.get("status") == "finished" or state.get("stage") == "finished"
+        needs_ended_update = is_finished and not already_ended
+        needs_conn = (
+            include_decisions or (include_story_map and current_map is None) or needs_ended_update
+        )
+        updated_ended_at = False
+
+        owns_conn = False
+        if needs_conn:
+            if conn is None:
+                conn = self.registry.open_conn(project_id)
+                owns_conn = True
+            try:
+                if include_decisions:
+                    decision_id = state.get("pending_decision_id")
+                    if decision_id:
+                        try:
+                            decision = load_decision(conn, decision_id)
+                        except KeyError:
+                            decision = None
+                    last_row = conn.execute(
+                        "SELECT id FROM decision_sets WHERE session_id=?"
+                        " AND status IN ('selected','auto_selected')"
+                        # SQLite datetime('now') has one-second precision; a fast
+                        # autonomous run can resolve several stages in the same second.
+                        # rowid provides the required insertion-order tie-breaker.
+                        " ORDER BY resolved_at DESC, rowid DESC LIMIT 1",
+                        (session_id,),
+                    ).fetchone()
+                    if last_row is not None:
+                        try:
+                            last_decision = load_decision(conn, last_row["id"])
+                        except KeyError:
+                            last_decision = None
+                if include_story_map and current_map is None:
+                    current_map = story_map(conn)
+                if needs_ended_update:
+                    cursor = conn.execute(
+                        "UPDATE sessions SET ended_at=datetime('now')"
+                        " WHERE id=? AND ended_at IS NULL",
+                        (session_id,),
+                    )
+                    updated_ended_at = cursor.rowcount > 0
+                    if commit_ended_at and updated_ended_at:
+                        conn.commit()
+            finally:
+                if owns_conn:
+                    conn.close()
+
         status = (
             "finished"
-            if state.get("status") == "finished" or state.get("stage") == "finished"
+            if is_finished
             else "awaiting_choice"
             if snapshot.next
             else state.get("status", "running")
         )
+        if summary:
+            return (
+                {
+                    "session_id": session_id,
+                    "project_id": project_id,
+                    "interaction_mode": state.get("interaction_mode", "guided"),
+                    "stage": state.get("stage", "bootstrap"),
+                    "status": status,
+                    "state": {"current_chapter": state.get("current_chapter")},
+                    "error": state.get("last_error"),
+                },
+                updated_ended_at,
+            )
+
         public_state = {
             key: value for key, value in state.items() if key not in {"db_path", "choice"}
         }
-        return {
-            "session_id": session_id,
-            "project_id": project_id,
-            "interaction_mode": state.get("interaction_mode", "guided"),
-            "stage": state.get("stage", "bootstrap"),
-            "status": status,
-            "decision": decision,
-            "last_decision": last_decision,
-            "state": public_state,
-            "story_map": current_map,
-            "error": state.get("last_error"),
-        }
+        return (
+            {
+                "session_id": session_id,
+                "project_id": project_id,
+                "interaction_mode": state.get("interaction_mode", "guided"),
+                "stage": state.get("stage", "bootstrap"),
+                "status": status,
+                "decision": decision,
+                "last_decision": last_decision,
+                "state": public_state,
+                "story_map": current_map if current_map is not None else {},
+                "error": state.get("last_error"),
+            },
+            updated_ended_at,
+        )
 
     def _finish_turn(self, project_id: str, turn_id: str, response: dict[str, Any]) -> None:
         conn = self.registry.open_conn(project_id)

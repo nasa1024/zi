@@ -1,5 +1,6 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
+  api,
   normalizeAlignmentReport,
   normalizeChapterContract,
   normalizeProjectWritingProfile,
@@ -220,5 +221,37 @@ describe('API response normalizers', () => {
         confidence: null,
       },
     ]);
+  });
+
+  it('requests summary view by default and supports explicit full view for listAgentSessions', async () => {
+    const fetchMock = vi.fn().mockImplementation(async () => ({
+      ok: true,
+      status: 200,
+      text: async () => '[]',
+    }));
+    vi.stubGlobal('fetch', fetchMock);
+    try {
+      await api.listAgentSessions('proj-1');
+      await api.listAgentSessions('proj-1', 'summary');
+      await api.listAgentSessions('proj-1', 'full');
+
+      expect(fetchMock).toHaveBeenNthCalledWith(
+        1,
+        '/v1/proj-1/agent/sessions?view=summary',
+        expect.objectContaining({ method: 'GET' }),
+      );
+      expect(fetchMock).toHaveBeenNthCalledWith(
+        2,
+        '/v1/proj-1/agent/sessions?view=summary',
+        expect.objectContaining({ method: 'GET' }),
+      );
+      expect(fetchMock).toHaveBeenNthCalledWith(
+        3,
+        '/v1/proj-1/agent/sessions?view=full',
+        expect.objectContaining({ method: 'GET' }),
+      );
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });

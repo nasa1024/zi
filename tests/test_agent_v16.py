@@ -759,7 +759,7 @@ class TestMigrationV17:
 
         conn = init_db(tmp_path / "agent-v16.db")
         try:
-            assert SCHEMA_VERSION == "24"
+            assert SCHEMA_VERSION == "25"
             for table in (
                 "story_plans",
                 "story_arcs",
@@ -832,5 +832,182 @@ class TestMigrationV17:
                 "idx_story_plans_source_decision",
                 "idx_decision_sets_pending_scope",
             } <= indexes
+        finally:
+            conn.close()
+
+
+class TestAgentSessionListingPerformance:
+    def test_list_sessions_summary_and_full_share_graph_and_connections(
+        self, client, project, monkeypatch
+    ):
+        import novelforge.app.agent_runtime as rt_mod
+        import novelforge.app.deps as deps_mod
+
+        # Create 4 sessions so N > 1 exposes any per-session compile/story_map regression
+        created = [_start(client, project) for _ in range(4)]
+        session_ids = {s["session_id"] for s in created}
+
+        counts: dict[str, int] = {}
+        orig_build = rt_mod.build_agent_graph
+        orig_story_map = rt_mod.story_map
+        orig_load_decision = rt_mod.load_decision
+        orig_open_conn = deps_mod.ProjectRegistry.open_conn
+        orig_from_conn = rt_mod.SqliteSaver.from_conn_string
+
+        def reset_counts():
+            counts.clear()
+            counts.update(
+                {
+                    "build_graph": 0,
+                    "get_state": 0,
+                    "story_map": 0,
+                    "load_decision": 0,
+                    "open_conn": 0,
+                    "saver_conn": 0,
+                }
+            )
+
+        def wrap_build(*args, **kwargs):
+            counts["build_graph"] += 1
+            graph = orig_build(*args, **kwargs)
+            orig_get_state = graph.get_state
+
+            def wrap_get_state(*g_args, **g_kwargs):
+                counts["get_state"] += 1
+                return orig_get_state(*g_args, **g_kwargs)
+
+            graph.get_state = wrap_get_state
+            return graph
+
+        def wrap_story_map(*args, **kwargs):
+            counts["story_map"] += 1
+            return orig_story_map(*args, **kwargs)
+
+        def wrap_load_decision(*args, **kwargs):
+            counts["load_decision"] += 1
+            return orig_load_decision(*args, **kwargs)
+
+        def wrap_open_conn(self, *args, **kwargs):
+            counts["open_conn"] += 1
+            return orig_open_conn(self, *args, **kwargs)
+
+        def wrap_from_conn(*args, **kwargs):
+            counts["saver_conn"] += 1
+            return orig_from_conn(*args, **kwargs)
+
+        monkeypatch.setattr(rt_mod, "build_agent_graph", wrap_build)
+        monkeypatch.setattr(rt_mod, "story_map", wrap_story_map)
+        monkeypatch.setattr(rt_mod, "load_decision", wrap_load_decision)
+        monkeypatch.setattr(deps_mod.ProjectRegistry, "open_conn", wrap_open_conn)
+        monkeypatch.setattr(rt_mod.SqliteSaver, "from_conn_string", wrap_from_conn)
+
+        # 1) Summary mode
+        reset_counts()
+        summary_resp = client.get(f"/v1/{project}/agent/sessions?view=summary")
+        assert summary_resp.status_code == 200, summary_resp.text
+        summaries = summary_resp.json()
+        assert len(summaries) == 4
+        assert {item["session_id"] for item in summaries} == session_ids
+        for item in summaries:
+            assert set(item.keys()) == {
+                "session_id",
+                "project_id",
+                "interaction_mode",
+                "stage",
+                "status",
+                "state",
+                "error",
+            }
+            assert "story_map" not in item
+            assert "decision" not in item
+            assert "last_decision" not in item
+            assert "current_chapter" in item["state"]
+
+        assert counts["build_graph"] == 1
+        assert counts["get_state"] == 4
+        assert counts["story_map"] == 0
+        assert counts["load_decision"] == 0
+        assert counts["open_conn"] + counts["saver_conn"] <= 2
+
+        # 2) Full mode (default without query param)
+        reset_counts()
+        full_resp = client.get(f"/v1/{project}/agent/sessions")
+        assert full_resp.status_code == 200, full_resp.text
+        full_items = full_resp.json()
+        assert len(full_items) == 4
+        for item in full_items:
+            assert "story_map" in item
+            assert "decision" in item
+            assert "last_decision" in item
+            assert item["decision"] is not None
+
+        assert counts["build_graph"] == 1
+        assert counts["get_state"] == 4
+        assert counts["story_map"] == 1
+        assert counts["open_conn"] + counts["saver_conn"] <= 2
+
+        # 3) Single-session get() calls get_state only once
+        reset_counts()
+        one_id = created[0]["session_id"]
+        one_resp = client.get(f"/v1/{project}/agent/{one_id}")
+        assert one_resp.status_code == 200, one_resp.text
+        assert counts["build_graph"] == 1
+        assert counts["get_state"] == 1
+        assert counts["story_map"] == 1
+
+    def test_list_sessions_updates_ended_at_only_when_null_with_single_commit(
+        self, client, project
+    ):
+        # Create a finished session via autonomous mode with 0/1 chapter or direct finish
+        s1 = _start(client, project, interaction_mode="guided")
+        s1 = _choose(client, project, s1)  # story_plan
+        s1 = _choose(client, project, s1)  # volume_plan
+        s1 = _choose(client, project, s1)  # chapter_route -> chapter_action
+        # Select "finish" option in chapter_action
+        finish_opt = next(
+            opt for opt in s1["decision"]["options"] if opt["payload"].get("action") == "finish"
+        )
+        res = client.post(
+            f"/v1/{project}/agent/{s1['session_id']}/choose",
+            json={"action": "select", "option_id": finish_opt["id"]},
+        )
+        assert res.status_code == 200, res.text
+        assert res.json()["status"] == "finished"
+
+        # Clear ended_at to simulate a finished session whose ended_at has not been backfilled yet
+        conn = _open_conn(project)
+        try:
+            conn.execute("UPDATE sessions SET ended_at = NULL WHERE id=?", (s1["session_id"],))
+            conn.commit()
+        finally:
+            conn.close()
+
+        resp = client.get(f"/v1/{project}/agent/sessions?view=summary")
+        assert resp.status_code == 200
+        assert resp.json()[0]["status"] == "finished"
+
+        conn = _open_conn(project)
+        try:
+            ended_first = conn.execute(
+                "SELECT ended_at FROM sessions WHERE id=?", (s1["session_id"],)
+            ).fetchone()["ended_at"]
+            assert ended_first is not None
+            # Set a sentinel timestamp and confirm subsequent list_sessions does NOT overwrite it
+            conn.execute(
+                "UPDATE sessions SET ended_at='2025-01-01 00:00:00' WHERE id=?",
+                (s1["session_id"],),
+            )
+            conn.commit()
+        finally:
+            conn.close()
+
+        resp2 = client.get(f"/v1/{project}/agent/sessions?view=summary")
+        assert resp2.status_code == 200
+        conn = _open_conn(project)
+        try:
+            ended_second = conn.execute(
+                "SELECT ended_at FROM sessions WHERE id=?", (s1["session_id"],)
+            ).fetchone()["ended_at"]
+            assert ended_second == "2025-01-01 00:00:00"
         finally:
             conn.close()
