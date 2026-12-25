@@ -313,30 +313,11 @@ def _run_soft_check(draft_text: str, proposals: list[dict], ctx: SkillContext) -
 
 
 def _resolve_writing_profile(ctx: SkillContext) -> dict[str, Any]:
-    explicit = ctx.workspace.get("writing_profile") or ctx.extra.get("writing_profile")
-    if isinstance(explicit, Mapping):
-        profile = dict(explicit)
-        if "content_language" not in profile and profile.get("language"):
-            profile["content_language"] = profile["language"]
-        if "writing_profile_id" not in profile:
-            profile["writing_profile_id"] = profile.get("profile_id") or profile.get("id")
-        if "writing_profile_version" not in profile and profile.get("profile_version") is not None:
-            profile["writing_profile_version"] = profile["profile_version"]
-        profile.setdefault("content_language", "zh-CN")
-        profile.setdefault("prompt_rules", {})
-        profile.setdefault("quality_rules", {})
-        if not profile.get("cache_key") and profile.get("writing_profile_id"):
-            profile["cache_key"] = (
-                f"{profile['content_language']}:{profile['writing_profile_id']}:"
-                f"{profile.get('writing_profile_version', 0)}:{profile.get('prompt_version', 0)}"
-            )
-        return profile
-    try:
-        from ..writing_profiles import get_project_writing_profile
+    from ..writing_profiles import resolve_writing_profile
 
-        return get_project_writing_profile(
-            ctx.conn,
-            chapter=ctx.target_chapter,
-        )
-    except Exception:
-        return {"content_language": "zh-CN", "prompt_rules": {}, "quality_rules": {}}
+    explicit = ctx.workspace.get("writing_profile") or ctx.extra.get("writing_profile")
+    return resolve_writing_profile(
+        ctx.conn,
+        explicit if isinstance(explicit, Mapping) else None,
+        chapter=ctx.target_chapter,
+    )
