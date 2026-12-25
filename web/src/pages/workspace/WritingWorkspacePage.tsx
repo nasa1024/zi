@@ -31,6 +31,7 @@ import AccessibleModal, {
   AccessibleModalDescription,
   AccessibleModalTitle,
 } from '../../components/ui/AccessibleModal';
+import ExportMenu from '../../components/ui/ExportMenu';
 import StorySpine from '../../components/workspace/StorySpine';
 import WorkspaceErrorState from '../../components/workspace/WorkspaceErrorState';
 import { resolveWorkspaceViewState } from '../../components/workspace/workspaceLoadState';
@@ -1056,6 +1057,22 @@ export default function WritingWorkspacePage(): JSX.Element {
               onChange={handleTextChange}
               onSave={() => void save({ manual: true })}
               onGenerate={() => void generate()}
+              exportSlot={(
+                <ExportMenu
+                  projectId={project.project_id}
+                  buttonLabel="导出"
+                  buttonClassName="desk-button secondary"
+                  align="right"
+                  onError={(msg) => setActionError(msg)}
+                  options={[
+                    { id: 'ch-md', label: `导出第 ${chapter} 章 (.md)`, detail: '当前章节 Markdown', params: { format: 'md', scope: 'chapter', chapter_no: chapter } },
+                    { id: 'ch-txt', label: `导出第 ${chapter} 章 (.txt)`, detail: '当前章节纯文本', params: { format: 'txt', scope: 'chapter', chapter_no: chapter } },
+                    { id: 'book-md', label: '导出全书 + 世界观 (.md)', detail: '全部章节 + Story Bible', params: { format: 'md', scope: 'book', include_bible: true } },
+                    { id: 'book-txt', label: '导出全书纯文本 (.txt)', detail: '全部章节纯文本', params: { format: 'txt', scope: 'book' } },
+                    { id: 'bible-md', label: '导出世界观 (.md)', detail: '仅导出 Story Bible', params: { format: 'md', scope: 'bible' } },
+                  ]}
+                />
+              )}
             />
           )}
           candidates={(
