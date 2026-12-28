@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { JSX } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { ApiError, api } from '../../api/client';
@@ -12,6 +12,7 @@ import type {
 } from '../../api/types';
 import ArchiveProjectDialog from '../../components/studio/ArchiveProjectDialog';
 import MemoryPanel from '../../components/studio/MemoryPanel';
+import ConfirmDialog from '../../components/ui/ConfirmDialog';
 import { LoadingStatus, StatusBanner } from '../../components/ui/StatusBanner';
 import { useWorkspaceOutlet } from '../../components/workspace/WorkspaceShell';
 import { useDocumentTitle } from '../../hooks/useDocumentTitle';
@@ -99,6 +100,8 @@ export default function SettingsWorkspacePage(): JSX.Element {
   const [editing, setEditing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [savedMessage, setSavedMessage] = useState<string | null>(null);
+  const [pendingHighRiskPatch, setPendingHighRiskPatch] = useState<ProjectWritingProfilePatch | null>(null);
+  const saveButtonRef = useRef<HTMLButtonElement | null>(null);
   const [archiveDialogOpen, setArchiveDialogOpen] = useState(false);
   const [hasRunningSession, setHasRunningSession] = useState(false);
   const [restoring, setRestoring] = useState(false);
@@ -143,6 +146,7 @@ export default function SettingsWorkspacePage(): JSX.Element {
   const load = useCallback(async () => {
     setLoading(true);
     setError(null);
+    setPendingHighRiskPatch(null);
     try {
       const profile = await api.getWritingProfile(project.project_id);
       applyCurrent(profile);
@@ -215,6 +219,20 @@ export default function SettingsWorkspacePage(): JSX.Element {
     return () => { cancelled = true; };
   }, [contentLanguage, current, editing, publicationFormat, targetMarket]);
 
+  const commitWritingProfile = async (
+    patch: ProjectWritingProfilePatch,
+    confirmHighRisk: boolean,
+  ) => {
+    const updated = await api.updateWritingProfile(project.project_id, {
+      ...patch,
+      confirm_high_risk: confirmHighRisk,
+    });
+    applyCurrent(updated);
+    setEditing(false);
+    setSavedMessage(`写作配置第 ${updated.writing_profile_version} 版已保存，从第 ${updated.writing_profile_effective_from_chapter ?? effectiveFromChapter} 章生效。`);
+    refetchProjects();
+  };
+
   const save = async () => {
     if (!current || !profileId || saving) return;
     setSaving(true);
@@ -244,41 +262,36 @@ export default function SettingsWorkspacePage(): JSX.Element {
       change_reason: changeReason.trim() || null,
     };
     try {
-      const commit = async (confirmHighRisk: boolean) => {
-        const updated = await api.updateWritingProfile(project.project_id, {
-          ...patch,
-          confirm_high_risk: confirmHighRisk,
-        });
-        applyCurrent(updated);
-        setEditing(false);
-        setSavedMessage(`写作配置第 ${updated.writing_profile_version} 版已保存，从第 ${updated.writing_profile_effective_from_chapter ?? effectiveFromChapter} 章生效。`);
-        refetchProjects();
-      };
-      await commit(false);
+      await commitWritingProfile(patch, false);
     } catch (saveError) {
       if (
         saveError instanceof ApiError
         && saveError.code === 'high_risk_confirmation_required'
-        && window.confirm('这次修改会改变叙事视角或时态，只能从下一章起生效。仍要保存新版本吗？')
       ) {
-        try {
-          const selectedProfileVersion = profiles.find((profile) => profile.id === profileId);
-          const confirmed: ProjectWritingProfilePatch = {
-            ...patch,
-            writing_profile_id: selectedProfileVersion?.id ?? patch.writing_profile_id,
-            confirm_high_risk: true,
-          };
-          const updated = await api.updateWritingProfile(project.project_id, confirmed);
-          applyCurrent(updated);
-          setEditing(false);
-          setSavedMessage(`写作配置第 ${updated.writing_profile_version} 版已保存，从第 ${updated.writing_profile_effective_from_chapter ?? effectiveFromChapter} 章生效。`);
-          refetchProjects();
-        } catch (confirmedError) {
-          setError(message(confirmedError, '写作配置保存失败'));
-        }
+        const selectedProfileVersion = profiles.find((profile) => profile.id === profileId);
+        setPendingHighRiskPatch({
+          ...patch,
+          writing_profile_id: selectedProfileVersion?.id ?? patch.writing_profile_id,
+        });
       } else {
         setError(message(saveError, '写作配置保存失败'));
       }
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const confirmHighRiskSave = async () => {
+    if (!pendingHighRiskPatch || saving) return;
+    setSaving(true);
+    setError(null);
+    setSavedMessage(null);
+    try {
+      await commitWritingProfile(pendingHighRiskPatch, true);
+      setPendingHighRiskPatch(null);
+    } catch (confirmedError) {
+      setPendingHighRiskPatch(null);
+      setError(message(confirmedError, '写作配置保存失败'));
     } finally {
       setSaving(false);
     }
@@ -385,7 +398,7 @@ export default function SettingsWorkspacePage(): JSX.Element {
                     </select>
                   </div>
                 ))}
-                <div className="nf-actions full"><button type="button" className="nf-btn pink" onClick={() => void save()} disabled={saving || !profileId}>{saving ? '保存中…' : '保存新版本'}</button><button type="button" className="nf-btn ghost" onClick={() => { applyCurrent(current); setEditing(false); }} disabled={saving}>取消</button></div>
+                <div className="nf-actions full"><button ref={saveButtonRef} type="button" className="nf-btn pink" onClick={() => void save()} disabled={saving || !profileId}>{saving ? '保存中…' : '保存新版本'}</button><button type="button" className="nf-btn ghost" onClick={() => { applyCurrent(current); setPendingHighRiskPatch(null); setEditing(false); }} disabled={saving}>取消</button></div>
               </div>
             )}
 
@@ -502,6 +515,22 @@ export default function SettingsWorkspacePage(): JSX.Element {
           </div>
         )}
       </section>
+
+      <ConfirmDialog
+        open={pendingHighRiskPatch !== null}
+        kicker="写作配置 · 未来章节生效"
+        title="确认保存高风险写作配置？"
+        description="这次修改会改变叙事视角或时态，只能从下一章起生效。仍要保存新版本吗？"
+        confirmLabel="确认保存"
+        busyLabel="保存中…"
+        cancelLabel="取消"
+        busy={saving}
+        returnFocusRef={saveButtonRef}
+        onCancel={() => {
+          if (!saving) setPendingHighRiskPatch(null);
+        }}
+        onConfirm={confirmHighRiskSave}
+      />
 
       <ArchiveProjectDialog
         project={project}
