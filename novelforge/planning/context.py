@@ -15,15 +15,7 @@ import sqlite3
 from dataclasses import dataclass, field
 from typing import Any
 
-
-def _json(raw: str | None, fallback):
-    if not raw:
-        return fallback
-    try:
-        value = json.loads(raw)
-        return value
-    except (TypeError, json.JSONDecodeError):
-        return fallback
+from .helpers import load_json_or_fallback
 
 
 def _rows(conn: sqlite3.Connection, sql: str, params=()) -> list[dict]:
@@ -108,7 +100,7 @@ def _beat_rows(conn: sqlite3.Connection, columns: str, table_sql: str, params=()
     except sqlite3.OperationalError:
         return _rows(conn, f"SELECT {columns} {table_sql}", params)
     for row in rows:
-        row["witnesses"] = _json(row.pop("witnesses_json", None), [])
+        row["witnesses"] = load_json_or_fallback(row.pop("witnesses_json", None), [])
     return rows
 
 
@@ -134,7 +126,7 @@ def _as_list(value: Any) -> list[Any]:
     if isinstance(value, tuple):
         return list(value)
     if isinstance(value, str):
-        parsed = _json(value, None)
+        parsed = load_json_or_fallback(value, None)
         if isinstance(parsed, list):
             return parsed
         return [value] if value.strip() else []
@@ -605,11 +597,13 @@ def _chapter_contract(conn: sqlite3.Connection, chapter: int) -> dict[str, Any] 
     for name in _CONTRACT_LIST_FIELDS:
         raw = value.pop(f"{name}_json", None)
         value[name] = (
-            _json(raw, value.get(name) or []) if raw is not None else _as_list(value.get(name))
+            load_json_or_fallback(raw, value.get(name) or [])
+            if raw is not None
+            else _as_list(value.get(name))
         )
     raw_state = value.pop("target_state_json", None)
     if raw_state is not None:
-        value["target_state"] = _json(raw_state, {})
+        value["target_state"] = load_json_or_fallback(raw_state, {})
     else:
         value["target_state"] = value.get("target_state") or {}
 
@@ -625,7 +619,7 @@ def _chapter_contract(conn: sqlite3.Connection, chapter: int) -> dict[str, Any] 
             (version_id,),
         )
         if version_rows:
-            payload = _json(version_rows[0].get("payload_json"), {})
+            payload = load_json_or_fallback(version_rows[0].get("payload_json"), {})
             if isinstance(payload, dict):
                 value.update(payload)
         version_beats = _beat_rows(
@@ -667,7 +661,9 @@ def gather_plan_context(
     )
     story_plan = plan_rows[0] if plan_rows else None
     if story_plan:
-        story_plan["constraints"] = _json(story_plan.pop("constraints_json", "{}"), {})
+        story_plan["constraints"] = load_json_or_fallback(
+            story_plan.pop("constraints_json", "{}"), {}
+        )
 
     volume_rows = _rows(
         conn,
@@ -678,7 +674,7 @@ def gather_plan_context(
     )
     current_volume = volume_rows[0] if volume_rows else None
     if current_volume:
-        current_volume["key_results"] = _json(current_volume.get("key_results"), [])
+        current_volume["key_results"] = load_json_or_fallback(current_volume.get("key_results"), [])
 
     current_contract = _chapter_contract(conn, chapter)
     lookahead: list[dict[str, Any]] = []
@@ -706,7 +702,7 @@ def gather_plan_context(
         (chapter + lookahead_chapters, chapter),
     )
     for arc in active_arcs:
-        arc["constraints"] = _json(arc.pop("constraints_json", "{}"), {})
+        arc["constraints"] = load_json_or_fallback(arc.pop("constraints_json", "{}"), {})
 
     milestone_rows = _rows(
         conn,
@@ -719,7 +715,9 @@ def gather_plan_context(
         (chapter + lookahead_chapters, chapter - 1),
     )
     for milestone in milestone_rows:
-        milestone["target_state"] = _json(milestone.pop("target_state_json", "{}"), {})
+        milestone["target_state"] = load_json_or_fallback(
+            milestone.pop("target_state_json", "{}"), {}
+        )
 
     forbidden = _rows(
         conn,
@@ -730,7 +728,9 @@ def gather_plan_context(
         (chapter,),
     )
     for milestone in forbidden:
-        milestone["target_state"] = _json(milestone.pop("target_state_json", "{}"), {})
+        milestone["target_state"] = load_json_or_fallback(
+            milestone.pop("target_state_json", "{}"), {}
+        )
 
     return PlanContext(
         pov=_chapter_pov(conn, chapter),

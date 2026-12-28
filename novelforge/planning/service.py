@@ -6,7 +6,6 @@ so a chapter plan has one storage meaning regardless of how it was created.
 
 from __future__ import annotations
 
-import json
 import sqlite3
 from collections.abc import Iterable
 from dataclasses import dataclass, field
@@ -26,6 +25,7 @@ from ..skills import register_default_skills
 from ..writing_profiles import get_project_writing_profile
 from .context import gather_plan_context
 from .generation import generate_chapter_route_options
+from .helpers import load_json_or_fallback
 from .models import ChapterPlanDraft, ChapterRoutePayload, DecisionOptionDraft
 from .repository import (
     AppliedPlanWindow,
@@ -396,7 +396,7 @@ class PlanningService:
             workspace={
                 "volume_brief": {
                     **dict(volume),
-                    "key_results": _safe_json(volume["key_results"], []),
+                    "key_results": load_json_or_fallback(volume["key_results"], []),
                 },
                 "plan_from": start_chapter,
                 "plan_to": plan_to,
@@ -610,12 +610,3 @@ def _planning_entity_ids(
         ),
     )
     return [str(row["id"]) for row in ranked[:limit]]
-
-
-def _safe_json(raw: str | None, fallback: Any) -> Any:
-    if not raw:
-        return fallback
-    try:
-        return json.loads(raw)
-    except (TypeError, json.JSONDecodeError):
-        return fallback

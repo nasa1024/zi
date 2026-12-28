@@ -22,6 +22,7 @@ from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Response
 
+from ...planning.helpers import load_json_or_fallback
 from ..deps import ProjectRegistry, get_registry
 from ..models import (
     BranchCreateRequest,
@@ -55,17 +56,6 @@ def _parse_kr(raw) -> list[dict]:
         return data if isinstance(data, list) else []
     except (ValueError, TypeError):
         return []
-
-
-def _parse_json(raw, fallback):
-    if not raw:
-        return fallback
-    try:
-        import json
-
-        return json.loads(raw)
-    except (ValueError, TypeError):
-        return fallback
 
 
 def _volume_row_to_resp(row) -> VolumeResponse:
@@ -512,17 +502,17 @@ def _build_chapter_card(row, beat_rows) -> ChapterCardModel:
         locked=bool(row["locked"]),
         source_decision_id=row["source_decision_id"],
         current_plan_version_id=row["current_plan_version_id"],
-        arc_targets=_parse_json(row["arc_targets_json"], []),
-        volume_kr_targets=_parse_json(row["volume_kr_targets_json"], []),
-        milestone_targets=_parse_json(row["milestone_targets_json"], []),
-        must_advance=_parse_json(row["must_advance_json"], []),
-        must_resolve=_parse_json(row["must_resolve_json"], []),
-        must_include_entities=_parse_json(row["must_include_entities_json"], []),
-        must_not_reveal=_parse_json(row["must_not_reveal_json"], []),
-        must_not_resolve=_parse_json(row["must_not_resolve_json"], []),
-        forbidden_state_changes=_parse_json(row["forbidden_state_changes_json"], []),
-        target_state=_parse_json(row["target_state_json"], {}),
-        success_criteria=_parse_json(row["success_criteria_json"], []),
+        arc_targets=load_json_or_fallback(row["arc_targets_json"], []),
+        volume_kr_targets=load_json_or_fallback(row["volume_kr_targets_json"], []),
+        milestone_targets=load_json_or_fallback(row["milestone_targets_json"], []),
+        must_advance=load_json_or_fallback(row["must_advance_json"], []),
+        must_resolve=load_json_or_fallback(row["must_resolve_json"], []),
+        must_include_entities=load_json_or_fallback(row["must_include_entities_json"], []),
+        must_not_reveal=load_json_or_fallback(row["must_not_reveal_json"], []),
+        must_not_resolve=load_json_or_fallback(row["must_not_resolve_json"], []),
+        forbidden_state_changes=load_json_or_fallback(row["forbidden_state_changes_json"], []),
+        target_state=load_json_or_fallback(row["target_state_json"], {}),
+        success_criteria=load_json_or_fallback(row["success_criteria_json"], []),
         beats=[
             PlannedBeat(
                 seq=b["seq"],
@@ -531,7 +521,7 @@ def _build_chapter_card(row, beat_rows) -> ChapterCardModel:
                 value_axis=b["value_axis"],
                 arc_id=b["arc_id"],
                 constraint_level=b["constraint_level"],
-                witnesses=_parse_json(b["witnesses_json"], []),
+                witnesses=load_json_or_fallback(b["witnesses_json"], []),
             )
             for b in beat_rows
         ],
