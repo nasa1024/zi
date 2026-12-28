@@ -1014,6 +1014,60 @@ export interface PipelineStreamHandlers {
   onError?: (e: SSEErrorEvent) => void;
 }
 
+export type PassageAction = 'rewrite' | 'expand' | 'shorten' | 'continue';
+
+export interface PassageReviseRequest {
+  action: PassageAction;
+  selected_text: string;
+  prefix_context: string;
+  suffix_context: string;
+  instruction?: string | null;
+  base_revision_id: string | null;
+}
+
+export interface SSEPassageStageEvent {
+  event: 'stage';
+  stage: string;
+  status: string;
+  detail: Record<string, unknown>;
+}
+
+export interface SSEPassageResultEvent {
+  event: 'result';
+  action: PassageAction;
+  chapter: number;
+  proposed_text: string;
+  base_revision_id?: string | null;
+  tokens?: number;
+  usd?: number;
+  model?: string;
+}
+
+export interface SSEPassageDoneEvent {
+  event: 'done';
+  action: PassageAction;
+  chapter: number;
+  proposed_text: string;
+  base_revision_id?: string | null;
+  tokens: number;
+  usd: number;
+  cache_read_tokens?: number;
+  model?: string;
+}
+
+export type SSEPassageEvent =
+  | SSEPassageStageEvent
+  | SSEPassageResultEvent
+  | SSEPassageDoneEvent
+  | SSEErrorEvent;
+
+export interface PassageStreamHandlers {
+  onStage?: (e: SSEPassageStageEvent) => void;
+  onResult?: (e: SSEPassageResultEvent) => void;
+  onDone?: (e: SSEPassageDoneEvent) => void;
+  onError?: (e: SSEErrorEvent) => void;
+}
+
 export interface ReviewQueueItem {
   candidate_id: string;
   fact_type: string;

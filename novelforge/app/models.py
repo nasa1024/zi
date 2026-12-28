@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Literal
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 # ── 通用 ──────────────────────────────────────────────────────────────────────
 
@@ -1405,3 +1405,29 @@ class ReferenceBlueprintResponse(BaseModel):
 class ReferenceApplyResponse(BaseModel):
     blueprint: ReferenceBlueprintResponse
     report: ReferenceApplyReport
+
+
+# ── Inline Passage Revision ───────────────────────────────────────────────────
+
+PASSAGE_MAX_SELECTED_CHARS = 4000
+PASSAGE_MAX_CONTEXT_CHARS = 3000
+PASSAGE_MAX_INSTRUCTION_CHARS = 1000
+
+PassageAction = Literal["rewrite", "expand", "shorten", "continue"]
+
+
+class PassageReviseRequest(BaseModel):
+    """Inline passage revision request for selected text or cursor continuation."""
+
+    action: PassageAction
+    selected_text: str = Field(default="", max_length=PASSAGE_MAX_SELECTED_CHARS)
+    prefix_context: str = Field(default="", max_length=PASSAGE_MAX_CONTEXT_CHARS)
+    suffix_context: str = Field(default="", max_length=PASSAGE_MAX_CONTEXT_CHARS)
+    instruction: str | None = Field(default=None, max_length=PASSAGE_MAX_INSTRUCTION_CHARS)
+    base_revision_id: str | None = None
+
+    @model_validator(mode="after")
+    def validate_selection_for_action(self) -> PassageReviseRequest:
+        if self.action != "continue" and not self.selected_text.strip():
+            raise ValueError("selected_text must be non-empty for rewrite, expand, and shorten")
+        return self

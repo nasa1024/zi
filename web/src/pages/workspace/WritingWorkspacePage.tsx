@@ -262,6 +262,7 @@ export default function WritingWorkspacePage(): JSX.Element {
   const [selecting, setSelecting] = useState<number | null>(null);
   const [inspectorTab, setInspectorTab] = useState<'contract' | 'alignment'>('contract');
   const [replanOpen, setReplanOpen] = useState(false);
+  const [passageOpen, setPassageOpen] = useState(false);
   const stayButtonRef = useRef<HTMLButtonElement | null>(null);
   const autosaveTimerRef = useRef<number | null>(null);
   const lastSyncedTextRef = useRef('');
@@ -794,7 +795,7 @@ export default function WritingWorkspacePage(): JSX.Element {
       setGenerationError('请先保存当前正文修改，再生成新的候选稿。');
       return;
     }
-    if (generating || awaitingGenerationSettlement) return;
+    if (generating || awaitingGenerationSettlement || passageOpen) return;
     setGenerating(true);
     const abortController = new AbortController();
     generationAbortRef.current = abortController;
@@ -1032,6 +1033,8 @@ export default function WritingWorkspacePage(): JSX.Element {
           onRetry={() => { void load(); }}
           editor={(
             <ChapterEditor
+              projectId={project.project_id}
+              baseRevisionId={revisionId}
               chapter={chapter}
               title={title}
               goal={contract?.goal ?? card?.goal}
@@ -1052,6 +1055,8 @@ export default function WritingWorkspacePage(): JSX.Element {
               generationError={generationError}
               contentLanguage={project.content_language}
               onCancelGeneration={cancelGeneration}
+              passageOpen={passageOpen}
+              onPassageOpenChange={setPassageOpen}
               canContinue={canContinue}
               canEdit={canEdit}
               onContinue={() => navigate(`/studio/${encodeURIComponent(project.project_id)}/write/${chapter + 1}${workspaceSearch}`)}

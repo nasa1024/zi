@@ -6,7 +6,7 @@ import json as _json
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Path, Query
 from fastapi.responses import StreamingResponse
 
 from ...config import NovelForgeConfig
@@ -26,6 +26,7 @@ from ..models import (
     DraftBatchDetail,
     DraftBatchInfo,
     NextChapterSuggestion,
+    PassageReviseRequest,
     PipelineRunDetail,
     PipelineRunRecord,
     PipelineRunRequest,
@@ -277,6 +278,147 @@ async def pipeline_run_stream(
             if item is None:
                 break
             yield item
+
+    return StreamingResponse(
+        event_gen(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
+
+
+@router.post("/{project_id}/chapters/{chapter}/passage/stream")
+async def chapter_passage_stream(
+    project_id: str,
+    req: PassageReviseRequest,
+    chapter: int = Path(..., ge=1),
+    registry: ProjectRegistry = Depends(get_registry),
+):
+    """Inline passage revision SSE endpoint (rewrite / expand / shorten / continue).
+
+    Calls LLMGateway.generate at ModelTier.MID using the project's active writing_profile
+    and chapter goal. Never mutates draft_index or triggers full-chapter settlement.
+    """
+    import asyncio
+    import threading
+
+    from ...control_plane.llm.runtime import build_project_config
+    from ...craft.passage_revise import revise_passage
+    from ...writing_profiles import get_project_writing_profile
+    from ..chapter_suggest import assemble_chapter_goal
+
+    project = registry.get(project_id)
+    if project is None:
+        raise HTTPException(404, f"项目不存在: {project_id}")
+
+    loop = asyncio.get_running_loop()
+    queue: asyncio.Queue[str | None] = asyncio.Queue()
+    client_gone = threading.Event()
+
+    def _enqueue(item: str | None) -> None:
+        try:
+            loop.call_soon_threadsafe(queue.put_nowait, item)
+        except RuntimeError:
+            pass
+
+    def _push(data: dict[str, Any]) -> None:
+        _enqueue(f"data: {_json.dumps(data, ensure_ascii=False)}\n\n")
+
+    def run_sync() -> None:
+        conn = registry.open_conn(project_id)
+        try:
+            cfg = build_project_config(project_id, project.db_path, conn)
+            writing_profile = get_project_writing_profile(conn, chapter=chapter)
+            chapter_goal, _ = assemble_chapter_goal(conn, chapter)
+
+            if client_gone.is_set():
+                return
+
+            _push(
+                {
+                    "event": "stage",
+                    "stage": "prepare",
+                    "status": "ok",
+                    "detail": {"action": req.action, "chapter": chapter},
+                }
+            )
+            _push(
+                {
+                    "event": "stage",
+                    "stage": "generate",
+                    "status": "running",
+                    "detail": {"action": req.action},
+                }
+            )
+
+            gateway = build_configured_gateway(cfg)
+            result = revise_passage(
+                gateway,
+                action=req.action,
+                selected_text=req.selected_text,
+                prefix_context=req.prefix_context,
+                suffix_context=req.suffix_context,
+                instruction=req.instruction,
+                writing_profile=writing_profile,
+                chapter_goal=chapter_goal,
+            )
+
+            if client_gone.is_set():
+                return
+
+            _push(
+                {
+                    "event": "stage",
+                    "stage": "generate",
+                    "status": "ok",
+                    "detail": {"chars": len(result.proposed_text)},
+                }
+            )
+            _push(
+                {
+                    "event": "result",
+                    "action": req.action,
+                    "chapter": chapter,
+                    "proposed_text": result.proposed_text,
+                    "base_revision_id": req.base_revision_id,
+                    "tokens": result.tokens,
+                    "usd": result.usd,
+                    "model": result.model,
+                }
+            )
+            _push(
+                {
+                    "event": "done",
+                    "action": req.action,
+                    "chapter": chapter,
+                    "proposed_text": result.proposed_text,
+                    "base_revision_id": req.base_revision_id,
+                    "tokens": result.tokens,
+                    "usd": result.usd,
+                    "cache_read_tokens": result.cache_read_tokens,
+                    "model": result.model,
+                }
+            )
+        except CircuitTripped as e:
+            _push({"event": "error", "message": str(e), "type": "circuit_broken"})
+        except Exception as e:
+            _push({"event": "error", "message": str(e)})
+        finally:
+            conn.close()
+            _enqueue(None)
+
+    executor = ThreadPoolExecutor(max_workers=1)
+    loop.run_in_executor(executor, run_sync)
+    executor.shutdown(wait=False)
+
+    async def event_gen():
+        try:
+            while True:
+                item = await queue.get()
+                if item is None:
+                    break
+                yield item
+        finally:
+            client_gone.set()
 
     return StreamingResponse(
         event_gen(),
