@@ -80,6 +80,7 @@ jobs:
       - name: Install Playwright Chromium system dependencies
         if: steps.playwright-cache.outputs.cache-hit == 'true'
         run: npx playwright install-deps chromium
+      - run: npm run build
       - run: npm run test:e2e
       - name: Upload Playwright test results
         if: failure()
