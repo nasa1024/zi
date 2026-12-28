@@ -28,9 +28,9 @@ jobs:
           enable-cache: true
           cache-dependency-glob: "uv.lock"
       - run: uv sync --locked --all-groups
-      - run: uv run ruff check novelforge tests
-      - run: uv run ruff format --check novelforge tests
-      - run: uv run mypy novelforge
+      - run: uv run ruff check novelforge tests tools/harness2_zi
+      - run: uv run ruff format --check novelforge tests tools/harness2_zi
+      - run: uv run mypy novelforge tools/harness2_zi
       - run: uv run pytest -q
 
   frontend:

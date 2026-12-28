@@ -9,6 +9,7 @@ novelforge（deps.py 在 import 时固定数据根），所以 resolve/apply 都
 值一律取 import 之后的"活值"，绝不读 AST 源码——volume_plan 的钩子菜单、
 setting_gen 的 % GENRE_GENERATABLE 等是在 import 时插值的。
 """
+
 from __future__ import annotations
 
 import ast
@@ -16,8 +17,8 @@ import importlib
 import os
 import re
 import threading
+from collections.abc import Iterable
 from pathlib import Path
-from typing import Iterable, Optional
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 NOVELFORGE_DIR = REPO_ROOT / "novelforge"
@@ -98,79 +99,213 @@ PROMPT_SITES: dict[str, tuple[str, str]] = {
 
 # 只在 import 时被插进其他常量的组件：覆盖它们不会改变任何调用时的 system prompt
 # （reference_analysis 的 _STRUCTURE/_STYLE/_ARCHETYPE_SYSTEM 在 import 时拼接了它们）。
-IMPORT_TIME_COMPONENTS: frozenset[str] = frozenset({
-    "coldstart.reference_analysis._ISOLATION_ZH",
-    "coldstart.reference_analysis._ISOLATION_EN",
-})
+IMPORT_TIME_COMPONENTS: frozenset[str] = frozenset(
+    {
+        "coldstart.reference_analysis._ISOLATION_ZH",
+        "coldstart.reference_analysis._ISOLATION_EN",
+    }
+)
 
 # ── 每个站点的解析器依赖的字面 token（改写后必须原样保留）─────────────────────
 # 由读对应阶段的解析器得出：代码块标签、JSON 键名/枚举值、章节标记等。
 _CONTRACT_KEYS = (
-    "chapter", "title", "goal", "arc_targets", "volume_kr_targets", "milestone_targets",
-    "must_advance", "must_resolve", "must_include_entities", "must_not_reveal",
-    "must_not_resolve", "forbidden_state_changes", "target_state", "success_criteria",
-    "hook_text", "target_emotion", "opening_hook_type", "hook_type", "expectation_score",
-    "polarity", "turning_point", "promise_actions", "beats",
+    "chapter",
+    "title",
+    "goal",
+    "arc_targets",
+    "volume_kr_targets",
+    "milestone_targets",
+    "must_advance",
+    "must_resolve",
+    "must_include_entities",
+    "must_not_reveal",
+    "must_not_resolve",
+    "forbidden_state_changes",
+    "target_state",
+    "success_criteria",
+    "hook_text",
+    "target_emotion",
+    "opening_hook_type",
+    "hook_type",
+    "expectation_score",
+    "polarity",
+    "turning_point",
+    "promise_actions",
+    "beats",
 )
 _BEAT_KEYS = ("beat_type", "summary", "value_axis", "arc_id", "constraint_level", "witnesses")
 _FACT_TYPES = (
-    "power_system", "character_trait", "relationship", "item", "knowledge", "event",
-    "world_rule", "location", "numeric", "style",
+    "power_system",
+    "character_trait",
+    "relationship",
+    "item",
+    "knowledge",
+    "event",
+    "world_rule",
+    "location",
+    "numeric",
+    "style",
 )
 # cold_extract：```proposals 块（_parse_proposals_validated）+ 提案 schema
 # （_proposals_to_candidates / normalize_proposal_fact_type）
 _PROPOSAL_TOKENS = (
-    "```proposals", '"op"', '"fact_type"', '"entity"', '"new"', '"subject"',
-    '"predicate"', '"object"', '"valid_from_chapter"', '"risk_tier"', *_FACT_TYPES,
+    "```proposals",
+    '"op"',
+    '"fact_type"',
+    '"entity"',
+    '"new"',
+    '"subject"',
+    '"predicate"',
+    '"object"',
+    '"valid_from_chapter"',
+    '"risk_tier"',
+    *_FACT_TYPES,
 )
 # continuity 软检查：extract_llm_json(list) + normalize_findings 读取的键与枚举。
 # 枚举值保护整条模板（normalize_findings 把不认识的 severity 一律降成 warn、scope 降成
 # local）：只保护裸单词时，把模板改成 "minor|major" 也能通过校验，软检查从此不再报 block。
 _FINDING_TOKENS = (
-    '"category"', '"severity"', '"issue"', '"evidence"', '"fix"', '"repair_scope"',
-    '"severity":"warn|block"', '"repair_scope":"local|structural"', "[]",
+    '"category"',
+    '"severity"',
+    '"issue"',
+    '"evidence"',
+    '"fix"',
+    '"repair_scope"',
+    '"severity":"warn|block"',
+    '"repair_scope":"local|structural"',
+    "[]",
 )
 # craft 纸片人检查：同一套 normalize_findings（不读 repair_scope）
 _FLAT_TOKENS = ('"category"', '"severity"', '"issue"', '"evidence"', '"fix"', "[]")
 _PLANNER_TOKENS = (
-    "beat_type", "summary", "value_axis", "witnesses",
-    "setup", "turn", "payoff_beat", "tension_point", "aftermath", "hook",
+    "beat_type",
+    "summary",
+    "value_axis",
+    "witnesses",
+    "setup",
+    "turn",
+    "payoff_beat",
+    "tension_point",
+    "aftermath",
+    "hook",
 )
 _SETTING_KEYS = (
-    "genre", "premise", "world_setting", "power_system", "power_ranks", "protagonist",
-    "main_conflict", "opening_hook", "target_audience", "tone",
+    "genre",
+    "premise",
+    "world_setting",
+    "power_system",
+    "power_ranks",
+    "protagonist",
+    "main_conflict",
+    "opening_hook",
+    "target_audience",
+    "tone",
 )
 _STORY_KEYS = (
-    "title", "premise", "ending_direction", "phase_summary", "constraints", "arcs",
-    "arc_type", "summary", "objective", "start_chapter", "end_chapter", "priority",
-    "milestones", "due_start_chapter", "due_end_chapter", "not_before_chapter",
-    "target_state", "keywords",
+    "title",
+    "premise",
+    "ending_direction",
+    "phase_summary",
+    "constraints",
+    "arcs",
+    "arc_type",
+    "summary",
+    "objective",
+    "start_chapter",
+    "end_chapter",
+    "priority",
+    "milestones",
+    "due_start_chapter",
+    "due_end_chapter",
+    "not_before_chapter",
+    "target_state",
+    "keywords",
 )
 _VOLUME_KEYS = ("title", "synopsis", "objective", "key_results", "start_chapter", "end_chapter")
 _REF_NAMES = ("names", "name", "kind")
 _STRUCTURE_KEYS = (
-    "<<<参考原文", "chapters", "index", "function", "polarity", "turning_point",
-    "opening_hook_type", "hook_type", "target_emotion", "beats", "summary", *_REF_NAMES,
+    "<<<参考原文",
+    "chapters",
+    "index",
+    "function",
+    "polarity",
+    "turning_point",
+    "opening_hook_type",
+    "hook_type",
+    "target_emotion",
+    "beats",
+    "summary",
+    *_REF_NAMES,
 )
 _STYLE_KEYS = (
-    "<<<参考原文", "[P1]", "style_profile", "narrative_pov", "sentence_rhythm",
-    "dialogue_style", "chapter_end_habit", "payoff_pattern", "techniques", "avoid",
-    "anchors", "chapter", "start", "end", "emotion", *_REF_NAMES,
+    "<<<参考原文",
+    "[P1]",
+    "style_profile",
+    "narrative_pov",
+    "sentence_rhythm",
+    "dialogue_style",
+    "chapter_end_habit",
+    "payoff_pattern",
+    "techniques",
+    "avoid",
+    "anchors",
+    "chapter",
+    "start",
+    "end",
+    "emotion",
+    *_REF_NAMES,
 )
 _ARCHETYPE_KEYS = (
-    "<<<参考原文", "character_slots", "slot", "function", "lie", "want", "need", "tension",
-    "setting_archetype", "world_type", "power_ladder", "conflict_engine",
-    "opening_situation", "growth_loop", *_REF_NAMES,
+    "<<<参考原文",
+    "character_slots",
+    "slot",
+    "function",
+    "lie",
+    "want",
+    "need",
+    "tension",
+    "setting_archetype",
+    "world_type",
+    "power_ladder",
+    "conflict_engine",
+    "opening_situation",
+    "growth_loop",
+    *_REF_NAMES,
 )
 _ADAPTATION_KEYS = (
-    "title", "summary", "setting", "premise", "world_setting", "power_system",
-    "protagonist", "main_conflict", "opening_hook", "target_audience", "tone",
-    "power_ranks", "characters", "slot", "name", "identity", "lie", "want", "need",
-    "relation", "chapter_goals", "index", "goal",
+    "title",
+    "summary",
+    "setting",
+    "premise",
+    "world_setting",
+    "power_system",
+    "protagonist",
+    "main_conflict",
+    "opening_hook",
+    "target_audience",
+    "tone",
+    "power_ranks",
+    "characters",
+    "slot",
+    "name",
+    "identity",
+    "lie",
+    "want",
+    "need",
+    "relation",
+    "chapter_goals",
+    "index",
+    "goal",
 )
 _L3_TOKENS = (
-    "type", "name", "statement", "evidence",
-    "world_rule", "new_entity", "foreshadowing", "constraint",
+    "type",
+    "name",
+    "statement",
+    "evidence",
+    "world_rule",
+    "new_entity",
+    "foreshadowing",
+    "constraint",
 )
 
 PROTECTED_TOKENS: dict[str, list[str]] = {
@@ -203,30 +338,66 @@ PROTECTED_TOKENS: dict[str, list[str]] = {
     "craft.candidate_judge._JUDGE_SYSTEM": ['"winner"', '"scores"', '"reason"'],
     "craft.candidate_judge._ENGLISH_JUDGE_SYSTEM": ['"winner"', '"scores"', '"reason"'],
     "craft.candidate_judge._SCORE_SYSTEM": [
-        '"score"', '"dimensions"', '"hook"', '"pacing"', '"character"', '"prose"', '"reason"',
+        '"score"',
+        '"dimensions"',
+        '"hook"',
+        '"pacing"',
+        '"character"',
+        '"prose"',
+        '"reason"',
     ],
     "craft.candidate_judge._SCORE_SYSTEM_EN": [
-        '"score"', '"dimensions"', '"hook"', '"pacing"', '"character"', '"prose"', '"reason"',
+        '"score"',
+        '"dimensions"',
+        '"hook"',
+        '"pacing"',
+        '"character"',
+        '"prose"',
+        '"reason"',
     ],
     # 伏笔结算：_parse_settle_json + settle_foreshadow 读取的键与 action 枚举（整条模板）
     "craft.foreshadow_settle._SETTLE_SYSTEM": [
-        '"settlements"', '"new_hooks"', '"id"', '"action"', '"evidence"', '"label"',
-        '"description"', '"entity"', '"action":"mention|advance|payoff"',
+        '"settlements"',
+        '"new_hooks"',
+        '"id"',
+        '"action"',
+        '"evidence"',
+        '"label"',
+        '"description"',
+        '"entity"',
+        '"action":"mention|advance|payoff"',
     ],
     "craft.foreshadow_settle._SETTLE_SYSTEM_EN": [
-        '"settlements"', '"new_hooks"', '"id"', '"action"', '"evidence"', '"label"',
-        '"description"', '"entity"', '"action":"mention|advance|payoff"',
+        '"settlements"',
+        '"new_hooks"',
+        '"id"',
+        '"action"',
+        '"evidence"',
+        '"label"',
+        '"description"',
+        '"entity"',
+        '"action":"mention|advance|payoff"',
     ],
     # 锚点补丁：parse_patches 只收含 find 的对象
     "craft.patch_revise._PATCH_SYSTEM": ['"find"', '"replace"'],
     "craft.patch_revise._PATCH_SYSTEM_EN": ['"find"', '"replace"'],
     # 卷 KR 结算：_parse_kr_verdict
     "craft.volume_kr._KR_SYSTEM": [
-        '"results"', '"id"', '"status"', '"evidence"', "met", "partial", "missed",
+        '"results"',
+        '"id"',
+        '"status"',
+        '"evidence"',
+        "met",
+        "partial",
+        "missed",
     ],
     # 去重仲裁：严格 json.loads + action 枚举
     "dedup.dedup_engine.DeduplicationEngine._ARBITER_SYSTEM": [
-        '"action"', '"reason"', "store", "merge", "conflict",
+        '"action"',
+        '"reason"',
+        "store",
+        "merge",
+        "conflict",
     ],
     "memory.l2_aggregate._L2_SCENE_SYSTEM": [],
     "memory.l2_aggregate._L2_SCENE_SYSTEM_EN": [],
@@ -241,16 +412,28 @@ PROTECTED_TOKENS: dict[str, list[str]] = {
     "planning.generation._VOLUME_SYSTEM": list(_VOLUME_KEYS),
     "planning.generation._VOLUME_SYSTEM_EN": list(_VOLUME_KEYS),
     "planning.generation._ROUTE_SYSTEM": [
-        "route_title", "route_summary", "chapters", *_CONTRACT_KEYS, "seq", *_BEAT_KEYS,
+        "route_title",
+        "route_summary",
+        "chapters",
+        *_CONTRACT_KEYS,
+        "seq",
+        *_BEAT_KEYS,
     ],
     "planning.generation._ROUTE_SYSTEM_EN": [
-        "route_title", "route_summary", "chapters", "polarity", "turning_point",
-        "promise_actions", "witnesses", "hook",
+        "route_title",
+        "route_summary",
+        "chapters",
+        "polarity",
+        "turning_point",
+        "promise_actions",
+        "witnesses",
+        "hook",
     ],
     # 多章连写：_ZH_MARK / _EN_MARK 章节标记
     "skills.chapter_batch_draft_skill._SYSTEM": ["【第N章·开始】", "【第N章·结束】"],
     "skills.chapter_batch_draft_skill._SYSTEM_EN": [
-        "=== CHAPTER N START ===", "=== CHAPTER N END ===",
+        "=== CHAPTER N START ===",
+        "=== CHAPTER N END ===",
     ],
     # 单章起草：_parse_output 的 ```draft 块
     "skills.chapter_draft_skill._SYSTEM": ["```draft"],
@@ -301,17 +484,17 @@ EDITABLE_PIDS: tuple[str, ...] = (
 )
 
 # 评估性质、永不进入可编辑面的站点（Goodhart 防线；EDITABLE_PIDS 与之不相交）
-EVALUATOR_PIDS: frozenset[str] = frozenset({
-    "craft.candidate_judge._JUDGE_SYSTEM",
-    "craft.candidate_judge._ENGLISH_JUDGE_SYSTEM",
-    "craft.candidate_judge._SCORE_SYSTEM",
-    "craft.candidate_judge._SCORE_SYSTEM_EN",
-    "dedup.dedup_engine.DeduplicationEngine._ARBITER_SYSTEM",
-})
-
-_CJK_RE = re.compile(
-    r"[　-〿㐀-䶿一-鿿豈-﫿＀-￯]+"
+EVALUATOR_PIDS: frozenset[str] = frozenset(
+    {
+        "craft.candidate_judge._JUDGE_SYSTEM",
+        "craft.candidate_judge._ENGLISH_JUDGE_SYSTEM",
+        "craft.candidate_judge._SCORE_SYSTEM",
+        "craft.candidate_judge._SCORE_SYSTEM_EN",
+        "dedup.dedup_engine.DeduplicationEngine._ARBITER_SYSTEM",
+    }
 )
+
+_CJK_RE = re.compile(r"[　-〿㐀-䶿一-鿿豈-﫿＀-￯]+")
 
 # 首次读取（或首次覆盖前）的活值缓存：base_value / reset_overrides 用
 _BASE_VALUES: dict[str, str] = {}
@@ -322,13 +505,13 @@ def prompt_file(pid: str) -> str:
     return f"{PROMPTS_SUBDIR}/{pid}.md"
 
 
-def pid_of_file(rel: str) -> Optional[str]:
+def pid_of_file(rel: str) -> str | None:
     """prompts/<pid>.md → pid；不是该形状返回 None（不校验 pid 是否已知）。"""
     rel = str(rel).replace("\\", "/")
     prefix = f"{PROMPTS_SUBDIR}/"
     if not rel.startswith(prefix) or not rel.endswith(".md"):
         return None
-    pid = rel[len(prefix):-3]
+    pid = rel[len(prefix) : -3]
     return pid if pid and "/" not in pid else None
 
 
@@ -423,19 +606,19 @@ def reset_overrides() -> None:
             setattr(owner, name, value)
 
 
-def live_values(pids: Optional[Iterable[str]] = None) -> dict[str, str]:
+def live_values(pids: Iterable[str] | None = None) -> dict[str, str]:
     """pid → 当前活值（默认全部站点）。"""
     return {pid: resolve(pid) for pid in (pids if pids is not None else PROMPT_SITES)}
 
 
-def export_base(dest_dir: Path | str, pids: Optional[Iterable[str]] = None) -> list[Path]:
+def export_base(dest_dir: Path | str, pids: Iterable[str] | None = None) -> list[Path]:
     """把 pids（默认 EDITABLE_PIDS）的默认值逐字节写成 dest_dir/prompts/<pid>.md。
 
     内容已一致的文件不重写；改写走临时文件 + os.replace，并发读者看不到半截文件。
     """
     dest = Path(dest_dir)
     out: list[Path] = []
-    for pid in (pids if pids is not None else EDITABLE_PIDS):
+    for pid in pids if pids is not None else EDITABLE_PIDS:
         path = dest / prompt_file(pid)
         path.parent.mkdir(parents=True, exist_ok=True)
         data = base_value(pid).encode("utf-8")
@@ -485,7 +668,7 @@ class SiteMatcher:
     以构造时的活值为准：runner 在 apply_overrides 之后构造。多个常量都是前缀时取最长者。
     """
 
-    def __init__(self, values: Optional[dict[str, str]] = None) -> None:
+    def __init__(self, values: dict[str, str] | None = None) -> None:
         values = values if values is not None else live_values()
         self._items = sorted(
             ((pid, v.rstrip()) for pid, v in values.items() if v.strip()),
@@ -493,7 +676,7 @@ class SiteMatcher:
         )
         self.values = dict(values)
 
-    def match(self, system: Optional[str]) -> Optional[str]:
+    def match(self, system: str | None) -> str | None:
         text = system or ""
         for pid, base in self._items:
             if text.startswith(base):
@@ -523,7 +706,7 @@ def scan_prompt_sites(root: Path | str = NOVELFORGE_DIR) -> list[tuple[str, str]
                     continue
                 if isinstance(node, ast.Assign):
                     names = [t.id for t in node.targets if isinstance(t, ast.Name)]
-                    value = node.value
+                    value: ast.expr | None = node.value
                 elif isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name):
                     names, value = [node.target.id], node.value
                 else:

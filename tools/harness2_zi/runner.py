@@ -14,6 +14,7 @@
 模块顶层只用标准库：adapter 会 import 本模块的渲染函数，不能因此提前 import novelforge
 （deps.py 在 import 时固定 NOVELFORGE_DATA）。
 """
+
 from __future__ import annotations
 
 import argparse
@@ -27,7 +28,7 @@ import time
 import traceback
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 ENV_FILE = REPO_ROOT / ".env"
@@ -38,7 +39,10 @@ EXIT_FATAL = 2
 # Harness² 拒收含评分器结论标记的证据（core/context.py GRADER_VERDICT_MARKERS）；
 # run_dir 里任何文本都不得出现这些子串，写盘前统一替换。
 FORBIDDEN_MARKERS: tuple[str, ...] = (
-    "test_pass_rate", "pass_rate", "passed_count", "deterministic_eval_",
+    "test_pass_rate",
+    "pass_rate",
+    "passed_count",
+    "deterministic_eval_",
 )
 _MARKER_SUBS = tuple((m, m.replace("_", "-")) for m in FORBIDDEN_MARKERS)
 _SECRET_NAME_RE = re.compile(r"(KEY|TOKEN|SECRET|PASSWORD)", re.I)
@@ -67,18 +71,21 @@ FAKE_MODELS = {
 
 # 检查类阶段（输出 JSON 数组、解析失败时 fail-open 当"无问题"）：runner 用 zi 自己的
 # extract_llm_json 复核每次回复，解析不出就记 check_unparseable
-CHECK_PIDS = frozenset({
-    "skills.continuity_check_skill._SOFT_SYSTEM",
-    "skills.continuity_check_skill._SOFT_SYSTEM_EN",
-    "skills.craft_check_skill._FLAT_SYSTEM",
-    "skills.craft_check_skill._FLAT_SYSTEM_EN",
-})
+CHECK_PIDS = frozenset(
+    {
+        "skills.continuity_check_skill._SOFT_SYSTEM",
+        "skills.continuity_check_skill._SOFT_SYSTEM_EN",
+        "skills.craft_check_skill._FLAT_SYSTEM",
+        "skills.craft_check_skill._FLAT_SYSTEM_EN",
+    }
+)
 
-_TRUNC_FMT = "…(+{n} chars — render truncation)"   # 与 Harness² substrate 渲染器同款
-_DEDUP_MIN_LINE = 40          # 证据去重：≥ 此长度且出现过的行折叠为"同上"
+_TRUNC_FMT = "…(+{n} chars — render truncation)"  # 与 Harness² substrate 渲染器同款
+_DEDUP_MIN_LINE = 40  # 证据去重：≥ 此长度且出现过的行折叠为"同上"
 
 
 # ── 小工具 ────────────────────────────────────────────────────────────────────
+
 
 def _now() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
@@ -87,11 +94,12 @@ def _now() -> str:
 def _secret_values() -> list[str]:
     return sorted(
         {v for k, v in os.environ.items() if _SECRET_NAME_RE.search(k) and len(v or "") >= 8},
-        key=len, reverse=True,
+        key=len,
+        reverse=True,
     )
 
 
-def scrub(text: str, secrets: Optional[list[str]] = None) -> str:
+def scrub(text: str, secrets: list[str] | None = None) -> str:
     """去掉评分器结论标记与密钥值（写入 run_dir 的一切文本都过这一道）。"""
     out = str(text)
     for value in secrets if secrets is not None else _secret_values():
@@ -129,7 +137,7 @@ def load_dotenv(path: Path = ENV_FILE) -> None:
         if not line or line.startswith("#") or "=" not in line:
             continue
         if line.startswith("export "):
-            line = line[len("export "):].lstrip()
+            line = line[len("export ") :].lstrip()
         key, _, value = line.partition("=")
         key, value = key.strip(), value.strip()
         if not key or not all(c.isalnum() or c == "_" for c in key):
@@ -143,15 +151,32 @@ def load_dotenv(path: Path = ENV_FILE) -> None:
 
 # ── 任务 ──────────────────────────────────────────────────────────────────────
 
-_TASK_KEYS = ("task_id", "domain", "title", "writing", "target_length", "setting",
-              "entities", "facts", "contracts")
+_TASK_KEYS = (
+    "task_id",
+    "domain",
+    "title",
+    "writing",
+    "target_length",
+    "setting",
+    "entities",
+    "facts",
+    "contracts",
+)
 # schema.sql entities.entity_type 的 CHECK 约束
 _ENTITY_TYPES = frozenset({"character", "location", "item", "faction", "concept"})
 # 种子 canon 走 /seed 同一路径能直接落库的事实类型（event 需 story_time_start，
 # power_system 需已注册境界，都不适合做种子）
-_SEED_FACT_TYPES = frozenset({
-    "character_trait", "relationship", "item", "knowledge", "world_rule", "location", "style",
-})
+_SEED_FACT_TYPES = frozenset(
+    {
+        "character_trait",
+        "relationship",
+        "item",
+        "knowledge",
+        "world_rule",
+        "location",
+        "style",
+    }
+)
 
 
 def load_task(path: Path | str) -> dict:
@@ -171,18 +196,25 @@ def load_task(path: Path | str) -> dict:
     if (unit == "words") != (task["domain"] == "en"):
         raise ValueError(f"task {path}: zh counts chars, en counts words")
     names = {e.get("name") for e in task["entities"]}
-    problems = [f"entity {e.get('name')!r} type {e.get('type')!r}"
-                for e in task["entities"] if e.get("type", "character") not in _ENTITY_TYPES]
-    problems += [f"fact_type {f.get('fact_type')!r}" for f in task["facts"]
-                 if f.get("fact_type") not in _SEED_FACT_TYPES]
+    problems = [
+        f"entity {e.get('name')!r} type {e.get('type')!r}"
+        for e in task["entities"]
+        if e.get("type", "character") not in _ENTITY_TYPES
+    ]
+    problems += [
+        f"fact_type {f.get('fact_type')!r}"
+        for f in task["facts"]
+        if f.get("fact_type") not in _SEED_FACT_TYPES
+    ]
     for c in task["contracts"]:
         beats = c.get("beats") or []
         if not beats or beats[-1].get("beat_type") != "hook":
             problems.append(f"chapter {c.get('chapter')} must end with a hook beat")
         refs = list(c.get("must_include_entities") or [])
         refs += [w for b in beats for w in (b.get("witnesses") or [])]
-        problems += [f"chapter {c.get('chapter')} names unknown entity {n!r}"
-                     for n in refs if n not in names]
+        problems += [
+            f"chapter {c.get('chapter')} names unknown entity {n!r}" for n in refs if n not in names
+        ]
     if problems:
         raise ValueError(f"task {path}: " + "; ".join(problems))
     return task
@@ -194,6 +226,7 @@ def _characters(task: dict) -> list[str]:
 
 
 # ── 事件记录 ──────────────────────────────────────────────────────────────────
+
 
 class Recorder:
     """按时间序收集事件，增量写 events.jsonl（崩溃也留得下证据）。"""
@@ -207,7 +240,7 @@ class Recorder:
         self._suffixes: dict[str, str] = {}
         self._seen_lines: set[str] = set()
         self.call_no = 0
-        self.chapter: Optional[int] = None
+        self.chapter: int | None = None
         self.counters: dict[str, Any] = {}
         self.reset_counters()
         path.write_text("", encoding="utf-8")
@@ -217,8 +250,14 @@ class Recorder:
         # provider_retries：单次 provider 调用失败（含随后重试成功的 429/503），仅供参考；
         # budget_trips：预算熔断次数（熔断后各阶段 fail-open）；
         # check_unparseable：检查类阶段输出解析不出 JSON 数组的次数（同样 fail-open）
-        self.counters = {"llm_calls": 0, "provider_errors": 0, "provider_retries": 0,
-                         "budget_trips": 0, "check_unparseable": 0, "sites": {}}
+        self.counters = {
+            "llm_calls": 0,
+            "provider_errors": 0,
+            "provider_retries": 0,
+            "budget_trips": 0,
+            "check_unparseable": 0,
+            "sites": {},
+        }
 
     def add(self, event: dict) -> dict:
         with self._lock:
@@ -248,7 +287,9 @@ class Recorder:
             else:
                 label = f"S{len(self._prefixes) + 1}"
                 self._prefixes[key] = label
-                parts.append(f"〔稳定前缀 {label}，{len(prefix)} 字，首次出现，之后只写编号〕\n{prefix}")
+                parts.append(
+                    f"〔稳定前缀 {label}，{len(prefix)} 字，首次出现，之后只写编号〕\n{prefix}"
+                )
                 self.remember(prefix)
         parts.append(self._dedup_lines(rest))
         return "".join(p for p in parts if p)
@@ -302,6 +343,7 @@ def _detail_jsonable(detail: Any) -> Any:
 
 
 # ── 轨迹渲染（adapter 复用）───────────────────────────────────────────────────
+
 
 def render_trajectory(events: list[dict], *, obs_trunc: int = 50_000) -> str:
     """events → Harness² 统一轨迹语法；obs_trunc 只截单条观测，事件一条不丢。"""
@@ -503,8 +545,11 @@ def fake_draft(task: dict, chapter: int) -> str:
         item = str(item).rstrip("。.")
         paragraphs.append(sep.join([item + ("." if lang == "en" else "。"), fill(2)]))
     for ent in contract.get("must_include_entities") or []:
-        line = (f"Everything about {ent} suddenly felt close and real."
-                if lang == "en" else f"关于{ent}的一切，在这一刻都变得具体起来。")
+        line = (
+            f"Everything about {ent} suddenly felt close and real."
+            if lang == "en"
+            else f"关于{ent}的一切，在这一刻都变得具体起来。"
+        )
         paragraphs.append(sep.join([line, fill(2)]))
     hook = str(contract.get("hook_text") or "").strip()
     while _units("\n\n".join(paragraphs) + hook, lang) < target:
@@ -517,11 +562,11 @@ def _draft_from_user(user: str, markers: tuple[str, ...]) -> str:
     for marker in markers:
         idx = user.rfind(marker)
         if idx >= 0:
-            return user[idx + len(marker):].strip()
+            return user[idx + len(marker) :].strip()
     return ""
 
 
-def fake_reply(pid: Optional[str], user: str, task: dict) -> str:
+def fake_reply(pid: str | None, user: str, task: dict) -> str:
     """站点 → 罐头输出。只依赖 system 来源与 user 内容，确定性。"""
     lang = task["domain"]
     a = _characters(task)[0]
@@ -539,16 +584,24 @@ def fake_reply(pid: Optional[str], user: str, task: dict) -> str:
         out = []
         for kind, sentence in flaws.items():
             if sentence in user:
-                out.append({
-                    "category": "2.1-memory_conflict" if lang == "en" else "2.1-记忆矛盾",
-                    "severity": "block",
-                    "issue": ("The character uses or recalls something the earlier text rules out."
-                              if lang == "en" else "人物使用或回忆了前文已排除的事物。"),
-                    "evidence": sentence,
-                    "fix": ("Remove the contradictory sentence." if lang == "en"
-                            else "删去这句矛盾的描写。"),
-                    "repair_scope": kind,
-                })
+                out.append(
+                    {
+                        "category": "2.1-memory_conflict" if lang == "en" else "2.1-记忆矛盾",
+                        "severity": "block",
+                        "issue": (
+                            "The character uses or recalls something the earlier text rules out."
+                            if lang == "en"
+                            else "人物使用或回忆了前文已排除的事物。"
+                        ),
+                        "evidence": sentence,
+                        "fix": (
+                            "Remove the contradictory sentence."
+                            if lang == "en"
+                            else "删去这句矛盾的描写。"
+                        ),
+                        "repair_scope": kind,
+                    }
+                )
         return json.dumps(out, ensure_ascii=False)
     if module == "craft.patch_revise":
         draft = _draft_from_user(user, ("草稿全文：\n", "Full draft:\n"))
@@ -560,23 +613,32 @@ def fake_reply(pid: Optional[str], user: str, task: dict) -> str:
             draft = draft.replace(sentence, "")
         return draft
     if module == "control_plane.orchestrator":
-        return (f"In this chapter, {a} faces the chapter's central pressure, makes a costly "
-                f"choice, and ends on an unresolved question." if lang == "en"
-                else f"本章中，{a}直面核心冲突，做出代价不小的选择，章末留下新的悬念。")
+        return (
+            f"In this chapter, {a} faces the chapter's central pressure, makes a costly "
+            f"choice, and ends on an unresolved question."
+            if lang == "en"
+            else f"本章中，{a}直面核心冲突，做出代价不小的选择，章末留下新的悬念。"
+        )
     if module == "craft.foreshadow_settle":
         return json.dumps({"settlements": [], "new_hooks": []})
     if attr in ("_JUDGE_SYSTEM", "_ENGLISH_JUDGE_SYSTEM"):
         return json.dumps({"winner": 0, "scores": [7.0], "reason": "ok"})
     if attr.startswith("_SCORE_SYSTEM"):
-        return json.dumps({"score": 7.0, "dimensions": {"hook": 7.0, "pacing": 7.0,
-                                                       "character": 7.0, "prose": 7.0},
-                           "reason": "ok"})
+        return json.dumps(
+            {
+                "score": 7.0,
+                "dimensions": {"hook": 7.0, "pacing": 7.0, "character": 7.0, "prose": 7.0},
+                "reason": "ok",
+            }
+        )
     if module == "dedup.dedup_engine":
         return json.dumps({"action": "store", "reason": "independent"})
     if module == "skills.planner_skill":
         beats = task["contracts"][0].get("beats") or []
-        return json.dumps([{k: b.get(k) for k in ("beat_type", "summary", "value_axis")}
-                           for b in beats], ensure_ascii=False)
+        return json.dumps(
+            [{k: b.get(k) for k in ("beat_type", "summary", "value_axis")} for b in beats],
+            ensure_ascii=False,
+        )
     if module == "memory.l2_aggregate":
         return "A short scene summary." if lang == "en" else "场景摘要。"
     return "[]"
@@ -584,8 +646,11 @@ def fake_reply(pid: Optional[str], user: str, task: dict) -> str:
 
 # ── 主流程 ────────────────────────────────────────────────────────────────────
 
-def _parse_args(argv: Optional[list[str]]) -> argparse.Namespace:
-    p = argparse.ArgumentParser(prog="tools.harness2_zi.runner", description=__doc__.splitlines()[0])
+
+def _parse_args(argv: list[str] | None) -> argparse.Namespace:
+    p = argparse.ArgumentParser(
+        prog="tools.harness2_zi.runner", description=__doc__.splitlines()[0]
+    )
     p.add_argument("--task", required=True, help="task JSON (tools/harness2_zi/tasks/*.json)")
     p.add_argument("--out", required=True, help="run directory (created)")
     p.add_argument("--harness-dir", default=None, help="harness tree with prompts/<pid>.md")
@@ -594,7 +659,7 @@ def _parse_args(argv: Optional[list[str]]) -> argparse.Namespace:
     return p.parse_args(argv)
 
 
-def main(argv: Optional[list[str]] = None) -> int:
+def main(argv: list[str] | None = None) -> int:
     args = _parse_args(argv)
     run_dir = Path(args.out).resolve()
     run_dir.mkdir(parents=True, exist_ok=True)
@@ -611,8 +676,12 @@ def main(argv: Optional[list[str]] = None) -> int:
 
     recorder = Recorder(run_dir / "events.jsonl")
     report: dict[str, Any] = {
-        "task_id": None, "domain": None, "mode": "fake" if args.fake else "live",
-        "status": "fatal", "started_at": _now(), "chapters": [],
+        "task_id": None,
+        "domain": None,
+        "mode": "fake" if args.fake else "live",
+        "status": "fatal",
+        "started_at": _now(),
+        "chapters": [],
     }
     try:
         task = load_task(args.task)
@@ -621,8 +690,13 @@ def main(argv: Optional[list[str]] = None) -> int:
         report["status"] = _run(task, run_dir, args, chapters, recorder, report)
         code = EXIT_OK
     except Exception as exc:
-        recorder.add({"t": "fatal", "error": f"{type(exc).__name__}: {exc}",
-                      "traceback": traceback.format_exc()[-3000:]})
+        recorder.add(
+            {
+                "t": "fatal",
+                "error": f"{type(exc).__name__}: {exc}",
+                "traceback": traceback.format_exc()[-3000:],
+            }
+        )
         report["status"] = "fatal"
         report["error"] = scrub(f"{type(exc).__name__}: {exc}")
         code = EXIT_FATAL
@@ -641,8 +715,16 @@ def _write_text(path: Path, text: str) -> None:
 
 
 def _totals(chapters: list[dict]) -> dict:
-    keys = ("tokens", "usd", "wall_s", "llm_calls", "provider_error_count",
-            "provider_retry_count", "budget_trips", "check_unparseable")
+    keys = (
+        "tokens",
+        "usd",
+        "wall_s",
+        "llm_calls",
+        "provider_error_count",
+        "provider_retry_count",
+        "budget_trips",
+        "check_unparseable",
+    )
     out = {k: 0 for k in keys}
     for ch in chapters:
         for k in keys:
@@ -652,19 +734,27 @@ def _totals(chapters: list[dict]) -> dict:
     return out
 
 
-def _harness_fingerprint(harness_dir: Optional[Path]) -> str:
+def _harness_fingerprint(harness_dir: Path | None) -> str:
     from . import _h2  # noqa: F401  （把 vendored harness2 放上 sys.path；.env 不会留在环境里）
-    from harness2.core import runmark   # 只依赖标准库
+
+    # isort: split
+    from harness2.core import runmark  # 只依赖标准库
 
     return runmark.fingerprint(harness_dir)
 
 
-def _run(task: dict, run_dir: Path, args: argparse.Namespace, chapters: int,
-         recorder: Recorder, report: dict) -> str:
+def _run(
+    task: dict,
+    run_dir: Path,
+    args: argparse.Namespace,
+    chapters: int,
+    recorder: Recorder,
+    report: dict,
+) -> str:
     from . import sites
 
     harness_dir = Path(args.harness_dir).resolve() if args.harness_dir else None
-    sites.live_values()                       # 先缓存默认值，再覆盖
+    sites.live_values()  # 先缓存默认值，再覆盖
     # Goodhart 防线：评委 / 评分 / 去重仲裁 prompt 永远是基线值
     frozen = sorted(set(sites.read_overrides(harness_dir)) & sites.EVALUATOR_PIDS)
     if frozen:
@@ -679,24 +769,32 @@ def _run(task: dict, run_dir: Path, args: argparse.Namespace, chapters: int,
         "changed_pids": changed,
     }
     report["probe"] = dict(PROBE)
-    recorder.add({
-        "t": "run_start", "task_id": task["task_id"], "domain": task["domain"],
-        "mode": report["mode"], "harness_fingerprint": fingerprint,
-        "changed_files": [sites.prompt_file(p) for p in changed], "probe": PROBE,
-    })
+    recorder.add(
+        {
+            "t": "run_start",
+            "task_id": task["task_id"],
+            "domain": task["domain"],
+            "mode": report["mode"],
+            "harness_fingerprint": fingerprint,
+            "changed_files": [sites.prompt_file(p) for p in changed],
+            "probe": PROBE,
+        }
+    )
     matcher = sites.SiteMatcher()
     conn, db_path, project_id = build_project(task, run_dir)
     try:
         cfg = _probe_config(task, project_id, db_path, conn, fake=args.fake)
         report["models"] = {
             "provider": cfg.provider.provider,
-            "fast": cfg.provider.fast_model, "mid": cfg.provider.mid_model,
+            "fast": cfg.provider.fast_model,
+            "mid": cfg.provider.mid_model,
             "strong": cfg.provider.strong_model,
         }
         status = "complete"
         for chapter in range(1, chapters + 1):
-            summary = _run_chapter(task, chapter, conn, cfg, matcher, recorder, run_dir,
-                                   fake=args.fake)
+            summary = _run_chapter(
+                task, chapter, conn, cfg, matcher, recorder, run_dir, fake=args.fake
+            )
             report["chapters"].append(summary)
             if not summary["ok"]:
                 status = "chapter_failed"
@@ -731,8 +829,12 @@ def build_project(task: dict, run_dir: Path):
             conn.execute(
                 "INSERT INTO entities(id, canonical_name, entity_type, detail_json)"
                 " VALUES(?,?,?,?)",
-                (eid, ent["name"], ent.get("type", "character"),
-                 json.dumps(ent.get("detail") or {}, ensure_ascii=False)),
+                (
+                    eid,
+                    ent["name"],
+                    ent.get("type", "character"),
+                    json.dumps(ent.get("detail") or {}, ensure_ascii=False),
+                ),
             )
             for alias in ent.get("aliases") or []:
                 conn.execute(
@@ -756,33 +858,52 @@ def build_project(task: dict, run_dir: Path):
             conn.execute(
                 "INSERT INTO fact_candidates(candidate_id, op, entity_id, fact_type,"
                 " proposal_json, status, risk_tier, source_chapter) VALUES(?,?,?,?,?,?,?,?)",
-                (cid, prop["op"], None, prop["fact_type"],
-                 json.dumps(prop, ensure_ascii=False), "proposed", risk,
-                 prop["valid_from_chapter"]),
+                (
+                    cid,
+                    prop["op"],
+                    None,
+                    prop["fact_type"],
+                    json.dumps(prop, ensure_ascii=False),
+                    "proposed",
+                    risk,
+                    prop["valid_from_chapter"],
+                ),
             )
             conn.commit()
             row = conn.execute(
                 "SELECT * FROM fact_candidates WHERE candidate_id=?", (cid,)
             ).fetchone()
             cand = FactCandidate(
-                candidate_id=row["candidate_id"], entity_id=row["entity_id"],
-                fact_type=row["fact_type"], proposal_json=row["proposal_json"],
-                status=row["status"], risk_tier=row["risk_tier"],
+                candidate_id=row["candidate_id"],
+                entity_id=row["entity_id"],
+                fact_type=row["fact_type"],
+                proposal_json=row["proposal_json"],
+                status=row["status"],
+                risk_tier=row["risk_tier"],
                 source_chapter=row["source_chapter"] or 0,
-                target_fact_id=row["target_fact_id"], evidence_refs=row["evidence_refs"],
+                target_fact_id=row["target_fact_id"],
+                evidence_refs=row["evidence_refs"],
             )
             commit_canon(cand, conn, policy_mode="human_gate", actor="seed")
         conn.commit()
         window = GeneratedPlanWindow(
-            project_id=project_id, start_chapter=1, horizon=len(task["contracts"]),
+            project_id=project_id,
+            start_chapter=1,
+            horizon=len(task["contracts"]),
             source="harness2_zi",
-            options=[DecisionOptionDraft(
-                title="locked contracts", summary="task fixture",
-                payload={"chapters": task["contracts"]},
-            )],
+            options=[
+                DecisionOptionDraft(
+                    title="locked contracts",
+                    summary="task fixture",
+                    payload={"chapters": task["contracts"]},
+                )
+            ],
         )
         applied = PlanningService(db_path=str(db_path)).apply_window(
-            conn, window=window, decision_id=None, lock=True,
+            conn,
+            window=window,
+            decision_id=None,
+            lock=True,
             replace_policy="preserve_locked",
         )
         want = [int(c["chapter"]) for c in task["contracts"]]
@@ -808,8 +929,10 @@ def _probe_config(task: dict, project_id: str, db_path: Path, conn, *, fake: boo
         cfg.provider.mid_model = FAKE_MODELS["mid"]
         cfg.provider.strong_model = FAKE_MODELS["strong"]
     elif cfg.provider.provider == "fake":
-        raise RuntimeError("live run resolved provider 'fake' (NOVELFORGE_PROVIDER=fake?); "
-                           "use --fake for zero-cost runs")
+        raise RuntimeError(
+            "live run resolved provider 'fake' (NOVELFORGE_PROVIDER=fake?); "
+            "use --fake for zero-cost runs"
+        )
     elif not cfg.provider.api_key:
         raise RuntimeError(
             f"no credentials for provider {cfg.provider.provider!r}; expected them in {ENV_FILE}"
@@ -841,37 +964,65 @@ def _probe_config(task: dict, project_id: str, db_path: Path, conn, *, fake: boo
     return cfg
 
 
-class _RecordingRegistry:
-    """包一层 SkillRegistry：记录每次 skill 调用的 DoD 与 findings。"""
+def _make_recording_registry(inner, recorder: Recorder):
+    from novelforge.control_plane.skill_registry import SkillRegistry
 
-    def __init__(self, inner, recorder: Recorder) -> None:
-        self._inner = inner
-        self._rec = recorder
-        self.log: list[dict] = []
+    class _RecordingRegistry(SkillRegistry):
+        """包一层 SkillRegistry：记录每次 skill 调用的 DoD 与 findings。"""
 
-    def __getattr__(self, name):
-        return getattr(self._inner, name)
+        def __init__(self) -> None:
+            super().__init__()
+            self._inner = inner
+            self._rec = recorder
+            self.log: list[dict] = []
 
-    def invoke(self, name: str, ctx):
-        try:
-            result = self._inner.invoke(name, ctx)
-        except Exception as exc:
-            self._rec.add({"t": "skill", "skill": name, "ok": False, "dod": [],
-                           "error": f"{type(exc).__name__}: {exc}"})
-            raise
-        dod = [{"name": d.name, "ok": bool(d.passed), "detail": d.detail}
-               for d in result.dod_outcomes]
-        findings = None
-        if name == "continuity_check":
-            findings = list(ctx.workspace.get("continuity_issues") or [])
-        elif name == "craft_check":
-            findings = list(ctx.workspace.get("craft_issues") or [])
-        entry = {"skill": name, "ok": bool(result.ok), "dod": dod,
-                 "error": result.error}
-        self.log.append(entry)
-        self._rec.add({"t": "skill", **entry,
-                       "findings": _detail_jsonable(findings) if findings else None})
-        return result
+        def register(self, skill) -> None:
+            self._inner.register(skill)
+
+        def get(self, name: str):
+            return self._inner.get(name)
+
+        def names(self) -> list[str]:
+            return self._inner.names()
+
+        def __getattr__(self, name: str):
+            return getattr(self._inner, name)
+
+        def invoke(self, name: str, ctx):
+            try:
+                result = self._inner.invoke(name, ctx)
+            except Exception as exc:
+                self._rec.add(
+                    {
+                        "t": "skill",
+                        "skill": name,
+                        "ok": False,
+                        "dod": [],
+                        "error": f"{type(exc).__name__}: {exc}",
+                    }
+                )
+                raise
+            dod = [
+                {"name": d.name, "ok": bool(d.passed), "detail": d.detail}
+                for d in result.dod_outcomes
+            ]
+            findings = None
+            if name == "continuity_check":
+                findings = list(ctx.workspace.get("continuity_issues") or [])
+            elif name == "craft_check":
+                findings = list(ctx.workspace.get("craft_issues") or [])
+            entry = {"skill": name, "ok": bool(result.ok), "dod": dod, "error": result.error}
+            self.log.append(entry)
+            self._rec.add(
+                {
+                    "t": "skill",
+                    **entry,
+                    "findings": _detail_jsonable(findings) if findings else None,
+                }
+            )
+            return result
+
+    return _RecordingRegistry()
 
 
 class _RecordingProvider:
@@ -897,8 +1048,14 @@ class _RecordingProvider:
         call = self._rec.next_call()
         if pid:
             base = self._matcher.base_of(pid)
-            file = sites.prompt_file(pid) if pid in sites.EDITABLE_PIDS else "(frozen: not on the editable surface)"
-            system_desc = f"{file}（{len(base)} 字）" + self._rec.describe_suffix(system[len(base):])
+            file = (
+                sites.prompt_file(pid)
+                if pid in sites.EDITABLE_PIDS
+                else "(frozen: not on the editable surface)"
+            )
+            system_desc = f"{file}（{len(base)} 字）" + self._rec.describe_suffix(
+                system[len(base) :]
+            )
         else:
             file = "-"
             system_desc = f"(no known prompt constant matched; head) {system[:300]}"
@@ -906,10 +1063,16 @@ class _RecordingProvider:
         hint = kw.get("cache_hint")
         prefix_chars = int(getattr(hint, "user_prefix_chars", 0) or 0)
         event: dict[str, Any] = {
-            "t": "llm", "call": call, "pid": pid, "file": file,
-            "tier": getattr(self._state, "tier", None), "model": kw.get("model"),
-            "max_tokens": kw.get("max_tokens"), "system_desc": system_desc,
-            "user_chars": len(user), "user": self._rec.abbreviate_user(user, prefix_chars),
+            "t": "llm",
+            "call": call,
+            "pid": pid,
+            "file": file,
+            "tier": getattr(self._state, "tier", None),
+            "model": kw.get("model"),
+            "max_tokens": kw.get("max_tokens"),
+            "system_desc": system_desc,
+            "user_chars": len(user),
+            "user": self._rec.abbreviate_user(user, prefix_chars),
         }
         counters = self._rec.counters
         counters["llm_calls"] += 1
@@ -921,13 +1084,15 @@ class _RecordingProvider:
             # 这里在 gateway 的重试循环之内：一次 429/503 之后重试成功并不算失败，
             # 真正的失败由 _wrap_gateway 在 gw.generate 外层计数
             counters["provider_retries"] += 1
-            event.update(error=f"{type(exc).__name__}: {exc}",
-                         latency_s=round(time.monotonic() - t0, 3))
+            event.update(
+                error=f"{type(exc).__name__}: {exc}", latency_s=round(time.monotonic() - t0, 3)
+            )
             self._rec.add(event)
             raise
         usage = resp.usage
         event.update(
-            output=resp.text, stop=resp.stop_reason,
+            output=resp.text,
+            stop=resp.stop_reason,
             usage={"input": usage.input, "output": usage.output, "cache_read": usage.cache_read},
             latency_s=round(time.monotonic() - t0, 3),
         )
@@ -954,15 +1119,35 @@ def _make_fake_provider(task: dict, matcher):
     class StageFakeProvider(FakeProvider):
         """FakeProvider + 按 system 来源站点出罐头输出（基类 factory 拿不到 system）。"""
 
-        def generate(self, messages, *, model, max_tokens=4096, system=None, tools=None,
-                     temperature=1.0, cache_hint=None):
+        def generate(
+            self,
+            messages,
+            *,
+            model,
+            max_tokens=4096,
+            system=None,
+            tools=None,
+            temperature=1.0,
+            cache_hint=None,
+        ):
             with self._lock:
-                self._calls.append(dict(messages=messages, model=model, system=system,
-                                        temperature=temperature, cache_hint=cache_hint))
+                self._calls.append(
+                    dict(
+                        messages=messages,
+                        model=model,
+                        system=system,
+                        temperature=temperature,
+                        cache_hint=cache_hint,
+                    )
+                )
             user = str(messages[-1].content) if messages else ""
             text = fake_reply(matcher.match(system), user, task)
-            usage = Usage(input=max(1, len(user) // 2), output=len(text) // 2 + 1,
-                          provider="fake", model=model)
+            usage = Usage(
+                input=max(1, len(user) // 2),
+                output=len(text) // 2 + 1,
+                provider="fake",
+                model=model,
+            )
             return Response(text=text, usage=usage)
 
     return StageFakeProvider()
@@ -987,58 +1172,72 @@ def _wrap_gateway(gw, recorder: Recorder, matcher, task: dict, *, fake: bool) ->
         except Exception as exc:
             # 逃出 gw.generate 的异常 = gateway 重试用尽（或不可重试）的 provider 失败
             recorder.counters["provider_errors"] += 1
-            recorder.add({"t": "gave_up", "tier": state.tier,
-                          "error": f"{type(exc).__name__}: {exc}"})
+            recorder.add(
+                {"t": "gave_up", "tier": state.tier, "error": f"{type(exc).__name__}: {exc}"}
+            )
             raise
         finally:
             state.tier = None
 
-    gw.generate = generate      # generate_validated 走 self.generate，同样被记录
+    gw.generate = generate  # generate_validated 走 self.generate，同样被记录
 
 
 def _classify(issues: list[dict]) -> dict[str, dict[str, int]]:
     out = {k: {"block": 0, "warn": 0} for k in ("continuity", "craft", "plan")}
     for issue in issues or []:
         src = str(issue.get("source") or "")
-        bucket = ("continuity" if src in ("validator", "llm_soft")
-                  else "plan" if src.startswith("plan") else "craft")
+        bucket = (
+            "continuity"
+            if src in ("validator", "llm_soft")
+            else "plan"
+            if src.startswith("plan")
+            else "craft"
+        )
         sev = "block" if issue.get("severity") == "block" else "warn"
         out[bucket][sev] += 1
     return out
 
 
-def _run_chapter(task: dict, chapter: int, conn, cfg, matcher, recorder: Recorder,
-                 run_dir: Path, *, fake: bool) -> dict:
+def _run_chapter(
+    task: dict, chapter: int, conn, cfg, matcher, recorder: Recorder, run_dir: Path, *, fake: bool
+) -> dict:
     from novelforge.app.chapter_suggest import assemble_chapter_goal
     from novelforge.control_plane.llm.runtime import build_configured_gateway
     from novelforge.control_plane.orchestrator import Orchestrator
     from novelforge.control_plane.skill_registry import SkillRegistry
     from novelforge.skills import register_default_skills
     from novelforge.text_metrics import (
-        count_characters, count_content_units, count_words, language_matches,
+        count_characters,
+        count_content_units,
+        count_words,
+        language_matches,
     )
     from novelforge.writing_profiles import get_project_writing_profile
 
     recorder.chapter = chapter
     recorder.reset_counters()
-    gw = build_configured_gateway(cfg)            # 每章新账本（cfg.budget 的单章上限）
+    gw = build_configured_gateway(cfg)  # 每章新账本（cfg.budget 的单章上限）
     _wrap_gateway(gw, recorder, matcher, task, fake=fake)
     inner_reg = SkillRegistry()
     register_default_skills(inner_reg)
-    registry = _RecordingRegistry(inner_reg, recorder)
+    registry = _make_recording_registry(inner_reg, recorder)
     orch = Orchestrator(gw, registry, cfg)
 
     goal, sources = assemble_chapter_goal(conn, chapter)
     recorder.add({"t": "chapter_start", "goal": goal, "goal_sources": sources})
 
     def on_stage(stage, status, detail):
-        recorder.add({"t": "stage", "stage": stage, "status": status,
-                      "detail": _detail_jsonable(detail)})
+        recorder.add(
+            {"t": "stage", "stage": stage, "status": status, "detail": _detail_jsonable(detail)}
+        )
 
     t0 = time.monotonic()
     outcome = orch.generate_chapter(
-        chapter, conn, chapter_goal=goal,
-        interaction_mode=PROBE["interaction_mode"], progress_cb=on_stage,
+        chapter,
+        conn,
+        chapter_goal=goal,
+        interaction_mode=PROBE["interaction_mode"],
+        progress_cb=on_stage,
     )
     wall = round(time.monotonic() - t0, 3)
 
@@ -1067,8 +1266,11 @@ def _run_chapter(task: dict, chapter: int, conn, cfg, matcher, recorder: Recorde
         "error": outcome.error,
         "length": {
             # value 按 zi 的计数口径（zh 字符 / en 词）；chars、words 两种都给
-            "unit": unit, "value": value, "target": target,
-            "chars": count_characters(text), "words": count_words(text),
+            "unit": unit,
+            "value": value,
+            "target": target,
+            "chars": count_characters(text),
+            "words": count_words(text),
             "target_range": (profile.get("quality_rules") or {}).get("chapter_word_range"),
             "ratio": round(value / target, 3) if target else None,
         },

@@ -17,12 +17,12 @@ Use **uv** as the only Python package manager for this repository.
 uv sync --all-groups
 
 # Lint, format-check, and type-check backend Python code
-uv run ruff check novelforge tests
-uv run ruff format --check novelforge tests
-uv run mypy novelforge
+uv run ruff check novelforge tests tools/harness2_zi
+uv run ruff format --check novelforge tests tools/harness2_zi
+uv run mypy novelforge tools/harness2_zi
 
 # Auto-format backend Python code
-uv run ruff format novelforge tests
+uv run ruff format novelforge tests tools/harness2_zi
 
 # Run the backend test suite
 uv run pytest -q
