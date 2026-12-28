@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { JSX } from 'react';
-import { api } from '../../api/client';
-import type { BibleRenderResponse, SearchFactsResponse, WorldStateSnapshot } from '../../api/types';
+import { ApiError, api } from '../../api/client';
+import type { BibleRenderResponse, FactHit, SearchFactsResponse, WorldStateSnapshot } from '../../api/types';
+import AccessibleModal from '../../components/ui/AccessibleModal';
 import WorkspaceErrorState from '../../components/workspace/WorkspaceErrorState';
 import { resolveWorkspaceViewState } from '../../components/workspace/workspaceLoadState';
 import { useWorkspaceOutlet } from '../../components/workspace/WorkspaceShell';
@@ -16,6 +17,13 @@ import {
 
 function message(error: unknown, fallback: string): string {
   return userFacingError(error, fallback);
+}
+
+export function localizeRevertError(error: unknown): string {
+  if (error instanceof ApiError && error.status === 404) {
+    return '这条设定目前只有一个版本，没有更早的修订可供回退。';
+  }
+  return userFacingError(error, '回退设定失败，请稍后重试。');
 }
 
 function stateFieldLabel(key: string): string {
@@ -70,16 +78,147 @@ export function localizedBibleContent(content: string | null | undefined, fallba
     .replace(/^#\s*Story Bible\s*$/gim, `# 已确认设定总览（截至第 ${fallbackChapter} 章）`);
 }
 
+export interface FactRevertDialogContentProps {
+  hit: FactHit;
+  reason: string;
+  submitting: boolean;
+  error: string | null;
+  reasonInputRef?: React.RefObject<HTMLTextAreaElement | null>;
+  onReasonChange: (value: string) => void;
+  onCancel: () => void;
+  onConfirm: () => void;
+}
+
+export function FactRevertDialogContent({
+  hit,
+  reason,
+  submitting,
+  error,
+  reasonInputRef,
+  onReasonChange,
+  onCancel,
+  onConfirm,
+}: FactRevertDialogContentProps): JSX.Element {
+  const canConfirm = reason.trim().length > 0 && !submitting;
+
+  return (
+    <>
+      <button
+        type="button"
+        className="archive-modal-close"
+        aria-label="关闭弹窗"
+        disabled={submitting}
+        onClick={onCancel}
+      >
+        ×
+      </button>
+      <span className="archive-modal-kicker">已确认设定 · 撤销回退</span>
+      <h2 id="fact-revert-dialog-title">回退这条设定到上一版本？</h2>
+      <p id="fact-revert-dialog-desc">
+        系统会以追加记录的方式恢复到上一版本，不会删除历史修订。
+      </p>
+      <div className="world-revert-preview">
+        <span>第 {hit.chapter} 章</span>
+        <p>{hit.snippet}</p>
+      </div>
+      <label className="world-revert-field">
+        <span>回退原因（必填）</span>
+        <textarea
+          ref={reasonInputRef}
+          rows={3}
+          value={reason}
+          disabled={submitting}
+          placeholder="例如：本章误判了人物境界，需恢复到上一版本"
+          onChange={(event) => onReasonChange(event.target.value)}
+        />
+      </label>
+      {error && (
+        <div className="workspace-banner archive-modal-error" role="alert">
+          {error}
+        </div>
+      )}
+      <div className="archive-modal-actions">
+        <button
+          type="button"
+          className="archive-modal-cancel"
+          disabled={submitting}
+          onClick={onCancel}
+        >
+          取消
+        </button>
+        <button
+          type="button"
+          className="archive-modal-confirm"
+          disabled={!canConfirm}
+          onClick={onConfirm}
+        >
+          {submitting ? '回退中…' : '确认回退'}
+        </button>
+      </div>
+    </>
+  );
+}
+
+export interface FactRevertDialogProps {
+  hit: FactHit | null;
+  reason: string;
+  submitting: boolean;
+  error: string | null;
+  onReasonChange: (value: string) => void;
+  onClose: () => void;
+  onConfirm: () => void;
+}
+
+export function FactRevertDialog({
+  hit,
+  reason,
+  submitting,
+  error,
+  onReasonChange,
+  onClose,
+  onConfirm,
+}: FactRevertDialogProps): JSX.Element | null {
+  const reasonInputRef = useRef<HTMLTextAreaElement | null>(null);
+  if (!hit) return null;
+
+  return (
+    <AccessibleModal
+      open
+      onClose={onClose}
+      dismissible={!submitting}
+      overlayClassName="archive-modal-backdrop"
+      contentClassName="archive-modal-dialog world-revert-dialog"
+      initialFocusRef={reasonInputRef}
+      ariaLabelledBy="fact-revert-dialog-title"
+      ariaDescribedBy="fact-revert-dialog-desc"
+    >
+      <FactRevertDialogContent
+        hit={hit}
+        reason={reason}
+        submitting={submitting}
+        error={error}
+        reasonInputRef={reasonInputRef}
+        onReasonChange={onReasonChange}
+        onCancel={onClose}
+        onConfirm={onConfirm}
+      />
+    </AccessibleModal>
+  );
+}
+
 export interface WorldWorkspaceBodyProps {
   asOf: number;
   loading: boolean;
   hasLoaded: boolean;
   loadError: string | null;
   actionError: string | null;
+  notice?: string | null;
   bible: BibleRenderResponse | null;
   state: WorldStateSnapshot | null;
   search: SearchFactsResponse | null;
   onRetry: () => void;
+  onDismissNotice?: () => void;
+  onRequestRevert?: (hit: FactHit) => void;
 }
 
 export function WorldWorkspaceBody({
@@ -88,10 +227,13 @@ export function WorldWorkspaceBody({
   hasLoaded,
   loadError,
   actionError,
+  notice = null,
   bible,
   state,
   search,
   onRetry,
+  onDismissNotice,
+  onRequestRevert,
 }: WorldWorkspaceBodyProps): JSX.Element {
   const viewState = resolveWorkspaceViewState({ loading, hasLoaded, loadError });
   const inlineError = actionError ?? (hasLoaded ? loadError : null);
@@ -115,6 +257,14 @@ export function WorldWorkspaceBody({
   return (
     <>
       {inlineError && <div className="workspace-banner" role="alert">{inlineError}</div>}
+      {notice && (
+        <div className="world-revert-notice" role="status" aria-live="polite">
+          <span>{notice}</span>
+          {onDismissNotice && (
+            <button type="button" onClick={onDismissNotice}>关闭</button>
+          )}
+        </div>
+      )}
       <div className="world-ledger-grid">
         <section className="world-bible-card">
           <div className="ledger-card-head"><span>01</span><h2>设定总览</h2><small>只读</small></div>
@@ -163,7 +313,17 @@ export function WorldWorkspaceBody({
         <section className="world-search-results">
           <div className="ledger-card-head"><span>03</span><h2>检索校样</h2><small>检索方式：{searchModeLabel(search.mode)}</small></div>
           {search.hits.length === 0 ? <p>没有命中已确认设定。</p> : search.hits.map((hit) => (
-            <article key={hit.id}><span>第 {hit.chapter} 章</span><p>{hit.snippet}</p></article>
+            <article key={hit.id}>
+              <span>第 {hit.chapter} 章</span>
+              <p>{hit.snippet}</p>
+              <button
+                type="button"
+                className="world-fact-revert-btn"
+                onClick={() => onRequestRevert?.(hit)}
+              >
+                回退上一版
+              </button>
+            </article>
           ))}
         </section>
       )}
@@ -179,10 +339,16 @@ export default function WorldWorkspacePage(): JSX.Element {
   const [state, setState] = useState<WorldStateSnapshot | null>(null);
   const [loadedKey, setLoadedKey] = useState<string | null>(null);
   const [query, setQuery] = useState('');
+  const [activeSearchQuery, setActiveSearchQuery] = useState<string | null>(null);
   const [search, setSearch] = useState<SearchFactsResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
+  const [revertTarget, setRevertTarget] = useState<FactHit | null>(null);
+  const [revertReason, setRevertReason] = useState('');
+  const [reverting, setReverting] = useState(false);
+  const [revertError, setRevertError] = useState<string | null>(null);
+  const [revertNotice, setRevertNotice] = useState<string | null>(null);
   const hasLoaded = loadedKey === project.project_id;
 
   const load = useCallback(async () => {
@@ -207,19 +373,73 @@ export default function WorldWorkspacePage(): JSX.Element {
     setBible(null);
     setState(null);
     setSearch(null);
+    setActiveSearchQuery(null);
     setLoadError(null);
     setActionError(null);
+    setRevertTarget(null);
+    setRevertReason('');
+    setRevertError(null);
+    setRevertNotice(null);
   }, [project.project_id]);
 
   useEffect(() => { void load(); }, [load]);
 
   const runSearch = async (): Promise<void> => {
-    if (!query.trim()) return;
+    const trimmed = query.trim();
+    if (!trimmed) return;
     setActionError(null);
     try {
-      setSearch(await api.searchFacts(project.project_id, query.trim(), 12));
+      const result = await api.searchFacts(project.project_id, trimmed, 12);
+      setSearch(result);
+      setActiveSearchQuery(trimmed);
     } catch (searchError) {
       setActionError(message(searchError, '检索失败，请稍后重试。'));
+    }
+  };
+
+  const openRevertDialog = (hit: FactHit): void => {
+    setRevertTarget(hit);
+    setRevertReason('');
+    setRevertError(null);
+  };
+
+  const closeRevertDialog = (): void => {
+    if (reverting) return;
+    setRevertTarget(null);
+    setRevertReason('');
+    setRevertError(null);
+  };
+
+  const confirmRevert = async (): Promise<void> => {
+    if (!revertTarget) return;
+    const trimmedReason = revertReason.trim();
+    if (!trimmedReason) return;
+
+    setReverting(true);
+    setRevertError(null);
+    setActionError(null);
+    try {
+      await api.revertFact(project.project_id, revertTarget.id, {
+        actor: 'web-author',
+        reason: trimmedReason,
+      });
+      setRevertTarget(null);
+      setRevertReason('');
+      setRevertError(null);
+      setRevertNotice('已将该设定回退到上一版本，设定总览与检索结果已刷新。');
+      await load();
+      const refreshQuery = activeSearchQuery ?? query.trim();
+      if (refreshQuery) {
+        try {
+          setSearch(await api.searchFacts(project.project_id, refreshQuery, 12));
+        } catch (refreshError) {
+          setActionError(message(refreshError, '设定已回退，但刷新检索结果失败，请重新检索。'));
+        }
+      }
+    } catch (err) {
+      setRevertError(localizeRevertError(err));
+    } finally {
+      setReverting(false);
     }
   };
 
@@ -243,10 +463,23 @@ export default function WorldWorkspacePage(): JSX.Element {
         hasLoaded={hasLoaded}
         loadError={loadError}
         actionError={actionError}
+        notice={revertNotice}
         bible={bible}
         state={state}
         search={search}
         onRetry={() => { void load(); }}
+        onDismissNotice={() => setRevertNotice(null)}
+        onRequestRevert={openRevertDialog}
+      />
+
+      <FactRevertDialog
+        hit={revertTarget}
+        reason={revertReason}
+        submitting={reverting}
+        error={revertError}
+        onReasonChange={setRevertReason}
+        onClose={closeRevertDialog}
+        onConfirm={() => { void confirmRevert(); }}
       />
     </main>
   );

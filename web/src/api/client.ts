@@ -12,6 +12,8 @@ import type {
   AgentStartRequest,
   ApproveRequest,
   ApproveResponse,
+  BatchApproveRequest,
+  BatchApproveResponse,
   BibleRenderResponse,
   ChapterCard,
   ChapterContract,
@@ -55,6 +57,8 @@ import type {
   ReferenceTurningPoint,
   WritingProfileVersion,
   RejectRequest,
+  RevertRequest,
+  RevertResponse,
   ReviewQueueItem,
   SearchFactsResponse,
   SettingSuggestRequest,
@@ -1312,6 +1316,22 @@ export const api = {
     return request<void>(
       'POST',
       `/v1/${encodeURIComponent(id)}/reviews/${encodeURIComponent(candidateId)}/reject`,
+      req,
+    );
+  },
+
+  batchApprove(id: string, req: BatchApproveRequest): Promise<BatchApproveResponse> {
+    return request<BatchApproveResponse>(
+      'POST',
+      `/v1/${encodeURIComponent(id)}/reviews/batch_approve`,
+      req,
+    );
+  },
+
+  revertFact(id: string, factId: string, req: RevertRequest): Promise<RevertResponse> {
+    return request<RevertResponse>(
+      'POST',
+      `/v1/${encodeURIComponent(id)}/facts/${encodeURIComponent(factId)}/revert`,
       req,
     );
   },
