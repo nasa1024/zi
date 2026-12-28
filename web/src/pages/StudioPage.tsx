@@ -747,7 +747,7 @@ export default function StudioPage(): JSX.Element {
                               <strong>
                                 {activeJob.status === 'running'
                                   ? `正在导入：${activeJob.chapters_done}/${activeJob.chapters_total} 章`
-                                  : `导入失败：${activeJob.error || '请查看详情'}`}
+                                  : `导入失败：${activeJob.error ? userFacingError(new Error(activeJob.error), '请查看详情') : '请查看详情'}`}
                               </strong>
                               <small>已抽取 {activeJob.proposals_extracted} 条提案</small>
                             </div>

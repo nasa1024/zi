@@ -22,6 +22,30 @@ describe('Cold-start import & export API client', () => {
     vi.unstubAllGlobals();
   });
 
+  it('calls POST /v1/cold_start/preview for stateless split preview', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify({
+      chapters_total: 2,
+      chapters: [
+        { chapter_no: 1, title: '第一章 开局', chars: 1200 },
+        { chapter_no: 2, title: '第二章 试炼', chars: 1500 },
+      ],
+    }), { status: 200, headers: { 'Content-Type': 'application/json' } }));
+    vi.stubGlobal('fetch', fetchMock);
+
+    const preview = await api.coldStartPreview({
+      full_text: '第一章 开局\n正文A\n第二章 试炼\n正文B',
+    });
+
+    expect(preview.chapters_total).toBe(2);
+    expect(preview.chapters[1]).toEqual({ chapter_no: 2, title: '第二章 试炼', chars: 1500 });
+    const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(url).toBe('/v1/cold_start/preview');
+    expect(init.method).toBe('POST');
+    expect(JSON.parse(String(init.body))).toEqual({
+      full_text: '第一章 开局\n正文A\n第二章 试炼\n正文B',
+    });
+  });
+
   it('calls POST /v1/{id}/cold_start/import with dry_run=true for split preview', async () => {
     const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify({
       chapters_total: 2,
