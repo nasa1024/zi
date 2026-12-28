@@ -21,6 +21,7 @@ from ..control_plane.llm.runtime import LONG_OUTPUT_PLANNING_HORIZON, build_proj
 from ..control_plane.llm.tiers import ModelTier
 from ..craft.hooks import hook_menu, normalize_hook_type
 from ..db.connection import get_meta
+from ..llm_json import extract_llm_json
 from ..writing_profiles import (
     compile_system_prompt,
     get_project_writing_profile,
@@ -381,33 +382,9 @@ def _normalize_for_model(model: type[T], item: Any) -> Any:
     return payload
 
 
-def _extract_json(text: str) -> Any:
-    source = text.strip()
-    try:
-        return json.loads(source)
-    except json.JSONDecodeError:
-        pass
-    for pattern in (r"```(?:json)?\s*(\[.*?\])\s*```", r"```(?:json)?\s*(\{.*?\})\s*```"):
-        match = re.search(pattern, source, re.DOTALL)
-        if match:
-            try:
-                return json.loads(match.group(1))
-            except json.JSONDecodeError:
-                continue
-    left = min((i for i in (source.find("["), source.find("{")) if i >= 0), default=-1)
-    if left >= 0:
-        right = max(source.rfind("]"), source.rfind("}"))
-        if right > left:
-            try:
-                return json.loads(source[left : right + 1])
-            except json.JSONDecodeError:
-                pass
-    return None
-
-
 def _parse_option_list(model: type[T]) -> Callable[[str], list[T] | None]:
     def parse(text: str) -> list[T] | None:
-        raw = _extract_json(text)
+        raw = extract_llm_json(text, (list, dict))
         if isinstance(raw, dict):
             for key in ("options", "routes", "plans", "volumes", "items", "candidates", "data"):
                 if isinstance(raw.get(key), list):
@@ -580,7 +557,7 @@ option_index must be a valid zero-based index into the supplied options.
 
 
 def _parse_decision_recommendation(text: str) -> DecisionRecommendation | None:
-    raw = _extract_json(text)
+    raw = extract_llm_json(text, (list, dict))
     if not isinstance(raw, dict):
         return None
     try:

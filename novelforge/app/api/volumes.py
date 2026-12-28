@@ -22,6 +22,7 @@ from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Response
 
+from ...llm_json import extract_llm_json
 from ..deps import ProjectRegistry, get_registry
 from ..models import (
     BranchCreateRequest,
@@ -213,16 +214,7 @@ def _load_plot_setting(conn) -> dict:
 
 
 def _parse_wizard_json(text: str):
-    import json as _json
-    import re as _re
-
-    m = _re.search(r"\{.*\}", text, _re.DOTALL)
-    if not m:
-        return None
-    try:
-        data = _json.loads(m.group(0))
-    except _json.JSONDecodeError:
-        return None
+    data = extract_llm_json(text, dict)
     if not isinstance(data, dict):
         return None
     if not (data.get("title") and data.get("synopsis")):
