@@ -1068,8 +1068,11 @@ export default function WritingWorkspacePage(): JSX.Element {
                   options={[
                     { id: 'ch-md', label: `导出第 ${chapter} 章 (.md)`, detail: '当前章节 Markdown', params: { format: 'md', scope: 'chapter', chapter_no: chapter } },
                     { id: 'ch-txt', label: `导出第 ${chapter} 章 (.txt)`, detail: '当前章节纯文本', params: { format: 'txt', scope: 'chapter', chapter_no: chapter } },
+                    { id: 'ch-docx', label: `导出第 ${chapter} 章 (.docx)`, detail: '当前章节 Word 文档', params: { format: 'docx', scope: 'chapter', chapter_no: chapter } },
                     { id: 'book-md', label: '导出全书 + 世界观 (.md)', detail: '全部章节 + Story Bible', params: { format: 'md', scope: 'book', include_bible: true } },
                     { id: 'book-txt', label: '导出全书纯文本 (.txt)', detail: '全部章节纯文本', params: { format: 'txt', scope: 'book' } },
+                    { id: 'book-docx', label: '导出全书 + 世界观 (.docx)', detail: 'Word 文档（含分卷与附录）', params: { format: 'docx', scope: 'book', include_bible: true } },
+                    { id: 'book-epub', label: '导出全书电子书 (.epub)', detail: '电子书（含目录与世界观）', params: { format: 'epub', scope: 'book', include_bible: true } },
                     { id: 'bible-md', label: '导出世界观 (.md)', detail: '仅导出 Story Bible', params: { format: 'md', scope: 'bible' } },
                   ]}
                 />
