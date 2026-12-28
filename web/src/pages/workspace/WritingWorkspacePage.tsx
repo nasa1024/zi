@@ -33,6 +33,7 @@ import AccessibleModal, {
   AccessibleModalTitle,
 } from '../../components/ui/AccessibleModal';
 import ExportMenu from '../../components/ui/ExportMenu';
+import { LoadingStatus } from '../../components/ui/StatusBanner';
 import StorySpine from '../../components/workspace/StorySpine';
 import WorkspaceErrorState from '../../components/workspace/WorkspaceErrorState';
 import { resolveWorkspaceViewState } from '../../components/workspace/workspaceLoadState';
@@ -192,7 +193,7 @@ export function WritingWorkspaceMainBody({
   const inlineError = actionError ?? (hasLoaded ? loadError : null);
 
   if (viewState === 'loading') {
-    return <div className="workspace-loading"><span className="nf-spin" /> 正在铺开第 {chapter} 章稿纸…</div>;
+    return <LoadingStatus className="workspace-loading">正在铺开第 {chapter} 章稿纸…</LoadingStatus>;
   }
 
   if (viewState === 'error' && loadError) {
@@ -213,6 +214,14 @@ export function WritingWorkspaceMainBody({
       {editor}
       {candidates}
     </>
+  );
+}
+
+export function WritingWorkspaceMainRegion(props: WritingWorkspaceMainBodyProps): JSX.Element {
+  return (
+    <main id="main-content" tabIndex={-1} className="writing-center">
+      <WritingWorkspaceMainBody {...props} />
+    </main>
   );
 }
 
@@ -1022,72 +1031,70 @@ export default function WritingWorkspacePage(): JSX.Element {
         workspaceSearch={workspaceSearch}
       />
 
-      <div className="writing-center">
-        <WritingWorkspaceMainBody
-          chapter={chapter}
-          loading={loading}
-          hasLoaded={hasLoaded}
-          loadError={loadError}
-          actionError={actionError}
-          onRetry={() => { void load(); }}
-          editor={(
-            <ChapterEditor
-              chapter={chapter}
-              title={title}
-              goal={contract?.goal ?? card?.goal}
-              text={text}
-              textareaRef={editorRef}
-              dirty={dirty}
-              canSave={canSave}
-              saving={saving}
-              saveMessage={saveMessage}
-              autosaveState={autosaveState}
-              pendingBackup={pendingBackup}
-              onRestoreBackup={restoreLocalBackup}
-              onDiscardBackup={discardLocalBackup}
-              generating={generating}
-              awaitingGenerationSettlement={awaitingGenerationSettlement}
-              generationFinished={generationFinished}
-              generationStages={generationStages}
-              generationError={generationError}
-              contentLanguage={project.content_language}
-              onCancelGeneration={cancelGeneration}
-              canContinue={canContinue}
-              canEdit={canEdit}
-              onContinue={() => navigate(`/studio/${encodeURIComponent(project.project_id)}/write/${chapter + 1}${workspaceSearch}`)}
-              onChange={handleTextChange}
-              onSave={() => void save({ manual: true })}
-              onGenerate={() => void generate()}
-              exportSlot={(
-                <ExportMenu
-                  projectId={project.project_id}
-                  buttonLabel="导出"
-                  buttonClassName="desk-button secondary"
-                  align="right"
-                  onError={(msg) => setActionError(msg)}
-                  options={[
-                    { id: 'ch-md', label: `导出第 ${chapter} 章 (.md)`, detail: '当前章节 Markdown', params: { format: 'md', scope: 'chapter', chapter_no: chapter } },
-                    { id: 'ch-txt', label: `导出第 ${chapter} 章 (.txt)`, detail: '当前章节纯文本', params: { format: 'txt', scope: 'chapter', chapter_no: chapter } },
-                    { id: 'book-md', label: '导出全书 + 世界观 (.md)', detail: '全部章节 + Story Bible', params: { format: 'md', scope: 'book', include_bible: true } },
-                    { id: 'book-txt', label: '导出全书纯文本 (.txt)', detail: '全部章节纯文本', params: { format: 'txt', scope: 'book' } },
-                    { id: 'bible-md', label: '导出世界观 (.md)', detail: '仅导出 Story Bible', params: { format: 'md', scope: 'bible' } },
-                  ]}
-                />
-              )}
-            />
-          )}
-          candidates={(
-            <CandidateProofs
-              detail={runDetail}
-              contentLanguage={project.content_language}
-              selecting={selecting}
-              readOnlyReason={candidateReadOnlyReason}
-              onEnsureFullCandidates={ensureFullRunDetail}
-              onSelect={(index) => void selectCandidate(index)}
-            />
-          )}
-        />
-      </div>
+      <WritingWorkspaceMainRegion
+        chapter={chapter}
+        loading={loading}
+        hasLoaded={hasLoaded}
+        loadError={loadError}
+        actionError={actionError}
+        onRetry={() => { void load(); }}
+        editor={(
+          <ChapterEditor
+            chapter={chapter}
+            title={title}
+            goal={contract?.goal ?? card?.goal}
+            text={text}
+            textareaRef={editorRef}
+            dirty={dirty}
+            canSave={canSave}
+            saving={saving}
+            saveMessage={saveMessage}
+            autosaveState={autosaveState}
+            pendingBackup={pendingBackup}
+            onRestoreBackup={restoreLocalBackup}
+            onDiscardBackup={discardLocalBackup}
+            generating={generating}
+            awaitingGenerationSettlement={awaitingGenerationSettlement}
+            generationFinished={generationFinished}
+            generationStages={generationStages}
+            generationError={generationError}
+            contentLanguage={project.content_language}
+            onCancelGeneration={cancelGeneration}
+            canContinue={canContinue}
+            canEdit={canEdit}
+            onContinue={() => navigate(`/studio/${encodeURIComponent(project.project_id)}/write/${chapter + 1}${workspaceSearch}`)}
+            onChange={handleTextChange}
+            onSave={() => void save({ manual: true })}
+            onGenerate={() => void generate()}
+            exportSlot={(
+              <ExportMenu
+                projectId={project.project_id}
+                buttonLabel="导出"
+                buttonClassName="desk-button secondary"
+                align="right"
+                onError={(msg) => setActionError(msg)}
+                options={[
+                  { id: 'ch-md', label: `导出第 ${chapter} 章 (.md)`, detail: '当前章节 Markdown', params: { format: 'md', scope: 'chapter', chapter_no: chapter } },
+                  { id: 'ch-txt', label: `导出第 ${chapter} 章 (.txt)`, detail: '当前章节纯文本', params: { format: 'txt', scope: 'chapter', chapter_no: chapter } },
+                  { id: 'book-md', label: '导出全书 + 世界观 (.md)', detail: '全部章节 + Story Bible', params: { format: 'md', scope: 'book', include_bible: true } },
+                  { id: 'book-txt', label: '导出全书纯文本 (.txt)', detail: '全部章节纯文本', params: { format: 'txt', scope: 'book' } },
+                  { id: 'bible-md', label: '导出世界观 (.md)', detail: '仅导出 Story Bible', params: { format: 'md', scope: 'bible' } },
+                ]}
+              />
+            )}
+          />
+        )}
+        candidates={(
+          <CandidateProofs
+            detail={runDetail}
+            contentLanguage={project.content_language}
+            selecting={selecting}
+            readOnlyReason={candidateReadOnlyReason}
+            onEnsureFullCandidates={ensureFullRunDetail}
+            onSelect={(index) => void selectCandidate(index)}
+          />
+        )}
+      />
 
       <aside className="chapter-inspector" id="proofread" aria-label="章节契约与偏航检查">
         <div className="inspector-tabs" aria-label="章节检查面板">

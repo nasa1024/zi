@@ -87,6 +87,21 @@ function parseMappedList(
   ));
 }
 
+export function SettingsExportStatus({
+  exportError,
+  exportMessage,
+}: {
+  exportError: string | null;
+  exportMessage: string | null;
+}): JSX.Element {
+  return (
+    <>
+      {exportError && <StatusBanner tone="err">{exportError}</StatusBanner>}
+      {exportMessage && <StatusBanner tone="plain" icon="✓">{exportMessage}</StatusBanner>}
+    </>
+  );
+}
+
 export default function SettingsWorkspacePage(): JSX.Element {
   const navigate = useNavigate();
   const { project, refetchProjects } = useWorkspaceOutlet();
@@ -407,8 +422,7 @@ export default function SettingsWorkspacePage(): JSX.Element {
             <p>只读导出最新章节正文与已确认 Story Bible，不会修改任何章节或世界观数据。</p>
           </div>
         </div>
-        {exportError && <div className="nf-msg err" role="alert"><span>⚠</span><span>{exportError}</span></div>}
-        {exportMessage && <div className="nf-msg"><span>✓</span><span>{exportMessage}</span></div>}
+        <SettingsExportStatus exportError={exportError} exportMessage={exportMessage} />
         <div className="settings-export-controls">
           <div className="nf-field">
             <label htmlFor="settings-export-scope">导出范围</label>

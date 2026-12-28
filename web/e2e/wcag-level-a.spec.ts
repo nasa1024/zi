@@ -263,3 +263,120 @@ test('landing page SVGs are hidden from assistive tech, headings do not skip lev
   await page.keyboard.press('Escape');
   await expect(page.getByRole('dialog')).toBeHidden();
 });
+
+test('ExportMenu supports keyboard navigation, focus restoration on Escape and selection, and alert errors', async ({ page }) => {
+  await mockAllApis(page);
+  let shouldFailExport = false;
+  await page.route('**/v1/wcag-book/export*', async (route) => {
+    if (shouldFailExport) {
+      await json(route, { detail: '导出服务暂不可用' }, 500);
+      return;
+    }
+    await route.fulfill({
+      status: 200,
+      headers: {
+        'content-type': 'text/markdown; charset=utf-8',
+        'content-disposition': 'attachment; filename="chapter-4.md"',
+      },
+      body: '# 第四章\n\n星门在黎明前缓缓点亮。\n',
+    });
+  });
+
+  await page.goto('/studio/wcag-book/write/4');
+  await expect(page.locator('main#main-content')).toBeVisible();
+
+  const exportTrigger = page.getByRole('button', { name: '导出', exact: true });
+  await exportTrigger.focus();
+  await page.keyboard.press('Enter');
+
+  const menu = page.getByRole('menu', { name: '导出' });
+  await expect(menu).toBeVisible();
+
+  const items = menu.getByRole('menuitem');
+  await expect(items).toHaveCount(5);
+  await expect(items.nth(0)).toBeFocused();
+
+  await page.keyboard.press('ArrowDown');
+  await expect(items.nth(1)).toBeFocused();
+
+  await page.keyboard.press('End');
+  await expect(items.nth(4)).toBeFocused();
+
+  await page.keyboard.press('Home');
+  await expect(items.nth(0)).toBeFocused();
+
+  await page.keyboard.press('ArrowUp');
+  await expect(items.nth(4)).toBeFocused();
+
+  // Escape closes menu and restores focus to trigger
+  await page.keyboard.press('Escape');
+  await expect(menu).toBeHidden();
+  await expect(exportTrigger).toBeFocused();
+
+  // ArrowDown opens menu, Enter selects item, download completes, menu closes and restores focus
+  await page.keyboard.press('ArrowDown');
+  await expect(menu).toBeVisible();
+  await expect(items.nth(0)).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(menu).toBeHidden();
+  await expect(exportTrigger).toBeFocused();
+
+  // Export failure announces alert inside menu via StatusBanner
+  shouldFailExport = true;
+  await page.keyboard.press('Space');
+  await expect(menu).toBeVisible();
+  await page.keyboard.press('Enter');
+  await expect(menu.getByRole('alert')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(menu).toBeHidden();
+  await expect(exportTrigger).toBeFocused();
+});
+
+test('WritingWorkspacePage preserves single main#main-content landmark for SkipLink during loading and error states', async ({ page }) => {
+  await mockAllApis(page);
+  let releaseDraft: () => void = () => undefined;
+  let draftShouldFail = false;
+
+  await page.route('**/v1/wcag-book/chapters/4/draft', async (route) => {
+    if (draftShouldFail) {
+      await json(route, { detail: '章节加载失败' }, 500);
+      return;
+    }
+    await new Promise<void>((resolve) => {
+      releaseDraft = resolve;
+    });
+    await json(route, {
+      chapter: 4,
+      draft_text: '星门在黎明前缓缓点亮。',
+      word_count: 11,
+      revision_id: 'rev-1',
+      revision_round: 1,
+    });
+  });
+
+  await page.goto('/studio/wcag-book/write/4');
+  await expect(page.locator('.workspace-loading[role="status"][aria-live="polite"]')).toBeVisible();
+  await expect(page.locator('main#main-content')).toHaveCount(1);
+  await expect(page.locator('main')).toHaveCount(1);
+
+  await page.keyboard.press('Tab');
+  await expect(page.locator('a.skip-link')).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(page.locator('main#main-content')).toBeFocused();
+
+  releaseDraft();
+  await expect(page.locator('section.manuscript-desk')).toBeVisible();
+  await expect(page.locator('main')).toHaveCount(1);
+
+  // Error state
+  draftShouldFail = true;
+  await page.reload();
+  await expect(page.locator('.workspace-error-state[role="alert"]')).toBeVisible();
+  await expect(page.locator('main#main-content')).toHaveCount(1);
+  await expect(page.locator('main')).toHaveCount(1);
+
+  await page.keyboard.press('Tab');
+  await expect(page.locator('a.skip-link')).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(page.locator('main#main-content')).toBeFocused();
+});
