@@ -1459,8 +1459,8 @@
 }
 
 .nf-import-status-badge.status-error {
-  background: var(--pink);
-  color: var(--cream);
+  background: var(--status-danger-bg);
+  color: var(--status-danger-fg);
 }
 
 .nf-import-progress-bar {
