@@ -176,24 +176,27 @@ def index_draft_fts(
     text: str,
     *,
     tokenizer_context: tuple[str, tuple[str, ...]] | None = None,
+    clear_existing: bool = True,
 ) -> int:
     """把一章最新 L0 正文写入 drafts_fts；调用方控制事务。"""
     language, terms = (
         project_tokenizer_context(conn) if tokenizer_context is None else tokenizer_context
     )
-    # Recall 只应看到当前修订，换稿时移除同章旧版本索引，避免过期内容混入。
-    conn.execute("DELETE FROM drafts_fts WHERE chapter_no=?", (chapter,))
-    count = 0
+    if clear_existing:
+        # Recall 只应看到当前修订，换稿时移除同章旧版本索引，避免过期内容混入。
+        conn.execute("DELETE FROM drafts_fts WHERE chapter_no=?", (chapter,))
+    chunk_rows: list[tuple[str, int, int, int, str]] = []
     for line_start, line_end, body in _iter_draft_chunks(text):
         tokenized = tokenize(body, language, user_terms=terms)
         if not tokenized:
             continue
-        conn.execute(
+        chunk_rows.append((draft_id, chapter, line_start, line_end, tokenized))
+    if chunk_rows:
+        conn.executemany(
             "INSERT INTO drafts_fts(draft_id, chapter_no, line_start, line_end, body)"
             " VALUES(?,?,?,?,?)",
-            (draft_id, chapter, line_start, line_end, tokenized),
+            chunk_rows,
         )
-        count += 1
     try:
         conn.execute(
             "UPDATE draft_index SET fts_indexed_at=datetime('now') WHERE id=?",
@@ -202,12 +205,12 @@ def index_draft_fts(
     except sqlite3.Error:
         # 兼容尚未执行 v18 的独立旧库连接。
         pass
-    return count
+    return len(chunk_rows)
 
 
 def rebuild_drafts_fts(conn: sqlite3.Connection) -> dict[str, int]:
     """从每章最新 L0 文件全量重建 drafts_fts。"""
-    from .l0 import load_draft_text_by_id
+    from .l0 import database_file, resolve_draft_path
 
     tokenizer_context = project_tokenizer_context(conn)
     conn.execute("DELETE FROM drafts_fts")
@@ -216,16 +219,22 @@ def rebuild_drafts_fts(conn: sqlite3.Connection) -> dict[str, int]:
     except sqlite3.Error:
         pass
     rows = conn.execute(
-        "SELECT di.id, di.chapter FROM draft_index di"
+        "SELECT di.id, di.chapter, di.file_path FROM draft_index di"
         " JOIN (SELECT chapter, MAX(revision_round) AS revision_round"
         "       FROM draft_index GROUP BY chapter) latest"
         "   ON latest.chapter=di.chapter AND latest.revision_round=di.revision_round"
         " ORDER BY di.chapter"
     ).fetchall()
+    db_file = database_file(conn) if rows else None
     drafts = chunks = missing = 0
     for row in rows:
-        text = load_draft_text_by_id(conn, row["id"])
-        if text is None:
+        file_path = row["file_path"]
+        if not file_path:
+            missing += 1
+            continue
+        try:
+            text = resolve_draft_path(conn, file_path, db_path=db_file).read_text(encoding="utf-8")
+        except Exception:
             missing += 1
             continue
         chunks += index_draft_fts(
@@ -234,6 +243,7 @@ def rebuild_drafts_fts(conn: sqlite3.Connection) -> dict[str, int]:
             row["chapter"],
             text,
             tokenizer_context=tokenizer_context,
+            clear_existing=False,
         )
         drafts += 1
     conn.commit()
