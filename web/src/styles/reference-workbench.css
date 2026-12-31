@@ -94,7 +94,7 @@
 .rw-status.analyzing { background: var(--lime); }
 .rw-status.analyzed { background: var(--mint); }
 .rw-status.applied { background: var(--blue); color: var(--cream); }
-.rw-status.failed { background: var(--pink); color: var(--cream); }
+.rw-status.failed { background: var(--status-danger-bg); color: var(--status-danger-fg); }
 
 .rw-section {
   display: grid;

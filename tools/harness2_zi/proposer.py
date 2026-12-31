@@ -23,6 +23,7 @@ select.* 的 context 有 ``candidates/``，experience.* 有 ``base_harness/`` �
 环境变量 ZI_H2_CODEX_EFFORT 统一覆盖。模型取 ChannelSpec.model 的 ``codex/`` 之后部分，
 make_channel 默认 gpt-6-astra，可由 ZI_H2_CODEX_MODEL 覆盖。
 """
+
 from __future__ import annotations
 
 import contextlib
@@ -36,6 +37,8 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from . import _h2  # noqa: F401  必须先于任何 harness2 导入
+
+# isort: split
 from harness2.core.proposer import Proposer
 from harness2.core.spec import ChannelSpec
 
@@ -52,7 +55,13 @@ _TAIL_CHARS = 800
 # codex 子进程不需要、也不该看到的变量（_h2 已撤销 harness2.config 读入的 .env，这里再兜底）
 _DROP_EXACT = frozenset({"GEMINI_API_KEY", "OPENAI_API_KEY", "OPENAI_BASE_URL", "CLOUD_ML_REGION"})
 _DROP_PREFIXES = (
-    "GOOGLE_", "ANTHROPIC_", "NOVELFORGE_", "ANTIGRAVITY_", "HARNESS2_", "VERTEX", "CLAUDE_CODE_",
+    "GOOGLE_",
+    "ANTHROPIC_",
+    "NOVELFORGE_",
+    "ANTIGRAVITY_",
+    "HARNESS2_",
+    "VERTEX",
+    "CLAUDE_CODE_",
 )
 _SECRETISH = re.compile(r"API_KEY|ACCESS_KEY|SECRET|TOKEN|PASSWORD|CREDENTIAL", re.I)
 _KEEP = frozenset({"PATH", "HOME", "CODEX_HOME", "LANG", "LC_ALL", "LC_CTYPE", "TMPDIR", "USER"})
@@ -140,14 +149,19 @@ class CodexProposer(Proposer):
         return [
             shutil.which("codex") or "codex",
             "exec",
-            "-C", cwd_real,
-            "-s", "workspace-write",
+            "-C",
+            cwd_real,
+            "-s",
+            "workspace-write",
             "--skip-git-repo-check",
             "--ephemeral",
             "--ignore-user-config",
-            "-m", model_id(self.spec.model),
-            "-c", f'model_reasoning_effort="{effort}"',
-            "-o", out_file,
+            "-m",
+            model_id(self.spec.model),
+            "-c",
+            f'model_reasoning_effort="{effort}"',
+            "-o",
+            out_file,
             "-",
         ]
 
@@ -185,15 +199,19 @@ class CodexProposer(Proposer):
 
             tokens = self._note_tokens(p.stderr or "")
             if p.returncode != 0:
-                return "", 0.0, (
-                    f"rc={p.returncode}{_tokens_part(tokens)}{_tail_suffix(p.stderr or '')}"
+                return (
+                    "",
+                    0.0,
+                    (f"rc={p.returncode}{_tokens_part(tokens)}{_tail_suffix(p.stderr or '')}"),
                 )
             text = Path(out_file).read_text(encoding="utf-8", errors="replace")
             if not text.strip():
                 text = p.stdout or ""  # -o 未写出时，codex 也会把最终回复打到 stdout
             if not text.strip():
-                return "", 0.0, (
-                    f"rc=0: empty reply{_tokens_part(tokens)}{_tail_suffix(p.stderr or '')}"
+                return (
+                    "",
+                    0.0,
+                    (f"rc=0: empty reply{_tokens_part(tokens)}{_tail_suffix(p.stderr or '')}"),
                 )
             return text, 0.0, None
         finally:
@@ -231,8 +249,10 @@ def _tail_suffix(stderr: str) -> str:
 def _redact(text: str) -> str:
     """错误串可能进日志/审计：抹掉被剔除变量的取值与常见密钥形状。"""
     for k, v in os.environ.items():
-        if len(v) >= 8 and v in text and (
-            k in _DROP_EXACT or k.startswith(_DROP_PREFIXES) or _SECRETISH.search(k)
+        if (
+            len(v) >= 8
+            and v in text
+            and (k in _DROP_EXACT or k.startswith(_DROP_PREFIXES) or _SECRETISH.search(k))
         ):
             text = text.replace(v, "***")
     return _KEY_SHAPES.sub("***", text)

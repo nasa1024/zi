@@ -7,9 +7,12 @@ sub_agents/* 虽被上游 is_allowed 放行，但 ZiAdapter.validate_tree 会拒
 import 本模块会读取各站点常量的活值（惰性 import novelforge 的对应模块，不触发
 deps.py 建目录），用来计算 always_on_max。
 """
+
 from __future__ import annotations
 
 from . import _h2  # noqa: F401  必须先于任何 harness2 导入
+
+# isort: split
 from harness2.core.tree import SurfaceSpec
 
 from . import sites
@@ -58,4 +61,11 @@ class ZiSubstrate:
         return ZI_SURFACE
 
 
-__all__ = ["ALWAYS_ON", "ALWAYS_ON_MAX", "BASE_TOTAL_CHARS", "MAX_GROWTH", "ZI_SURFACE", "ZiSubstrate"]
+__all__ = [
+    "ALWAYS_ON",
+    "ALWAYS_ON_MAX",
+    "BASE_TOTAL_CHARS",
+    "MAX_GROWTH",
+    "ZI_SURFACE",
+    "ZiSubstrate",
+]

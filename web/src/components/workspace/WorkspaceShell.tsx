@@ -168,8 +168,8 @@ export default function WorkspaceShell(): JSX.Element {
                 return `workspace-nav-link${isActive || writingActive ? ' active' : ''}`;
               }}
             >
-              <span aria-hidden="true">{item.short}</span>
-              {item.label}
+              <span className="workspace-nav-short" aria-hidden="true">{item.short}</span>
+              <span className="workspace-nav-label">{item.label}</span>
             </NavLink>
           ))}
         </nav>

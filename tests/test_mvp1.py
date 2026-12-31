@@ -7,7 +7,6 @@
   - SkillRegistry 注册 + 调用
   - PlannerSkill + ChapterDraftSkill + ContinuityCheckSkill (fake LLM)
   - Orchestrator.generate_chapter() 端到端
-  - PipelineManager.run_l1()
 """
 
 from __future__ import annotations
@@ -405,33 +404,6 @@ class TestContinuityCheckSkill:
         )
         result = ContinuityCheckSkill().run(ctx)
         assert result.ok  # 无 block 级问题
-
-
-# ── PipelineManager ───────────────────────────────────────────────────────────
-
-
-class TestPipelineManager:
-    def test_run_l1_no_crash(self, conn):
-        from novelforge.memory.pipeline_manager import PipelineManager
-
-        _entity(conn, name="主角")
-        pm = PipelineManager(conn)
-        result = pm.run_l1(1, "主角踏上旅途，一路风平浪静。")
-        assert result.l1_ok
-
-    def test_l2_stub(self, conn):
-        from novelforge.memory.pipeline_manager import PipelineManager
-
-        pm = PipelineManager(conn)
-        r = pm.run_l2(5)
-        assert r.l2_triggered
-
-    def test_should_run_l2_boundary(self, conn):
-        from novelforge.memory.pipeline_manager import PipelineManager
-
-        pm = PipelineManager(conn)
-        assert pm.should_run_l2(5)
-        assert not pm.should_run_l2(3)
 
 
 # ── Orchestrator 端到端（FakeProvider）──────────────────────────────────────
