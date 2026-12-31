@@ -28,21 +28,8 @@ router = APIRouter(tags=["cold_start"])
 # ── 批量导入（POST-v15 P1#4）──────────────────────────────────────────────────
 
 
-@router.post("/{project_id}/cold_start/import", status_code=202)
-def cold_start_import(
-    project_id: str,
-    req: ColdStartImportRequest,
-    registry: ProjectRegistry = Depends(get_registry),
-):
-    """整本存量正文导入：自动切章 → 并发反向抽取 → 去噪聚类 → 分层晋升。
-
-    dry_run=True 返回切章预览（不启动抽取）；否则启动后台 job，
-    经 GET /cold_start/jobs/{job_id} 轮询进度。
-    """
-    from ...coldstart import get_cold_start_manager, split_manuscript
-
-    if registry.get(project_id) is None:
-        raise HTTPException(404, f"项目不存在: {project_id}")
+def _extract_import_chapters(req: ColdStartImportRequest) -> list[dict]:
+    from ...coldstart import split_manuscript
 
     if req.full_text:
         chapters = split_manuscript(req.full_text)
@@ -55,15 +42,48 @@ def cold_start_import(
         raise HTTPException(422, "full_text 与 chapters 必须提供其一")
     if not chapters:
         raise HTTPException(422, "切章结果为空——检查正文内容")
+    return chapters
+
+
+def _build_split_preview(chapters: list[dict]) -> ColdStartSplitPreview:
+    return ColdStartSplitPreview(
+        chapters_total=len(chapters),
+        chapters=[
+            {"chapter_no": c["chapter_no"], "title": c["title"], "chars": len(c["text"])}
+            for c in chapters
+        ],
+    )
+
+
+# 注意：静态段路由 /cold_start/preview 必须声明在所有 /{project_id} 动态路由之前，
+# 避免被路径参数误捕获。
+@router.post("/cold_start/preview", response_model=ColdStartSplitPreview)
+def cold_start_preview(req: ColdStartImportRequest):
+    """无状态切章预览（建项目前，不读写 project DB）。"""
+    chapters = _extract_import_chapters(req)
+    return _build_split_preview(chapters)
+
+
+@router.post("/{project_id}/cold_start/import", status_code=202)
+def cold_start_import(
+    project_id: str,
+    req: ColdStartImportRequest,
+    registry: ProjectRegistry = Depends(get_registry),
+):
+    """整本存量正文导入：自动切章 → 并发反向抽取 → 去噪聚类 → 分层晋升。
+
+    dry_run=True 返回切章预览（不启动抽取）；否则启动后台 job，
+    经 GET /cold_start/jobs/{job_id} 轮询进度。
+    """
+    from ...coldstart import get_cold_start_manager
+
+    if registry.get(project_id) is None:
+        raise HTTPException(404, f"项目不存在: {project_id}")
+
+    chapters = _extract_import_chapters(req)
 
     if req.dry_run:
-        return ColdStartSplitPreview(
-            chapters_total=len(chapters),
-            chapters=[
-                {"chapter_no": c["chapter_no"], "title": c["title"], "chars": len(c["text"])}
-                for c in chapters
-            ],
-        )
+        return _build_split_preview(chapters)
 
     mgr = get_cold_start_manager()
     _, api_key = resolve_provider_env()

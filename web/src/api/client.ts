@@ -1338,6 +1338,16 @@ export const api = {
 
   // ── Cold-Start Manuscript Import ──────────────────────────────────────────
 
+  coldStartPreview(
+    req: Omit<ColdStartImportRequest, 'dry_run'>,
+  ): Promise<ColdStartSplitPreview> {
+    return request<ColdStartSplitPreview>(
+      'POST',
+      '/v1/cold_start/preview',
+      req,
+    );
+  },
+
   coldStartImportPreview(
     id: string,
     req: Omit<ColdStartImportRequest, 'dry_run'>,

@@ -4,11 +4,13 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ColdStartJobInfo } from '../../api/types';
 import ExportMenu from '../ui/ExportMenu';
 import {
+  IMPORT_POLL_MAX_RETRIES,
   LARGE_MANUSCRIPT_CHAR_THRESHOLD,
   deriveTitleFromFilename,
   startColdStartJobPolling,
   validateManuscriptText,
 } from './ImportManuscriptModal';
+import type { PollErrorContext } from './ImportManuscriptModal';
 
 function makeJob(overrides: Partial<ColdStartJobInfo> = {}): ColdStartJobInfo {
   return {
@@ -120,6 +122,89 @@ describe('ImportManuscriptModal helpers & job polling', () => {
     await vi.advanceTimersByTimeAsync(500);
     expect(fetchJob).not.toHaveBeenCalled();
     expect(onUpdate).not.toHaveBeenCalled();
+  });
+
+  it('blocks validation when text contains NUL or excessive replacement characters', () => {
+    const nulResult = validateManuscriptText('第一章\u0000损坏字节');
+    expect(nulResult.valid).toBe(false);
+    expect(nulResult.error).toBe('文件编码无法识别，请另存为 UTF-8 后重试。');
+
+    const garbledResult = validateManuscriptText('\uFFFD'.repeat(10));
+    expect(garbledResult.valid).toBe(false);
+    expect(garbledResult.error).toBe('文件编码无法识别，请另存为 UTF-8 后重试。');
+  });
+
+  it('retries transient polling failures with bounded backoff and recovers on next success', async () => {
+    vi.useFakeTimers();
+    const fetchJob = vi.fn()
+      .mockRejectedValueOnce(new TypeError('Failed to fetch'))
+      .mockRejectedValueOnce(new TypeError('Failed to fetch'))
+      .mockResolvedValueOnce(makeJob({ status: 'running', chapters_done: 1 }))
+      .mockResolvedValueOnce(makeJob({ status: 'completed', chapters_done: 3 }));
+    const updates: ColdStartJobInfo[] = [];
+    const errorContexts: PollErrorContext[] = [];
+
+    const stop = startColdStartJobPolling({
+      projectId: 'proj_1',
+      jobId: 'csj_test_1',
+      fetchJob,
+      onUpdate: (job) => updates.push(job),
+      onError: (_err, ctx) => errorContexts.push(ctx),
+      intervalMs: 100,
+      maxBackoffMs: 500,
+    });
+
+    // Tick 1 at 100ms -> fails (attempt 1, schedules retry at 200ms)
+    await vi.advanceTimersByTimeAsync(100);
+    expect(errorContexts).toEqual([{ attempt: 1, maxRetries: IMPORT_POLL_MAX_RETRIES, exhausted: false }]);
+    expect(updates).toHaveLength(0);
+
+    // Tick 2 at +200ms -> fails (attempt 2, schedules retry at 400ms)
+    await vi.advanceTimersByTimeAsync(200);
+    expect(errorContexts).toHaveLength(2);
+    expect(errorContexts[1]).toEqual({ attempt: 2, maxRetries: IMPORT_POLL_MAX_RETRIES, exhausted: false });
+
+    // Tick 3 at +400ms -> succeeds! Resumes normal 100ms interval.
+    await vi.advanceTimersByTimeAsync(400);
+    expect(updates).toHaveLength(1);
+    expect(updates[0].chapters_done).toBe(1);
+
+    // Tick 4 at +100ms -> completes and stops.
+    await vi.advanceTimersByTimeAsync(100);
+    expect(updates).toHaveLength(2);
+    expect(updates[1].status).toBe('completed');
+
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(fetchJob).toHaveBeenCalledTimes(4);
+    stop();
+  });
+
+  it('pauses polling after 5 consecutive failures and marks context exhausted', async () => {
+    vi.useFakeTimers();
+    const fetchJob = vi.fn().mockRejectedValue(new TypeError('Failed to fetch'));
+    const errorContexts: PollErrorContext[] = [];
+
+    const stop = startColdStartJobPolling({
+      projectId: 'proj_1',
+      jobId: 'csj_test_1',
+      fetchJob,
+      onUpdate: vi.fn(),
+      onError: (_err, ctx) => errorContexts.push(ctx),
+      intervalMs: 100,
+      maxBackoffMs: 1000,
+    });
+
+    // 100 + 200 + 400 + 800 + 1000 = 2500ms covers 5 consecutive attempts
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(fetchJob).toHaveBeenCalledTimes(5);
+    expect(errorContexts).toHaveLength(5);
+    expect(errorContexts[3].exhausted).toBe(false);
+    expect(errorContexts[4]).toEqual({ attempt: 5, maxRetries: 5, exhausted: true });
+
+    // Must remain paused after exhaustion
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(fetchJob).toHaveBeenCalledTimes(5);
+    stop();
   });
 
   it('renders ExportMenu trigger with accessible menu semantics', () => {
