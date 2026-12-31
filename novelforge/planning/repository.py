@@ -11,6 +11,7 @@ from typing import Any
 from ..craft.volume_kr import normalize_key_results
 from ..ids import new_id
 from .contract_fields import normalize_witnesses
+from .helpers import load_json_or_fallback
 from .models import ChapterPlanDraft, DecisionEnvelope, DecisionOptionDraft
 
 
@@ -65,15 +66,6 @@ def _json_columns(payload: dict[str, Any]) -> list[str]:
 
 def _dump(value: Any) -> str:
     return json.dumps(value, ensure_ascii=False, separators=(",", ":"))
-
-
-def _load(raw: str | None, fallback):
-    if not raw:
-        return fallback
-    try:
-        return json.loads(raw)
-    except (TypeError, json.JSONDecodeError):
-        return fallback
 
 
 def create_decision(
@@ -154,7 +146,7 @@ def patch_decision_context(
     ).fetchone()
     if row is None:
         raise KeyError(f"decision not found: {decision_id}")
-    context = _load(row["context_json"], {})
+    context = load_json_or_fallback(row["context_json"], {})
     context.update(patch)
     conn.execute(
         "UPDATE decision_sets SET context_json=? WHERE id=?",
@@ -174,13 +166,13 @@ def load_decision(conn: sqlite3.Connection, decision_id: str) -> dict[str, Any]:
         (decision_id,),
     ).fetchall():
         item = dict(option)
-        item["payload"] = _load(item.pop("payload_json"), {})
-        item["impact"] = _load(item.pop("impact_json"), {})
+        item["payload"] = load_json_or_fallback(item.pop("payload_json"), {})
+        item["impact"] = load_json_or_fallback(item.pop("impact_json"), {})
         item["selected"] = bool(item["selected"])
         options.append(item)
     data = dict(row)
     data["decision_id"] = data.pop("id")
-    data["context"] = _load(data.pop("context_json"), {})
+    data["context"] = load_json_or_fallback(data.pop("context_json"), {})
     data["options"] = options
     return DecisionEnvelope.model_validate(data).model_dump()
 
@@ -558,13 +550,13 @@ def story_map(conn: sqlite3.Connection) -> dict[str, Any]:
     ).fetchone()
     plan = dict(plan_row) if plan_row else None
     if plan:
-        plan["constraints"] = _load(plan.pop("constraints_json"), {})
+        plan["constraints"] = load_json_or_fallback(plan.pop("constraints_json"), {})
     arcs = []
     for row in conn.execute(
         "SELECT * FROM story_arcs WHERE status!='abandoned' ORDER BY start_chapter, priority DESC"
     ).fetchall():
         arc = dict(row)
-        arc["constraints"] = _load(arc.pop("constraints_json"), {})
+        arc["constraints"] = load_json_or_fallback(arc.pop("constraints_json"), {})
         arc["milestones"] = []
         arcs.append(arc)
     by_id = {a["id"]: a for a in arcs}
@@ -572,13 +564,13 @@ def story_map(conn: sqlite3.Connection) -> dict[str, Any]:
         "SELECT * FROM arc_milestones ORDER BY COALESCE(due_start_chapter, 999999), created_at"
     ).fetchall():
         milestone = dict(row)
-        milestone["target_state"] = _load(milestone.pop("target_state_json"), {})
+        milestone["target_state"] = load_json_or_fallback(milestone.pop("target_state_json"), {})
         if milestone["arc_id"] in by_id:
             by_id[milestone["arc_id"]]["milestones"].append(milestone)
     volumes = []
     for row in conn.execute("SELECT * FROM volumes ORDER BY volume_no").fetchall():
         volume = dict(row)
-        volume["key_results"] = _load(volume.get("key_results"), [])
+        volume["key_results"] = load_json_or_fallback(volume.get("key_results"), [])
         volumes.append(volume)
     chapters = [
         dict(r)
