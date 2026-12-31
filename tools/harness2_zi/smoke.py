@@ -11,16 +11,19 @@ ScriptedProposer 仿上游 demo.py 的 DemoProposer，但继承 CodexProposer、
 不同于 base；台账 R=4k、P=3k；选中 rollout 的 run.json 记录的 changed_pids 等于
 harness 实际改动的文件；开启 library 时产出 EXPERIENCE.md 与 INDEX.md。
 """
+
 from __future__ import annotations
 
 import json
 import threading
+from collections.abc import Callable, Sequence
 from pathlib import Path
-from typing import Callable, Sequence
 
 from . import _h2  # noqa: F401  必须先于任何 harness2 导入
-from harness2.core import library as library_store
+
+# isort: split
 from harness2.core import ledger as h2_ledger
+from harness2.core import library as library_store
 from harness2.core import schedule
 from harness2.core import tree as harness_tree
 
@@ -97,15 +100,21 @@ class ScriptedProposer(CodexProposer):
             if path.is_file() and _append_line(path, line):
                 changed.append(sites.prompt_file(pid))
         note = ", ".join(changed) or "no change (lines already present)"
-        return f"<notes>scripted {label}: appended one instruction line to {note}</notes>", 0.0, None
+        return (
+            f"<notes>scripted {label}: appended one instruction line to {note}</notes>",
+            0.0,
+            None,
+        )
 
 
 def _select_reply(ctx: Path) -> str:
     ids = sorted(p.stem for p in (ctx / "candidates").glob("*.md"))
     if not ids:
         return ""
-    return (f"<why>scripted selection: candidate {ids[0]} delivered every chapter</why>\n"
-            f"```choice\n{ids[0]}\n```")
+    return (
+        f"<why>scripted selection: candidate {ids[0]} delivered every chapter</why>\n"
+        f"```choice\n{ids[0]}\n```"
+    )
 
 
 def _experience_reply(ctx: Path, label: str) -> str:
@@ -157,16 +166,27 @@ def run_smoke(
     domain = ad.domain_of(task_id)
     library_root = root / "library"
 
-    log(f"[smoke] task={task_id} domain={domain} k={k} modes={','.join(modes)} "
-        f"chapters={chapters} library={'on' if library else 'off'} root={root}")
+    log(
+        f"[smoke] task={task_id} domain={domain} k={k} modes={','.join(modes)} "
+        f"chapters={chapters} library={'on' if library else 'off'} root={root}"
+    )
     if library:
-        out = schedule.run_domain(domain, [task_id], k, adapter=ad, prop=prop,
-                                  runs_root=runs_root, library_root=library_root,
-                                  modes=modes, selector_prop=prop)
+        out = schedule.run_domain(
+            domain,
+            [task_id],
+            k,
+            adapter=ad,
+            prop=prop,
+            runs_root=runs_root,
+            library_root=library_root,
+            modes=modes,
+            selector_prop=prop,
+        )
         status = (out["tasks"][0] if out["tasks"] else {}).get("status", "missing")
     else:
-        res = schedule.run_task(task_id, k, adapter=ad, prop=prop, runs_root=runs_root,
-                                modes=modes, selector_prop=prop)
+        res = schedule.run_task(
+            task_id, k, adapter=ad, prop=prop, runs_root=runs_root, modes=modes, selector_prop=prop
+        )
         status = res.status
 
     problems: list[str] = []
@@ -176,8 +196,15 @@ def run_smoke(
     _check(problems, status == "ok", f"task status {status!r} (want 'ok'): {summary.get('errors')}")
     base_tree = harness_tree.read_tree(ZI_SURFACE, ad.base_harness())
 
-    report: dict = {"task": task_id, "domain": domain, "k": k, "modes": {}, "root": str(root),
-                    "summary": str(summary_path), "labels": sorted(set(prop.labels))}
+    report: dict = {
+        "task": task_id,
+        "domain": domain,
+        "k": k,
+        "modes": {},
+        "root": str(root),
+        "summary": str(summary_path),
+        "labels": sorted(set(prop.labels)),
+    }
     for mode in modes:
         n = schedule.Namespace(ad.spec.name, ad.substrate.name, mode, k)
         work = n.task_dir(runs_root, task_id)
@@ -188,55 +215,95 @@ def run_smoke(
         label = str(sel.get("chosen_label") or "")
         hdir = work / "harnesses" / label if label else None
         info: dict = {
-            "chosen_label": label, "harness_dir": str(hdir) if hdir else None,
+            "chosen_label": label,
+            "harness_dir": str(hdir) if hdir else None,
             "stages": [s.get("label") for s in stages],
             "fell_back": rec.get("fell_back") or [],
-            "ledger": {key: ledger.get(key) for key in ("R", "expected_R", "P", "expected_P",
-                                                         "rollouts", "sessions")},
+            "ledger": {
+                key: ledger.get(key)
+                for key in ("R", "expected_R", "P", "expected_P", "rollouts", "sessions")
+            },
         }
         report["modes"][mode] = info
         _check(problems, bool(rec.get("ok")), f"{mode}: mode record not ok: {rec.get('errors')}")
-        _check(problems, bool(sel.get("ok")) and bool(label), f"{mode}: no selection ({sel.get('error')})")
-        _check(problems, not info["fell_back"], f"{mode}: stages fell back {info['fell_back']}: "
-               + "; ".join(str(s.get("error")) for s in stages if s.get("fell_back")))
-        _check(problems, ledger.get("R") == h2_ledger.expected_rollouts(k)
-               and ledger.get("P") == h2_ledger.expected_sessions(k),
-               f"{mode}: ledger R={ledger.get('R')} P={ledger.get('P')} "
-               f"(want {h2_ledger.expected_rollouts(k)}/{h2_ledger.expected_sessions(k)})")
-        if hdir is None or not _check(problems, harness_tree.is_tree(ZI_SURFACE, hdir),
-                                      f"{mode}: selected harness missing at {hdir}"):
+        _check(
+            problems,
+            bool(sel.get("ok")) and bool(label),
+            f"{mode}: no selection ({sel.get('error')})",
+        )
+        _check(
+            problems,
+            not info["fell_back"],
+            f"{mode}: stages fell back {info['fell_back']}: "
+            + "; ".join(str(s.get("error")) for s in stages if s.get("fell_back")),
+        )
+        _check(
+            problems,
+            ledger.get("R") == h2_ledger.expected_rollouts(k)
+            and ledger.get("P") == h2_ledger.expected_sessions(k),
+            f"{mode}: ledger R={ledger.get('R')} P={ledger.get('P')} "
+            f"(want {h2_ledger.expected_rollouts(k)}/{h2_ledger.expected_sessions(k)})",
+        )
+        if hdir is None or not _check(
+            problems,
+            harness_tree.is_tree(ZI_SURFACE, hdir),
+            f"{mode}: selected harness missing at {hdir}",
+        ):
             continue
         tree = harness_tree.read_tree(ZI_SURFACE, hdir)
         tree_errs = ad.tree_problems(tree)
         _check(problems, not tree_errs, f"{mode}: selected harness invalid: {tree_errs}")
-        changed = sorted(sites.pid_of_file(rel) for rel in tree if tree[rel] != base_tree.get(rel))
+        changed = sorted(
+            pid
+            for rel in tree
+            if tree[rel] != base_tree.get(rel) and (pid := sites.pid_of_file(rel)) is not None
+        )
         info["changed_pids"] = changed
         _check(problems, bool(changed), f"{mode}: selected harness equals base")
         run_dir = Path(sel.get("chosen_run_dir") or "")
-        run = (json.loads((run_dir / "run.json").read_text(encoding="utf-8"))
-               if (run_dir / "run.json").is_file() else {})
+        run = (
+            json.loads((run_dir / "run.json").read_text(encoding="utf-8"))
+            if (run_dir / "run.json").is_file()
+            else {}
+        )
         applied = sorted((run.get("harness") or {}).get("changed_pids") or [])
         info["run_dir"] = str(run_dir)
         info["rollout_changed_pids"] = applied
-        _check(problems, applied == changed,
-               f"{mode}: rollout applied {applied}, harness changed {changed}")
+        _check(
+            problems,
+            applied == changed,
+            f"{mode}: rollout applied {applied}, harness changed {changed}",
+        )
         _check(problems, ad.delivered(run_dir), f"{mode}: selected rollout delivered nothing")
         if library:
-            ldir = library_store.Library(root=library_root / mode, domain=domain,
-                                         surface=ZI_SURFACE)
+            ldir = library_store.Library(
+                root=library_root / mode, domain=domain, surface=ZI_SURFACE
+            )
             exp = ldir.entry_dir(task_id) / "EXPERIENCE.md"
             info["experience"] = str(exp)
             info["library_index"] = str(ldir.index)
-            _check(problems, exp.is_file() and "Transferable lesson" in exp.read_text(encoding="utf-8"),
-                   f"{mode}: EXPERIENCE.md missing or has no lesson ({exp})")
+            _check(
+                problems,
+                exp.is_file() and "Transferable lesson" in exp.read_text(encoding="utf-8"),
+                f"{mode}: EXPERIENCE.md missing or has no lesson ({exp})",
+            )
             _check(problems, ldir.index.is_file(), f"{mode}: library INDEX.md missing")
-            _check(problems, harness_tree.read_tree(ZI_SURFACE, ldir.entry_dir(task_id) / "harness")
-                   == tree, f"{mode}: library entry harness differs from the selected harness")
-            _check(problems, any(lbl.startswith("experience.") for lbl in prop.labels),
-                   f"{mode}: no experience session ran")
+            _check(
+                problems,
+                harness_tree.read_tree(ZI_SURFACE, ldir.entry_dir(task_id) / "harness") == tree,
+                f"{mode}: library entry harness differs from the selected harness",
+            )
+            _check(
+                problems,
+                any(lbl.startswith("experience.") for lbl in prop.labels),
+                f"{mode}: no experience session ran",
+            )
         if k > 1:
-            _check(problems, any(lbl.startswith("select.") for lbl in prop.labels),
-                   f"{mode}: no select session ran at k={k}")
+            _check(
+                problems,
+                any(lbl.startswith("select.") for lbl in prop.labels),
+                f"{mode}: no select session ran at k={k}",
+            )
 
     report["problems"] = problems
     report["ok"] = not problems
@@ -245,10 +312,12 @@ def run_smoke(
 
 def format_report(report: dict) -> str:
     """冒烟报告的人读版。"""
-    lines = [f"[smoke] {'PASS' if report['ok'] else 'FAIL'}  task={report['task']} "
-             f"domain={report['domain']} k={report['k']}",
-             f"  sessions run: {', '.join(report['labels']) or '(none)'}",
-             f"  summary: {report['summary']}"]
+    lines = [
+        f"[smoke] {'PASS' if report['ok'] else 'FAIL'}  task={report['task']} "
+        f"domain={report['domain']} k={report['k']}",
+        f"  sessions run: {', '.join(report['labels']) or '(none)'}",
+        f"  summary: {report['summary']}",
+    ]
     for mode, info in report["modes"].items():
         led = info.get("ledger") or {}
         lines += [
