@@ -19,7 +19,6 @@
 from __future__ import annotations
 
 import json
-import re
 
 from ..app.models import GENRE_GENERATABLE, GENRE_VALUES
 from ..control_plane.llm.tiers import ModelTier
@@ -30,6 +29,7 @@ from ..control_plane.skill_contract import (
     SkillContract,
     SkillTrigger,
 )
+from ..llm_json import extract_llm_json_array_tolerant
 from ..writing_profiles import (
     build_selection_profile_envelope,
     compile_system_prompt,
@@ -246,31 +246,6 @@ def _build_prompt(
 # ── 解析 ───────────────────────────────────────────────────────────────────────
 
 
-def _extract_block(text: str) -> str:
-    m = re.search(r"```settings\s*(.*?)\s*```", text, re.DOTALL)
-    if m:
-        return m.group(1).strip()
-    m2 = re.search(r"```settings\s*(.*)", text, re.DOTALL)
-    if m2:
-        return m2.group(1).strip()
-    m3 = re.search(r"\[.*\]", text, re.DOTALL)
-    return m3.group(0).strip() if m3 else ""
-
-
-def _load_json_array(raw: str):
-    """逐步补收尾符号抢救被截断的 JSON 数组（抄 volume_plan_skill._parse_plans）。"""
-    if not raw:
-        return None
-    for suffix in ("", "]", "}]", '"}]', '"}}]'):
-        try:
-            parsed = json.loads(raw + suffix)
-            if isinstance(parsed, list):
-                return parsed
-        except json.JSONDecodeError:
-            continue
-    return None
-
-
 def _norm_ranks(val) -> list[str]:
     if not isinstance(val, list):
         return []
@@ -331,7 +306,11 @@ def _parse_candidates(
     """解析 LLM 输出为候选列表。失败/同质/不达标返回 None（触发升档/兜底）。"""
     avoid = avoid or []
     locked_fields = set(locked_fields or [])
-    parsed = _load_json_array(_extract_block(text))
+    parsed = extract_llm_json_array_tolerant(
+        text,
+        fence_tags=("settings",),
+        suffixes=("", "]", "}]", '"}]', '"}}]'),
+    )
     if not parsed:
         return None
 

@@ -6,8 +6,6 @@
 
 from __future__ import annotations
 
-import json
-import re
 from typing import Any
 
 from ..control_plane.llm.tiers import ModelTier
@@ -18,6 +16,7 @@ from ..control_plane.skill_contract import (
     SkillContract,
     SkillTrigger,
 )
+from ..llm_json import extract_llm_json
 from ..writing_profiles import compile_system_prompt, get_project_writing_profile
 
 _CONTRACT = SkillContract(
@@ -183,21 +182,8 @@ def _parse_beats_strict(
     合格 = 解析出非空 JSON 数组、每条含 beat_type/summary、末尾有 hook beat
     （与 DoD has_beats/has_hook 对齐——校验器拦截即视为该档失败）。
     """
-    text_s = text.strip()
-    data = None
-    if text_s.startswith("["):
-        try:
-            data = json.loads(text_s)
-        except json.JSONDecodeError:
-            data = None
-    if data is None:
-        m = re.search(r"```(?:json)?\s*(\[.*?\])\s*```", text_s, re.DOTALL)
-        if m:
-            try:
-                data = json.loads(m.group(1))
-            except json.JSONDecodeError:
-                data = None
-    if not isinstance(data, list) or not data:
+    data = extract_llm_json(text, list)
+    if not data:
         return None
     beats = [b for b in data if isinstance(b, dict) and b.get("beat_type") and b.get("summary")]
     if not beats:
@@ -242,19 +228,8 @@ def _parse_beats(text: str, *, content_language: str = "zh-CN") -> list[dict]:
                 "value_axis": "answer to question",
             },
         ]
-    text = text.strip()
-    # 尝试直接解析 JSON 数组
-    if text.startswith("["):
-        try:
-            return json.loads(text)
-        except json.JSONDecodeError:
-            pass
-    # 从 markdown 代码块提取
-    m = re.search(r"```(?:json)?\s*(\[.*?\])\s*```", text, re.DOTALL)
-    if m:
-        try:
-            return json.loads(m.group(1))
-        except json.JSONDecodeError:
-            pass
+    data = extract_llm_json(text, list)
+    if data is not None:
+        return data
     # 最后兜底：返回单条 setup beat
-    return [{"beat_type": "setup", "summary": text[:100], "value_axis": "未知"}]
+    return [{"beat_type": "setup", "summary": text.strip()[:100], "value_axis": "未知"}]

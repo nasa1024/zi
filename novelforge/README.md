@@ -7,10 +7,11 @@ name). It is served by FastAPI from `novelforge.app.main:app` and stores each
 project in its own SQLite database (`<NOVELFORGE_DATA>/<project_id>/novel.db`)
 plus L0 draft files on disk.
 
-The seven top-level modules are the shared foundation that every subpackage
+The eight top-level modules are the shared foundation that every subpackage
 imports: shared Pydantic/dataclass contracts, runtime configuration, prefixed
-IDs, language-aware text metrics, FTS5 tokenization, and the writing-profile
-catalog. The twelve subpackages split the system by responsibility: HTTP
+IDs, tolerant LLM JSON extraction, language-aware text metrics, FTS5
+tokenization, and the writing-profile catalog. The twelve subpackages split the
+system by responsibility: HTTP
 surface (`app`), chapter pipeline and LLM access (`control_plane`), pipeline
 skills (`skills`), future intent (`planning`), layered memory (`memory`),
 deterministic checks (`validators`), the canon promotion gate (`governance`),
@@ -36,6 +37,8 @@ candidate dedup (`dedup`), and persistence (`db`).
   `effective_memory_settings()`, `memory_env_overrides()`;
   `PROJECT_MEMORY_META_KEY`, `DEFAULT_PROJECT_MEMORY_SETTINGS`.
 - `ids.py`: `new_id(prefix)`.
+- `llm_json.py`: `extract_llm_json(text, expect=list, *, fence_tags=(), scan_prose=True)`
+  and `extract_llm_json_array_tolerant(text, *, fence_tags=(), allow_unclosed_fence=True, allow_unclosed_bracket=False, suffixes=..., allow_single_dict=False)`.
 - `text_metrics.py`: `count_words()`, `count_characters()`,
   `count_content_units(text, language)`, `language_matches(text, language)`,
   `iter_words()`, `tail_paragraphs(text, *, english, budget=None)` (end of a

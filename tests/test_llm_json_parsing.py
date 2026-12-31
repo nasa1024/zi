@@ -18,7 +18,9 @@ from novelforge.control_plane.llm.fake_provider import FakeProvider
 from novelforge.control_plane.llm.gateway import LLMGateway
 from novelforge.control_plane.skill_base import SkillContext
 from novelforge.dedup.dedup_engine import DeduplicationEngine
-from novelforge.skills.continuity_check_skill import _run_soft_check, extract_llm_json
+from novelforge.llm_json import extract_llm_json, extract_llm_json_array_tolerant
+from novelforge.skills.continuity_check_skill import _run_soft_check
+from novelforge.skills.continuity_check_skill import extract_llm_json as continuity_extract_llm_json
 from novelforge.skills.craft_check_skill import _check_flat_character_llm
 
 EVIDENCE = "林舟把剑递给了陌生人"
@@ -90,6 +92,112 @@ class TestExtractLlmJson:
     def test_garbage_returns_none(self, text):
         assert extract_llm_json(text, list) is None
         assert extract_llm_json(text, dict) is None
+
+    def test_tuple_expect_accepts_list_or_dict(self):
+        assert extract_llm_json('[{"a": 1}]', (list, dict)) == [{"a": 1}]
+        assert extract_llm_json('{"options": [1, 2]}', (list, dict)) == {"options": [1, 2]}
+        assert extract_llm_json('prefix {"k": "v"} suffix', (list, dict)) == {"k": "v"}
+
+    def test_fence_tags_and_scan_prose_false(self):
+        tagged = 'Intro text\n```proposals\n[{"op": "add"}]\n```\nOutro'
+        assert extract_llm_json(
+            tagged, list, fence_tags=("proposals", "json"), scan_prose=False
+        ) == [{"op": "add"}]
+        json_tagged = 'Intro\n```json\n[{"op": "update"}]\n```'
+        assert extract_llm_json(
+            json_tagged, list, fence_tags=("proposals", "json"), scan_prose=False
+        ) == [{"op": "update"}]
+        # Bare JSON still parses with scan_prose=False
+        assert (
+            extract_llm_json("[]", list, fence_tags=("proposals", "json"), scan_prose=False) == []
+        )
+        # Prose-wrapped without a matching fence is rejected when scan_prose=False
+        prose_only = 'Here are proposals: [{"op": "add"}]'
+        assert (
+            extract_llm_json(prose_only, list, fence_tags=("proposals", "json"), scan_prose=False)
+            is None
+        )
+
+    def test_continuity_check_skill_reexport(self):
+        assert continuity_extract_llm_json is extract_llm_json
+
+
+class TestExtractLlmJsonArrayTolerant:
+    def test_closed_and_unclosed_named_fences(self):
+        closed = '```settings\n[{"genre": "xuanhuan"}]\n```'
+        assert extract_llm_json_array_tolerant(closed, fence_tags=("settings",)) == [
+            {"genre": "xuanhuan"}
+        ]
+        unclosed = '```plans\n[{"chapter": 1, "title": "Opening"'
+        assert extract_llm_json_array_tolerant(
+            unclosed,
+            fence_tags=("plans",),
+            suffixes=("", "]", "}]", '"}]'),
+        ) == [{"chapter": 1, "title": "Opening"}]
+
+    @pytest.mark.parametrize(
+        ("raw", "suffixes", "expected"),
+        [
+            ('[{"a": 1}]', ("", "]", "}]", '"}]', '"}}]'), [{"a": 1}]),
+            ('[{"a": 1}', ("", "]", "}]", '"}]', '"}}]'), [{"a": 1}]),
+            ('[{"a": 1', ("", "]", "}]", '"}]', '"}}]'), [{"a": 1}]),
+            ('[{"a": "x', ("", "]", "}]", '"}]', '"}}]'), [{"a": "x"}]),
+            ('[{"a": {"b": "x', ("", "]", "}]", '"}]', '"}}]'), [{"a": {"b": "x"}}]),
+            (
+                '[{"find": "x", "replace": "y',
+                ("", "]", "}]", '"}]'),
+                [{"find": "x", "replace": "y"}],
+            ),
+            (
+                '[{"op": "add", "new": {"k": 1}',
+                ("", "]", "}]", "}]}"),
+                [{"op": "add", "new": {"k": 1}}],
+            ),
+        ],
+    )
+    def test_suffix_recovery_across_caller_tuples(self, raw, suffixes, expected):
+        assert (
+            extract_llm_json_array_tolerant(
+                raw,
+                allow_unclosed_bracket=True,
+                suffixes=suffixes,
+            )
+            == expected
+        )
+
+    def test_allow_unclosed_bracket_flag(self):
+        truncated = '说明：\n[{"find": "old", "replace": "new"}'
+        assert extract_llm_json_array_tolerant(truncated, allow_unclosed_bracket=False) is None
+        assert extract_llm_json_array_tolerant(
+            truncated,
+            fence_tags=("json", "patches"),
+            allow_unclosed_bracket=True,
+            suffixes=("", "]", "}]", '"}]'),
+        ) == [{"find": "old", "replace": "new"}]
+
+    def test_allow_single_dict(self):
+        single = '```proposals\n{"op": "add", "entity": "林舟"}\n```'
+        assert (
+            extract_llm_json_array_tolerant(
+                single,
+                fence_tags=("proposals",),
+                suffixes=("", "]", "}]", "}]}"),
+                allow_single_dict=False,
+            )
+            is None
+        )
+        assert extract_llm_json_array_tolerant(
+            single,
+            fence_tags=("proposals",),
+            suffixes=("", "]", "}]", "}]}"),
+            allow_single_dict=True,
+        ) == [{"op": "add", "entity": "林舟"}]
+
+    def test_empty_or_invalid_returns_none(self):
+        assert extract_llm_json_array_tolerant("") is None
+        assert (
+            extract_llm_json_array_tolerant("not json at all", allow_unclosed_bracket=True) is None
+        )
 
 
 # ── continuity 软检查 ────────────────────────────────────────────────────────
