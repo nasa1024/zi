@@ -447,6 +447,8 @@ export default function SettingsWorkspacePage(): JSX.Element {
             >
               <option value="md">Markdown (.md)</option>
               <option value="txt">纯文本 (.txt)</option>
+              <option value="docx">Word 文档 (.docx)</option>
+              <option value="epub">电子书 (.epub)</option>
             </select>
           </div>
           {exportScope === 'book' && (

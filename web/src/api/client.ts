@@ -1439,8 +1439,14 @@ export const api = {
       res.headers.get('Content-Disposition'),
       fallbackName,
     );
+    const fallbackContentTypes: Record<ExportProjectParams['format'], string> = {
+      md: 'text/markdown; charset=utf-8',
+      txt: 'text/plain; charset=utf-8',
+      docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+      epub: 'application/epub+zip',
+    };
     const contentType = res.headers.get('Content-Type')
-      ?? (params.format === 'md' ? 'text/markdown; charset=utf-8' : 'text/plain; charset=utf-8');
+      ?? fallbackContentTypes[params.format];
     return { blob, filename, contentType };
   },
 

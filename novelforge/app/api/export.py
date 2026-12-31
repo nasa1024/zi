@@ -1,8 +1,8 @@
-"""作品、单章与世界观只读导出端点（Markdown / TXT）。
+"""作品、单章与世界观只读导出端点（Markdown / TXT / DOCX / EPUB）。
 
 GET /v1/{project_id}/export
   query params:
-    - format: md | txt (default: md)
+    - format: md | txt | docx | epub (default: md)
     - scope: book | chapter | bible (default: book)
     - chapter_no: int >= 1 (scope=chapter 时必填)
     - include_bible: bool (default: False; scope=book 时可附加 Story Bible)
@@ -13,15 +13,19 @@ GET /v1/{project_id}/export
 from __future__ import annotations
 
 import re
-from typing import Literal
+import sqlite3
+from typing import Any, Literal
 from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import Response
 
+from ...db.connection import project_content_language
 from ...db.l0 import resolve_draft_path
 from ...memory.bible_render import render_bible
 from ..deps import ProjectRegistry, get_registry
+from .export_docx import build_docx
+from .export_epub import build_epub
 
 router = APIRouter(tags=["export"])
 
@@ -32,6 +36,17 @@ _CHAPTER_PREFIX_RE = re.compile(
     r"^\s*(?:第\s*[0-9零一二三四五六七八九十百千两]+\s*[章回节卷]|chapter\s+\w+)",
     re.IGNORECASE,
 )
+_VOLUME_PREFIX_RE = re.compile(
+    r"^\s*(?:第\s*[0-9零一二三四五六七八九十百千两]+\s*[卷部册]|(?:volume|vol\.?|book|part)\s+\w+)",
+    re.IGNORECASE,
+)
+
+_MEDIA_TYPES: dict[str, str] = {
+    "md": "text/markdown; charset=utf-8",
+    "txt": "text/plain; charset=utf-8",
+    "docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    "epub": "application/epub+zip",
+}
 
 
 def sanitize_filename_stem(raw: str, fallback: str = "manuscript") -> str:
@@ -94,13 +109,120 @@ def _markdown_bible_to_txt(bible_md: str) -> str:
     return "\n".join(out_lines).strip() + "\n"
 
 
-def _chapter_heading(chapter_no: int, title: str | None) -> str:
+def _is_english_language(language: str) -> bool:
+    return (language or "").strip().lower().startswith("en")
+
+
+def _chapter_heading(chapter_no: int, title: str | None, language: str = "zh-CN") -> str:
     clean_title = (title or "").strip()
+    if _is_english_language(language):
+        if not clean_title:
+            return f"Chapter {chapter_no}"
+        if _CHAPTER_PREFIX_RE.match(clean_title):
+            return clean_title
+        return f"Chapter {chapter_no}: {clean_title}"
     if not clean_title:
         return f"第 {chapter_no} 章"
     if _CHAPTER_PREFIX_RE.match(clean_title):
         return clean_title
     return f"第 {chapter_no} 章 {clean_title}"
+
+
+def _volume_heading(volume_no: int, title: str | None, language: str = "zh-CN") -> str:
+    clean_title = (title or "").strip()
+    if _is_english_language(language):
+        if not clean_title:
+            return f"Volume {volume_no}"
+        if _VOLUME_PREFIX_RE.match(clean_title):
+            return clean_title
+        return f"Volume {volume_no}: {clean_title}"
+    if not clean_title:
+        return f"第 {volume_no} 卷"
+    if _VOLUME_PREFIX_RE.match(clean_title):
+        return clean_title
+    return f"第 {volume_no} 卷 {clean_title}"
+
+
+def _load_volumes(conn: sqlite3.Connection) -> list[dict[str, Any]]:
+    """只读加载分卷定义（按卷号升序）。"""
+    try:
+        rows = conn.execute(
+            "SELECT volume_no, title, synopsis, start_chapter, end_chapter"
+            " FROM volumes"
+            " ORDER BY volume_no ASC"
+        ).fetchall()
+    except sqlite3.Error:
+        return []
+    return [
+        {
+            "volume_no": int(row["volume_no"]),
+            "title": row["title"],
+            "synopsis": row["synopsis"],
+            "start_chapter": int(row["start_chapter"])
+            if row["start_chapter"] is not None
+            else None,
+            "end_chapter": int(row["end_chapter"]) if row["end_chapter"] is not None else None,
+        }
+        for row in rows
+    ]
+
+
+def _group_chapters_by_volume(
+    chapters: list[dict[str, Any]],
+    volumes: list[dict[str, Any]],
+    language: str,
+) -> list[dict[str, Any]]:
+    """按分卷章节范围对已排序章节分组；无分卷或无匹配时回退为平铺章节。"""
+    enriched = [
+        {
+            **ch,
+            "heading": _chapter_heading(int(ch["chapter"]), ch.get("title"), language=language),
+        }
+        for ch in chapters
+    ]
+    if not enriched:
+        return []
+
+    ranged_volumes = [v for v in volumes if v.get("start_chapter") is not None]
+    if not ranged_volumes:
+        return [{"volume": None, "chapters": enriched}]
+
+    # Resolve open-ended volumes so they stop before the next volume's start_chapter.
+    resolved_ranges: list[tuple[dict[str, Any], int, int | None]] = []
+    for idx, vol in enumerate(ranged_volumes):
+        start_ch = int(vol["start_chapter"])
+        end_ch: int | None = vol["end_chapter"]
+        if end_ch is None and idx + 1 < len(ranged_volumes):
+            next_start = int(ranged_volumes[idx + 1]["start_chapter"])
+            if next_start > start_ch:
+                end_ch = next_start - 1
+        vol_info = {
+            **vol,
+            "heading": _volume_heading(int(vol["volume_no"]), vol.get("title"), language=language),
+        }
+        resolved_ranges.append((vol_info, start_ch, end_ch))
+
+    groups: list[dict[str, Any]] = []
+    current_vol_no: int | None = None
+    current_group: dict[str, Any] | None = None
+
+    for ch in enriched:
+        cno = int(ch["chapter"])
+        matched_vol: dict[str, Any] | None = None
+        for vol_info, start_ch, end_ch in resolved_ranges:
+            if cno >= start_ch and (end_ch is None or cno <= end_ch):
+                matched_vol = vol_info
+                break
+
+        matched_vol_no = int(matched_vol["volume_no"]) if matched_vol is not None else None
+        if current_group is None or matched_vol_no != current_vol_no:
+            current_group = {"volume": matched_vol, "chapters": [ch]}
+            groups.append(current_group)
+            current_vol_no = matched_vol_no
+        else:
+            current_group["chapters"].append(ch)
+
+    return groups
 
 
 def _load_latest_chapters(
@@ -154,13 +276,13 @@ def _load_latest_chapters(
 @router.get("/{project_id}/export")
 def export_project(
     project_id: str,
-    format: Literal["md", "txt"] = Query(default="md"),
+    format: Literal["md", "txt", "docx", "epub"] = Query(default="md"),
     scope: Literal["book", "chapter", "bible"] = Query(default="book"),
     chapter_no: int | None = Query(default=None, ge=1),
     include_bible: bool = Query(default=False),
     registry: ProjectRegistry = Depends(get_registry),
 ):
-    """导出全书、单章或 Story Bible 为 UTF-8 Markdown 或纯文本附件。"""
+    """导出全书、单章或 Story Bible 为 Markdown、纯文本、DOCX 或 EPUB 附件。"""
     meta = registry.get(project_id)
     if meta is None:
         raise HTTPException(404, f"项目不存在: {project_id}")
@@ -168,46 +290,99 @@ def export_project(
     if scope == "chapter" and chapter_no is None:
         raise HTTPException(422, "scope=chapter 时必须提供 chapter_no")
 
+    payload: bytes
     conn = registry.open_conn(project_id)
     try:
-        if scope == "bible":
-            bible_md, _ = render_bible(conn, fmt="markdown")
-            content = bible_md if format == "md" else _markdown_bible_to_txt(bible_md)
-        elif scope == "chapter":
-            chapters = _load_latest_chapters(conn, db_path=meta.db_path, chapter_no=chapter_no)
-            if not chapters:
-                raise HTTPException(404, f"第 {chapter_no} 章不存在")
-            ch = chapters[0]
-            heading = _chapter_heading(ch["chapter"], ch["title"])
-            if format == "md":
-                content = f"# {heading}\n\n{ch['text']}\n"
+        if format in ("md", "txt"):
+            if scope == "bible":
+                bible_md, _ = render_bible(conn, fmt="markdown")
+                content = bible_md if format == "md" else _markdown_bible_to_txt(bible_md)
+            elif scope == "chapter":
+                chapters = _load_latest_chapters(conn, db_path=meta.db_path, chapter_no=chapter_no)
+                if not chapters:
+                    raise HTTPException(404, f"第 {chapter_no} 章不存在")
+                ch = chapters[0]
+                heading = _chapter_heading(ch["chapter"], ch["title"])
+                if format == "md":
+                    content = f"# {heading}\n\n{ch['text']}\n"
+                else:
+                    content = f"{heading}\n\n{ch['text']}\n"
             else:
-                content = f"{heading}\n\n{ch['text']}\n"
+                chapters = _load_latest_chapters(conn, db_path=meta.db_path)
+                parts: list[str] = []
+                if format == "md":
+                    parts.append(f"# {meta.name}\n")
+                    for ch in chapters:
+                        heading = _chapter_heading(ch["chapter"], ch["title"])
+                        parts.append(f"\n## {heading}\n\n{ch['text']}\n")
+                    if include_bible:
+                        bible_md, _ = render_bible(conn, fmt="markdown")
+                        parts.append(f"\n---\n\n{bible_md.rstrip()}\n")
+                else:
+                    parts.append(f"{meta.name}\n")
+                    for ch in chapters:
+                        heading = _chapter_heading(ch["chapter"], ch["title"])
+                        parts.append(f"\n{heading}\n\n{ch['text']}\n")
+                    if include_bible:
+                        bible_md, _ = render_bible(conn, fmt="markdown")
+                        bible_txt = _markdown_bible_to_txt(bible_md)
+                        parts.append(f"\n====================\n\n{bible_txt}")
+                content = "".join(parts)
+            payload = content.encode("utf-8")
         else:
-            chapters = _load_latest_chapters(conn, db_path=meta.db_path)
-            parts: list[str] = []
-            if format == "md":
-                parts.append(f"# {meta.name}\n")
-                for ch in chapters:
-                    heading = _chapter_heading(ch["chapter"], ch["title"])
-                    parts.append(f"\n## {heading}\n\n{ch['text']}\n")
-                if include_bible:
-                    bible_md, _ = render_bible(conn, fmt="markdown")
-                    parts.append(f"\n---\n\n{bible_md.rstrip()}\n")
+            language = project_content_language(conn)
+            bible_md_opt: str | None = None
+            groups: list[dict[str, Any]] = []
+
+            if scope == "bible":
+                bible_md_opt, _ = render_bible(conn, fmt="markdown")
+            elif scope == "chapter":
+                chapters = _load_latest_chapters(conn, db_path=meta.db_path, chapter_no=chapter_no)
+                if not chapters:
+                    raise HTTPException(404, f"第 {chapter_no} 章不存在")
+                ch = chapters[0]
+                groups = [
+                    {
+                        "volume": None,
+                        "chapters": [
+                            {
+                                **ch,
+                                "heading": _chapter_heading(
+                                    int(ch["chapter"]), ch.get("title"), language=language
+                                ),
+                            }
+                        ],
+                    }
+                ]
             else:
-                parts.append(f"{meta.name}\n")
-                for ch in chapters:
-                    heading = _chapter_heading(ch["chapter"], ch["title"])
-                    parts.append(f"\n{heading}\n\n{ch['text']}\n")
+                chapters = _load_latest_chapters(conn, db_path=meta.db_path)
+                volumes = _load_volumes(conn)
+                groups = _group_chapters_by_volume(chapters, volumes, language)
                 if include_bible:
-                    bible_md, _ = render_bible(conn, fmt="markdown")
-                    bible_txt = _markdown_bible_to_txt(bible_md)
-                    parts.append(f"\n====================\n\n{bible_txt}")
-            content = "".join(parts)
+                    bible_md_opt, _ = render_bible(conn, fmt="markdown")
+
+            if format == "docx":
+                payload = build_docx(
+                    project_name=meta.name,
+                    scope=scope,
+                    language=language,
+                    groups=groups,
+                    bible_md=bible_md_opt,
+                )
+            else:
+                payload = build_epub(
+                    project_id=project_id,
+                    project_name=meta.name,
+                    scope=scope,
+                    language=language,
+                    groups=groups,
+                    bible_md=bible_md_opt,
+                    chapter_no=chapter_no,
+                )
     finally:
         conn.close()
 
-    media_type = "text/markdown; charset=utf-8" if format == "md" else "text/plain; charset=utf-8"
+    media_type = _MEDIA_TYPES[format]
     disposition = build_content_disposition(
         meta.name,
         project_id,
@@ -216,7 +391,7 @@ def export_project(
         chapter_no=chapter_no,
     )
     return Response(
-        content=content.encode("utf-8"),
+        content=payload,
         media_type=media_type,
         headers={"Content-Disposition": disposition},
     )

@@ -1114,9 +1114,9 @@ export interface ColdStartJobInfo {
   finished_at?: string | null;
 }
 
-// ── Markdown / TXT Export ─────────────────────────────────────────────────────
+// ── Manuscript Export (Markdown / TXT / DOCX / EPUB) ──────────────────────────
 
-export type ExportFormat = 'md' | 'txt';
+export type ExportFormat = 'md' | 'txt' | 'docx' | 'epub';
 export type ExportScope = 'book' | 'chapter' | 'bible';
 
 export interface ExportProjectParams {

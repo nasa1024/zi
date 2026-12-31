@@ -1154,6 +1154,8 @@
   top: calc(100% + 8px);
   z-index: 120;
   min-width: 248px;
+  max-height: min(70vh, 460px);
+  overflow-y: auto;
   display: grid;
   gap: 4px;
   padding: 8px;
