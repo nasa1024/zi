@@ -1,0 +1,230 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { ApiError, api } from '../../api/client';
+import type { ChapterCard, ChapterContract, StoryMap } from '../../api/types';
+import { loadChapterWorkspaceData } from './WritingWorkspacePage';
+
+const STORY_MAP: StoryMap = {
+  plan: {
+    id: 'plan-1',
+    version: 2,
+    title: '潮汐列车',
+    premise: '深海列车载着失忆的乘客驶向时间尽头',
+    ending_direction: '找回被抹去的姓名并重启潮汐钟',
+    status: 'active',
+  },
+  arcs: [
+    {
+      id: 'arc-1',
+      title: '潮汐迷局',
+      arc_type: 'main',
+      summary: '揭开潮汐列车背后的时间循环',
+      priority: 1,
+      start_chapter: 1,
+      end_chapter: 10,
+      status: 'active',
+      milestones: [],
+    },
+  ],
+  volumes: [
+    {
+      id: 'vol-1',
+      volume_no: 1,
+      title: '第一卷 · 无名站台',
+      objective: '揭开第一封未来来信',
+      key_results: [
+        {
+          id: 'kr-1',
+          text: '确认寄件人身份',
+          status: 'pending',
+          evidence: '',
+        },
+      ],
+      start_chapter: 1,
+      end_chapter: 10,
+      status: 'active',
+      created_at: '2026-01-01T00:00:00Z',
+    },
+  ],
+  chapters: [
+    {
+      chapter: 4,
+      title: '潮汐钟',
+      goal: '读懂来自未来的信',
+      status: 'planned',
+      plan_version: 2,
+      locked: false,
+    },
+    {
+      chapter: 5,
+      title: '失名列车',
+      goal: '找回被抹去的名字',
+      status: 'planned',
+      plan_version: 2,
+      locked: false,
+    },
+  ],
+};
+
+const CONTRACT_CH4: ChapterContract = {
+  chapter: 4,
+  title: '潮汐钟',
+  goal: '读懂来自未来的信',
+  plan_version: 2,
+  locked: false,
+  arc_targets: [],
+  volume_kr_targets: [],
+  milestone_targets: [],
+  must_advance: [],
+  must_resolve: [],
+  must_include_entities: [],
+  must_not_reveal: [],
+  must_not_resolve: [],
+  forbidden_state_changes: [],
+  target_state: {},
+  success_criteria: [],
+  beats: [],
+};
+
+const CARD_CH4: ChapterCard = {
+  chapter: 4,
+  title: '潮汐钟',
+  goal: '读懂来自未来的信',
+  hook_text: '钟摆在午夜逆转',
+  status: 'planned',
+  plan_version: 2,
+  locked: false,
+  target_emotion: '悬疑',
+  beats: [],
+};
+
+function stubBaseWorkspaceCalls(options?: {
+  storyMap?: StoryMap;
+  contract?: ChapterContract | Error;
+  chapterCards?: ChapterCard[] | Error;
+}) {
+  vi.spyOn(api, 'storyMap').mockResolvedValue(options?.storyMap ?? STORY_MAP);
+  vi.spyOn(api, 'getChapterDraft').mockResolvedValue({
+    chapter: 4,
+    draft_text: '正文草稿',
+    word_count: 4,
+  });
+  if (options?.contract instanceof Error) {
+    vi.spyOn(api, 'getChapterContract').mockRejectedValue(options.contract);
+  } else {
+    vi.spyOn(api, 'getChapterContract').mockResolvedValue(options?.contract ?? CONTRACT_CH4);
+  }
+  vi.spyOn(api, 'getChapterAlignment').mockResolvedValue(null as never);
+  vi.spyOn(api, 'getChapterPlanVersions').mockResolvedValue([]);
+  vi.spyOn(api, 'listPipelineRuns').mockResolvedValue([]);
+  const listCardsSpy = options?.chapterCards instanceof Error
+    ? vi.spyOn(api, 'listChapterCards').mockRejectedValue(options.chapterCards)
+    : vi.spyOn(api, 'listChapterCards').mockResolvedValue(options?.chapterCards ?? [CARD_CH4]);
+
+  return { listCardsSpy };
+}
+
+describe('loadChapterWorkspaceData', () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it('skips listChapterCards when getChapterContract succeeds', async () => {
+    const { listCardsSpy } = stubBaseWorkspaceCalls({ contract: CONTRACT_CH4 });
+
+    const result = await loadChapterWorkspaceData('proj-1', 4);
+
+    expect(listCardsSpy).not.toHaveBeenCalled();
+    expect(result).not.toBeNull();
+    expect(result?.activeCard).toBeNull();
+    expect(result?.contract).toEqual(CONTRACT_CH4);
+    expect(result?.storyMap.chapters).toEqual(STORY_MAP.chapters);
+  });
+
+  it.each([404, 405, 501])(
+    'fetches only the active chapter card when getChapterContract fails with %i',
+    async (status) => {
+      const { listCardsSpy } = stubBaseWorkspaceCalls({
+        storyMap: { ...STORY_MAP, chapters: [] },
+        contract: new ApiError(`HTTP ${status}`, status),
+        chapterCards: [CARD_CH4],
+      });
+
+      const result = await loadChapterWorkspaceData('proj-1', 4);
+
+      expect(listCardsSpy).toHaveBeenCalledTimes(1);
+      expect(listCardsSpy).toHaveBeenCalledWith('proj-1', 4, 4);
+      expect(listCardsSpy).not.toHaveBeenCalledWith('proj-1', 1, 9999);
+      expect(result).not.toBeNull();
+      expect(result?.activeCard).toEqual(CARD_CH4);
+      expect(result?.contract).toMatchObject({
+        chapter: 4,
+        title: '潮汐钟',
+        goal: '读懂来自未来的信',
+        target_emotion: '悬疑',
+      });
+      expect(result?.storyMap.chapters).toEqual([
+        {
+          chapter: 4,
+          title: '潮汐钟',
+          goal: '读懂来自未来的信',
+          hook_text: '钟摆在午夜逆转',
+          status: 'planned',
+          plan_version: 2,
+          locked: false,
+          source_decision_id: undefined,
+        },
+      ]);
+    },
+  );
+
+  it('keeps storyMap.chapters intact when non-empty during contract fallback', async () => {
+    const { listCardsSpy } = stubBaseWorkspaceCalls({
+      storyMap: STORY_MAP,
+      contract: new ApiError('Not Found', 404),
+      chapterCards: [CARD_CH4],
+    });
+
+    const result = await loadChapterWorkspaceData('proj-1', 4);
+
+    expect(listCardsSpy).toHaveBeenCalledWith('proj-1', 4, 4);
+    expect(result?.storyMap.chapters).toEqual(STORY_MAP.chapters);
+  });
+
+  it('cancels stale requests after the fallback listChapterCards await', async () => {
+    let resolveCards!: (cards: ChapterCard[]) => void;
+    const pendingCards = new Promise<ChapterCard[]>((resolve) => {
+      resolveCards = resolve;
+    });
+
+    vi.spyOn(api, 'storyMap').mockResolvedValue(STORY_MAP);
+    vi.spyOn(api, 'getChapterDraft').mockResolvedValue({ chapter: 4, draft_text: '', word_count: 0 });
+    vi.spyOn(api, 'getChapterContract').mockRejectedValue(new ApiError('Not Found', 404));
+    vi.spyOn(api, 'getChapterAlignment').mockResolvedValue(null as never);
+    vi.spyOn(api, 'getChapterPlanVersions').mockResolvedValue([]);
+    vi.spyOn(api, 'listPipelineRuns').mockResolvedValue([]);
+    const listCardsSpy = vi.spyOn(api, 'listChapterCards').mockReturnValue(pendingCards);
+
+    let stale = false;
+    const loadPromise = loadChapterWorkspaceData('proj-1', 4, () => stale);
+
+    // Wait for Promise.all to settle and trigger the fallback call.
+    await vi.waitFor(() => {
+      expect(listCardsSpy).toHaveBeenCalledWith('proj-1', 4, 4);
+    });
+
+    stale = true;
+    resolveCards([CARD_CH4]);
+
+    const result = await loadPromise;
+    expect(result).toBeNull();
+  });
+
+  it('propagates non-fallback server errors instead of swallowing them', async () => {
+    const { listCardsSpy } = stubBaseWorkspaceCalls({
+      contract: new ApiError('Internal Server Error', 500),
+    });
+
+    await expect(loadChapterWorkspaceData('proj-1', 4)).rejects.toThrow('Internal Server Error');
+    expect(listCardsSpy).not.toHaveBeenCalled();
+  });
+});

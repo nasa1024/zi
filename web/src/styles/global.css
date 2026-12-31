@@ -17,6 +17,16 @@
   --orange-text:#B53A00; /* 小字号橙色文字：暖纸上保持可读 */
   --mint:     #16D6B4;   /* 薄荷青 */
   --purpleA:  #9B5CFF;   /* 仅作小面积点缀 */
+  --status-success-bg: var(--lime);
+  --status-success-fg: var(--ink);
+  --status-warning-bg: var(--orange);
+  --status-warning-fg: var(--ink);
+  --status-danger-bg:  var(--pink);
+  --status-danger-fg:  var(--ink);
+  --status-info-bg:    var(--blue);
+  --status-info-fg:    var(--cream);
+  --status-neutral-bg: var(--cream-2);
+  --status-neutral-fg: var(--ink-soft);
   --shadow:   6px 6px 0 var(--ink);
   --shadow-sm:4px 4px 0 var(--ink);
   --shadow-lg:10px 10px 0 var(--ink);
@@ -135,6 +145,21 @@ h1,h2,h3{font-family:var(--font-disp);font-weight:800;line-height:.98;letter-spa
 .btn.pink{background:var(--pink);color:var(--ink)}
 .btn.blue{background:var(--blue);color:var(--cream)}
 .btn.ghost{background:transparent}
+
+/* 语义状态胶囊 */
+.status-chip{
+  display:inline-flex;align-items:center;gap:.35em;
+  padding:4px 10px;
+  border:2px solid var(--ink);border-radius:999px;
+  background:var(--status-neutral-bg);color:var(--status-neutral-fg);
+  font-family:var(--font-mono);font-size:.72rem;font-weight:700;line-height:1.2;
+  white-space:nowrap;flex-shrink:0;
+}
+.status-chip.is-success{background:var(--status-success-bg);color:var(--status-success-fg)}
+.status-chip.is-warning{background:var(--status-warning-bg);color:var(--status-warning-fg)}
+.status-chip.is-danger{background:var(--status-danger-bg);color:var(--status-danger-fg)}
+.status-chip.is-info{background:var(--status-info-bg);color:var(--status-info-fg)}
+.status-chip.is-neutral{background:var(--status-neutral-bg);color:var(--status-neutral-fg)}
 
 /* ============================== NAV ============================== */
 .nav{

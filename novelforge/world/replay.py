@@ -146,37 +146,6 @@ def replay_numeric(
     return out
 
 
-def replay_gimmick(conn: sqlite3.Connection, N: int, branch_id: str | None = None) -> dict:
-    """Returns {gimmick_name: {id, cooldown, last_use}} as of chapter N."""
-    branch_sql, branch_params = build_branch_filter(conn, branch_id)
-    rules = conn.execute(
-        "SELECT x.id, x.gimmick_name, x.cooldown_chapters"
-        " FROM gimmick_rules x"
-        " LEFT JOIN facts f ON f.id=x.source_fact_id"
-        f" WHERE x.valid_from_chapter<=? AND {_AS_OF}"
-        f" {branch_sql}",
-        (N, N, N) + branch_params,
-    ).fetchall()
-    out = {
-        r["gimmick_name"]: {"id": r["id"], "cooldown": r["cooldown_chapters"], "last_use": None}
-        for r in rules
-    }
-    uses = conn.execute(
-        "SELECT g.gimmick_name, MAX(x.use_chapter) AS last_use"
-        " FROM gimmick_usage_log x"
-        " JOIN gimmick_rules g ON g.id=x.gimmick_id"
-        " LEFT JOIN facts f ON f.id=x.source_fact_id"
-        f" WHERE x.use_chapter<=? AND {_AS_OF}"
-        f" {branch_sql}"
-        " GROUP BY g.gimmick_name",
-        (N, N, N) + branch_params,
-    ).fetchall()
-    for u in uses:
-        if u["gimmick_name"] in out:
-            out[u["gimmick_name"]]["last_use"] = u["last_use"]
-    return out
-
-
 _ENTITY_NAME_CHUNK_SIZE = 500
 
 
@@ -263,25 +232,3 @@ def branch_world_snapshot(
         "item_ownership": items,
         "numeric_facts": numeric,
     }
-
-
-def load_timeline(
-    conn: sqlite3.Connection,
-    N: int | None = None,
-    branch_id: str | None = None,
-) -> list:
-    """All canon timeline_events, optionally filtered to chapter <= N."""
-    branch_sql, branch_params = build_branch_filter(conn, branch_id)
-    sql = (
-        "SELECT x.* FROM timeline_events x"
-        " LEFT JOIN facts f ON f.id=x.source_fact_id"
-        " WHERE (x.source_fact_id IS NULL OR f.status='canon')"
-    )
-    params: tuple = ()
-    if N is not None:
-        sql += " AND x.chapter<=?"
-        params = (N,)
-    if branch_sql:
-        sql += " " + branch_sql
-        params = params + branch_params
-    return conn.execute(sql + " ORDER BY x.story_time_start", params).fetchall()

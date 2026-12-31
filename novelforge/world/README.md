@@ -12,9 +12,8 @@ The world-state layer: it projects committed canon facts into hard-state `*_log`
   - `reproject_affected(entity_id, conn) -> None`: after a retcon or revert, deletes the entity's derived rows (including whole item ledgers it touches) and replays the entity's open canon facts in chapter order.
 - `replay.py` (read side, design section 16.9)
   - `get_world_state(as_of_chapter, conn, branch_id=None) -> WorldState`: factory for the lazy `novelforge.validators.types.WorldState`.
-  - `replay_power`, `replay_knowledge`, `replay_items`, `replay_numeric`, `replay_gimmick`, each `(conn, N, branch_id=None) -> dict`. Return shapes: power is `{entity_id: rank_order}`, knowledge is `{knower: {secret_key: state}}`, items is `{(owner, item): quantity}`, numeric is `{(entity, metric_key): {value, unit}}`, gimmick is `{name: {id, cooldown, last_use}}`.
+  - `replay_power`, `replay_knowledge`, `replay_items`, `replay_numeric`, each `(conn, N, branch_id=None) -> dict`. Return shapes: power is `{entity_id: rank_order}`, knowledge is `{knower: {secret_key: state}}`, items is `{(owner, item): quantity}`, numeric is `{(entity, metric_key): {value, unit}}`.
   - `branch_world_snapshot(conn, as_of_chapter, branch_id) -> dict`: JSON-serialisable snapshot with entity ids mapped to canonical names and power ranks mapped to rank names. `branch_id=None` gives the mainline view.
-  - `load_timeline(conn, N=None, branch_id=None) -> list`: canon `timeline_events` ordered by `story_time_start`.
 - `branch.py`
   - `build_branch_filter(conn, branch_id) -> (sql, params)`: an `AND (...)` fragment for queries that alias the log table as `x` and `LEFT JOIN facts f`. It returns `('', ())` when `branch_id` is `None`.
 - `branch_merge.py` (carries the POST-v15 P1#3 tag in code comments)

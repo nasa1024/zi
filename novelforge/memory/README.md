@@ -4,7 +4,7 @@
 The layered memory subsystem that feeds chapter generation. L0 is the draft text (files plus the `drafts_fts` full-text index). L1 is a set of traceable "atoms" derived from fact proposals, each anchored to an evidence line in L0. L2 splits each chapter into scenes with short summaries and embeddings. L3 emits canon-type proposals (world rules, new entities, foreshadowing, constraints) from chapter text. On top of these, `recall.py` assembles the prompt context, `bible_render.py` renders canon facts, and `maintenance.py` reports health and rebuilds the derived layers from L0 and the business tables. Canon facts are never written by this package; it only produces proposals and derived indexes.
 
 ## Interface
-`__init__.py` re-exports the embedding, L2, L3, recall and vector-store symbols below. L1 atoms, `bible_render`, `maintenance` and `pipeline_manager` must be imported from their modules.
+`__init__.py` re-exports the embedding, L2, L3, recall and vector-store symbols below. L1 atoms, `bible_render` and `maintenance` must be imported from their modules.
 
 - `embedding.py`
   - `Embedder` (runtime-checkable protocol: `dim`, `name`, `version`, `embed(texts)`).
@@ -28,7 +28,6 @@ The layered memory subsystem that feeds chapter generation. L0 is the draft text
   - `rrf_fuse(rank_lists, k=60)` and `search_similar_scenes(conn, embedder, query, as_of, *, top_k=8, rrf_k=60) -> [{scene_id, chapter, summary, score}]`.
 - `bible_render.py`: `render_bible(conn, *, as_of_chapter=99999, fmt="markdown"|"json") -> (content, stats)`.
 - `maintenance.py`: `memory_health(conn, cfg) -> dict` (coverage of `drafts_fts`, L1, L2 and vectors), `rebuild_memory(conn, cfg, *, rebuild_l0=True, rebuild_l1=True, rebuild_l2=True, rebuild_vectors=True, force=False, gateway=None) -> dict`.
-- `pipeline_manager.py` (legacy): `PipelineResult`, `PipelineManager(conn)` with `run_l1`, `should_run_l2`, and stub `run_l2` and `run_l3_if_needed`. The module docstring says it is an early stub that the orchestrator does not use.
 - Depends on `novelforge/contracts.py`, `novelforge/db/l0.py`, `novelforge/ids.py`, `novelforge/text_metrics.py`, `novelforge/writing_profiles.py`, `novelforge/control_plane/llm/` (`Message`, `ModelTier`).
 
 ## Invariants
@@ -42,10 +41,9 @@ The layered memory subsystem that feeds chapter generation. L0 is the draft text
 - `aggregate_chapter_scenes` runs per chapter in a SAVEPOINT, is idempotent per `(chapter, scene_seq)`, removes surplus scenes left by a longer earlier revision, and on error rolls back, marks the draft `l2_status='failed'` and re-raises. Summaries come from the FAST-tier LLM with a truncation fallback (80 characters, or 80 words for English profiles); a summary in the wrong language is discarded. When text changes without a new embedding, stale vectors are invalidated.
 - `SceneVectorStore.search` skips vectors whose dimension, model or version does not match the current embedder, or whose `l2_scenes` embedding metadata is inconsistent. `upsert` raises `ValueError` on an empty embedding and does not commit.
 - `extract_canon_events` makes no LLM call when the rule scan finds no signal. The chapter is sent through `text_metrics.chapter_window` (whole chapter up to 24000 en / 12000 zh characters, head and tail beyond that). Its proposals are de-duplicated against the chapter's existing `fact_candidates` and within the batch. The language-specific marker sets come from the writing profile.
-- `PipelineManager.run_l1` catches exceptions into `PipelineResult.errors` instead of raising.
 
 ## Side Effects
-- Writes `l1_atoms`, `l2_scenes`, `scene_vec` (vectors stored as JSON text in `vec_json`), `draft_index` status columns (`l1_status`, `l1_extracted_at`, `l2_status`, `l2_aggregated_at`), and `drafts_fts` (through `rebuild_drafts_fts` in maintenance). `PipelineManager` also writes `drafts` and `fact_candidates`.
+- Writes `l1_atoms`, `l2_scenes`, `scene_vec` (vectors stored as JSON text in `vec_json`), `draft_index` status columns (`l1_status`, `l1_extracted_at`, `l2_status`, `l2_aggregated_at`), and `drafts_fts` (through `rebuild_drafts_fts` in maintenance).
 - Reads `facts`, `entities`, `draft_index`, `fact_candidates`, `chapter_summaries`, `character_power_log`, `power_ranks`, `knowledge_edges`, `item_log`, `numeric_facts`, `timeline_events`, `taboo_rules`, `gimmick_rules`, `beats`, `volumes`, `meta_kv`, `entity_aliases`. Draft text is read from L0 files via `novelforge/db/l0.py`.
 - L2 summarisation calls the LLM gateway (tier from the `tier` argument, default `fast`); L3 normalisation calls it at `mid`. `OpenAIEmbedder.embed` makes network calls to the embeddings endpoint; `HashEmbedder` is local.
 - Transactions: L1 and L2 use SAVEPOINTs. Several functions commit internally (`persist_proposal_atoms` with `commit=True`, the L2 and rebuild paths); `SceneVectorStore.upsert` never does.

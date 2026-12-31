@@ -17,6 +17,7 @@ from typing import Any
 
 from ..ids import new_id
 from .context import PlanContext
+from .helpers import coerce_string_list, plan_context_to_dict
 from .models import (
     ActualEvent,
     ArcProgress,
@@ -39,35 +40,6 @@ class ActualsExtraction:
     actuals: ChapterActuals
     proposals: list[dict[str, Any]]
     extractor_version: str = EXTRACTOR_VERSION
-
-
-def _context_dict(context: PlanContext | dict[str, Any] | None) -> dict[str, Any]:
-    if context is None:
-        return {}
-    if isinstance(context, PlanContext):
-        return context.to_dict()
-    return context
-
-
-def _strings(value: Any) -> list[str]:
-    if value is None:
-        return []
-    if isinstance(value, str):
-        value = [value]
-    if isinstance(value, dict):
-        value = list(value.values())
-    if not isinstance(value, (list, tuple, set)):
-        value = [value]
-    result: list[str] = []
-    for item in value:
-        if isinstance(item, dict):
-            text = item.get("text") or item.get("title") or item.get("summary") or item.get("id")
-        else:
-            text = item
-        text = str(text or "").strip()
-        if text:
-            result.append(text)
-    return result
 
 
 _PLACEHOLDER_RE = re.compile(
@@ -284,7 +256,7 @@ def _proposal_evidence(
 
 def _milestone_keywords(item: dict[str, Any]) -> list[str]:
     target_state = item.get("target_state") or {}
-    return _strings(target_state.get("keywords"))
+    return coerce_string_list(target_state.get("keywords"))
 
 
 def extract_chapter_actuals(
@@ -300,7 +272,7 @@ def extract_chapter_actuals(
     ``seed_proposals`` is the draft model's optional state-change channel.  It
     is normalized and retained when supplied, but absence is fully legal.
     """
-    context = _context_dict(plan_context)
+    context = plan_context_to_dict(plan_context)
     contract = context.get("current_contract") or {}
     proposals = [dict(item) for item in (seed_proposals or []) if isinstance(item, dict)]
 
@@ -309,12 +281,14 @@ def extract_chapter_actuals(
     if goal:
         targets.append(("goal", goal))
     for field in ("must_advance", "must_resolve", "success_criteria"):
-        targets.extend((field, item) for item in _strings(contract.get(field)))
+        targets.extend((field, item) for item in coerce_string_list(contract.get(field)))
 
     events: list[ActualEvent] = []
     evidence_spans: list[EvidenceSpan] = []
     involved_entities = [
-        entity for entity in _strings(contract.get("must_include_entities")) if entity in draft_text
+        entity
+        for entity in coerce_string_list(contract.get("must_include_entities"))
+        if entity in draft_text
     ]
     for label, target in targets:
         evidence = find_evidence_span(draft_text, target, label=label)
@@ -389,7 +363,7 @@ def extract_chapter_actuals(
             )
         )
 
-    target_arc_ids = set(_strings(contract.get("arc_targets")))
+    target_arc_ids = set(coerce_string_list(contract.get("arc_targets")))
     active_arcs = context.get("active_arcs") or []
     arc_progress: list[ArcProgress] = []
     for arc in active_arcs:
@@ -432,9 +406,9 @@ def extract_chapter_actuals(
             )
         )
 
-    forbidden_targets = _strings(contract.get("must_not_reveal"))
-    forbidden_targets += _strings(contract.get("must_not_resolve"))
-    forbidden_targets += _strings(contract.get("forbidden_state_changes"))
+    forbidden_targets = coerce_string_list(contract.get("must_not_reveal"))
+    forbidden_targets += coerce_string_list(contract.get("must_not_resolve"))
+    forbidden_targets += coerce_string_list(contract.get("forbidden_state_changes"))
     for milestone in context.get("forbidden_reveals") or []:
         forbidden_targets.extend(_milestone_keywords(milestone))
     revealed: list[RevealEvidence] = []
@@ -492,7 +466,7 @@ def extract_chapter_actuals(
 
     unresolved: list[str] = []
     for field in ("must_advance", "must_resolve", "success_criteria"):
-        for target in _strings(contract.get(field)):
+        for target in coerce_string_list(contract.get(field)):
             if find_evidence_span(draft_text, target, threshold=0.34) is None:
                 unresolved.append(target)
 

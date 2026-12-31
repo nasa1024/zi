@@ -6,6 +6,8 @@ import json
 import sqlite3
 from typing import Any, Literal
 
+from .helpers import load_json_or_fallback
+
 ReplanMode = Literal["patch", "replan"]
 _VALID_REPLAN_MODES = ("patch", "replan")
 
@@ -35,7 +37,7 @@ def build_replan_context(
         (start, end),
     ).fetchall():
         item = dict(row)
-        item["payload"] = _load(item.pop("payload_json"), {})
+        item["payload"] = load_json_or_fallback(item.pop("payload_json"), {})
         versions.append(item)
 
     actuals_row = conn.execute(
@@ -48,7 +50,7 @@ def build_replan_context(
         actuals = {
             "id": actuals_row["id"],
             "draft_id": actuals_row["draft_id"],
-            "payload": _load(actuals_row["payload_json"], {}),
+            "payload": load_json_or_fallback(actuals_row["payload_json"], {}),
         }
 
     report_row = conn.execute(
@@ -60,7 +62,7 @@ def build_replan_context(
     report = None
     if report_row:
         report = dict(report_row)
-        report["detail"] = _load(report.pop("detail_json"), {})
+        report["detail"] = load_json_or_fallback(report.pop("detail_json"), {})
 
     immutable = [
         dict(row)
@@ -119,12 +121,3 @@ def render_replan_hints(context: dict[str, Any], *, mode: ReplanMode | None = No
         f"同时继续服务全书与当前卷目标。\n{mode_guidance}\n"
         + json.dumps(payload, ensure_ascii=False, indent=2)
     )
-
-
-def _load(raw: str | None, fallback: Any) -> Any:
-    if not raw:
-        return fallback
-    try:
-        return json.loads(raw)
-    except (TypeError, json.JSONDecodeError):
-        return fallback

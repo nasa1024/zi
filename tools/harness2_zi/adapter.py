@@ -13,6 +13,7 @@
 注意：import 本模块会 import harness2.config（上游在 import 时把 cwd/.env setdefault 进
 os.environ）；_h2 随即撤销这些新增变量，本进程环境保持原样。
 """
+
 from __future__ import annotations
 
 import functools
@@ -26,10 +27,13 @@ import signal
 import subprocess
 import sys
 import threading
+from collections.abc import Mapping, Sequence
 from pathlib import Path
-from typing import Any, Mapping, Optional, Sequence
+from typing import Any
 
 from . import _h2  # noqa: F401  必须先于任何 harness2 导入
+
+# isort: split
 from harness2 import config as h2_config
 from harness2.core import runmark
 from harness2.core.spec import BenchPrompts, BenchSpec, ChannelSpec
@@ -47,7 +51,7 @@ NOVELFORGE_DIR = REPO_ROOT / "novelforge"
 
 BENCH_NAME = "zi"
 ROLLOUT_TIMEOUT_S = 3600
-MIN_SHRINK = 0.3            # 单文件不得短于默认值的 0.3 倍（删光规则 = 退化）
+MIN_SHRINK = 0.3  # 单文件不得短于默认值的 0.3 倍（删光规则 = 退化）
 RUNNER_IDENTITY = "zi-runner-v1"
 DEFAULT_CHANNEL_MODEL = "codex/gpt-6-astra"
 _LOG_TAIL = 4000
@@ -137,7 +141,7 @@ _SELECTION_LEAD = (
 )
 
 
-def zi_prompts(domain: Optional[str] = None, *, prompt_pack: str = "adapt") -> BenchPrompts:
+def zi_prompts(domain: str | None = None, *, prompt_pack: str = "adapt") -> BenchPrompts:
     """zi 的 BenchPrompts；domain（zh/en）只影响 domain_word。"""
     return BenchPrompts(
         work=_WORK,
@@ -170,14 +174,14 @@ def make_bench_spec(
     selector_channel: ChannelSpec | None = None,
     prompt_pack: str = "adapt",
     obs_trunc: int = 50_000,
-    domain: Optional[str] = None,
+    domain: str | None = None,
 ) -> BenchSpec:
     """zi 的 BenchSpec。selector 默认与 proposer 用同一个 ChannelSpec（见 proposer.py 说明）。"""
     ch = channel or default_channel()
     return BenchSpec(
         name=BENCH_NAME,
         runs_root=Path(runs_root) if runs_root is not None else h2_config.RUNS,
-        install_mode="workspace_config",       # zi 不安装任何东西；字段只需合法
+        install_mode="workspace_config",  # zi 不安装任何东西；字段只需合法
         prompts=zi_prompts(domain, prompt_pack=prompt_pack),
         channels={"proposer": ch, "selector": selector_channel or ch},
         domain_word="language market",
@@ -191,6 +195,7 @@ def make_bench_spec(
 
 # ── harness 树校验 ─────────────────────────────────────────────────────────────
 
+
 def length_bounds(pid: str) -> tuple[int, int]:
     """pid 文件允许的 (最短, 最长) 字符数：默认值的 MIN_SHRINK..MAX_GROWTH 倍。"""
     n = len(sites.base_value(pid))
@@ -200,9 +205,9 @@ def length_bounds(pid: str) -> tuple[int, int]:
 # ── 项目事实泄漏检查 ───────────────────────────────────────────────────────────
 # prompt 由所有小说共用：写进某本书的专名、钩子句或契约原文 = 在同一批任务上过拟合。
 # 只看相对默认值"新增"的内容（默认值里本来就有的词不算）。
-_CJK_WINDOW = 12          # 去空白后连续 12 个字与契约/设定原文相同
-_CJK_WINDOW_MIN_HAN = 4   # 窗口里至少 4 个汉字（排除纯标点/ASCII 窗口）
-_LATIN_WINDOW = 8         # 连续 8 个词与契约/设定原文相同
+_CJK_WINDOW = 12  # 去空白后连续 12 个字与契约/设定原文相同
+_CJK_WINDOW_MIN_HAN = 4  # 窗口里至少 4 个汉字（排除纯标点/ASCII 窗口）
+_LATIN_WINDOW = 8  # 连续 8 个词与契约/设定原文相同
 _HAN_RE = re.compile(r"[一-鿿]")
 _LATIN_WORD_RE = re.compile(r"[a-z0-9']+")
 
@@ -219,16 +224,19 @@ def _strings(value: Any) -> list[str]:
 
 def _cjk_windows(text: str) -> set[str]:
     flat = re.sub(r"\s+", "", text or "")
-    return {flat[i:i + _CJK_WINDOW] for i in range(len(flat) - _CJK_WINDOW + 1)
-            if len(_HAN_RE.findall(flat[i:i + _CJK_WINDOW])) >= _CJK_WINDOW_MIN_HAN}
+    return {
+        flat[i : i + _CJK_WINDOW]
+        for i in range(len(flat) - _CJK_WINDOW + 1)
+        if len(_HAN_RE.findall(flat[i : i + _CJK_WINDOW])) >= _CJK_WINDOW_MIN_HAN
+    }
 
 
 def _latin_windows(text: str) -> set[tuple[str, ...]]:
     words = _LATIN_WORD_RE.findall((text or "").lower())
-    return {tuple(words[i:i + _LATIN_WINDOW]) for i in range(len(words) - _LATIN_WINDOW + 1)}
+    return {tuple(words[i : i + _LATIN_WINDOW]) for i in range(len(words) - _LATIN_WINDOW + 1)}
 
 
-def _name_regex(name: str) -> Optional[re.Pattern]:
+def _name_regex(name: str) -> re.Pattern | None:
     """专名的匹配式：中文 ≥2 字按子串；拉丁专名须大写开头、≥3 字符，按词边界、区分大小写
     （全小写的别名如 "the warden" 是普通短语，不算专名）。"""
     name = name.strip()
@@ -252,9 +260,20 @@ def _task_facts(path: str, mtime_ns: int) -> tuple[str, tuple, frozenset, frozen
     texts = [task.get("title")] + _strings(task.get("setting"))
     texts += [s for f in task.get("facts") or [] for s in _strings(f.get("new"))]
     for c in task.get("contracts") or []:
-        texts += _strings({k: c.get(k) for k in (
-            "title", "goal", "hook_text", "must_advance", "must_not_reveal",
-            "must_not_resolve", "success_criteria")})
+        texts += _strings(
+            {
+                k: c.get(k)
+                for k in (
+                    "title",
+                    "goal",
+                    "hook_text",
+                    "must_advance",
+                    "must_not_reveal",
+                    "must_not_resolve",
+                    "success_criteria",
+                )
+            }
+        )
         texts += [str(b.get("summary") or "") for b in c.get("beats") or []]
     cjk: set[str] = set()
     latin: set[tuple[str, ...]] = set()
@@ -263,8 +282,12 @@ def _task_facts(path: str, mtime_ns: int) -> tuple[str, tuple, frozenset, frozen
             continue
         cjk |= _cjk_windows(s)
         latin |= _latin_windows(s)
-    return (str(task.get("task_id") or Path(path).stem), tuple(sorted(names.items())),
-            frozenset(cjk), frozenset(latin))
+    return (
+        str(task.get("task_id") or Path(path).stem),
+        tuple(sorted(names.items())),
+        frozenset(cjk),
+        frozenset(latin),
+    )
 
 
 def _all_task_facts(task_dirs: Sequence[Path]) -> list[tuple[str, tuple, frozenset, frozenset]]:
@@ -291,8 +314,8 @@ def leaked_facts(pid: str, text: str, task_dirs: Sequence[Path] | None = None) -
                 hits.append(f"{name!r} (a name from task {task_id})")
         for w in sorted(new_cjk & cjk)[:2]:
             hits.append(f"{w!r} (text copied from task {task_id})")
-        for w in sorted(new_latin & latin)[:2]:
-            hits.append(f"{' '.join(w)!r} (text copied from task {task_id})")
+        for words in sorted(new_latin & latin)[:2]:
+            hits.append(f"{' '.join(words)!r} (text copied from task {task_id})")
     return list(dict.fromkeys(hits))
 
 
@@ -308,21 +331,27 @@ def tree_problems(tree: Mapping[str, str], *, task_dirs: Sequence[Path] | None =
             problems.append(
                 f"{rel}: that prompt belongs to a stage this pipeline configuration never runs "
                 f"(or to a reviewing stage that must stay frozen); it is not editable -- delete "
-                f"the file and put the change into one of the existing prompt files")
+                f"the file and put the change into one of the existing prompt files"
+            )
         else:
             problems.append(
                 f"{rel} is not on zi's editable surface: the harness is exactly the existing "
                 f"prompts/<pid>.md files, with no skills, scripts, sub-agents or extra files -- "
-                f"delete it")
+                f"delete it"
+            )
     for rel, pid in allowed.items():
         text = tree.get(rel)
         if text is None:
-            problems.append(f"{rel} is missing: every prompt file must stay, under its own name "
-                            f"-- restore it (edit its content instead of deleting it)")
+            problems.append(
+                f"{rel} is missing: every prompt file must stay, under its own name "
+                f"-- restore it (edit its content instead of deleting it)"
+            )
             continue
         if not text.strip():
-            problems.append(f"{rel} is empty: an empty prompt removes the stage's instructions "
-                            f"-- restore its content")
+            problems.append(
+                f"{rel} is empty: an empty prompt removes the stage's instructions "
+                f"-- restore its content"
+            )
             continue
         lost = sites.missing_tokens(pid, text)
         if lost:
@@ -330,31 +359,37 @@ def tree_problems(tree: Mapping[str, str], *, task_dirs: Sequence[Path] | None =
                 f"{rel} lost output-protocol token(s) its parser depends on: "
                 + ", ".join(repr(t) for t in lost)
                 + " -- restore each one verbatim (same spelling, same language; a key:value "
-                  "template such as \"severity\":\"warn|block\" must keep every listed value)")
+                'template such as "severity":"warn|block" must keep every listed value)'
+            )
         leaks = leaked_facts(pid, text, task_dirs)
         if leaks:
             problems.append(
-                f"{rel} contains project-specific text: " + ", ".join(leaks[:4])
+                f"{rel} contains project-specific text: "
+                + ", ".join(leaks[:4])
                 + " -- prompts are shared by every novel; state the rule in general terms "
-                  "without names, settings or plot facts")
+                "without names, settings or plot facts"
+            )
         if sites.is_english_pid(pid):
             runs = sites.cjk_runs(sites.strip_tokens(pid, text))
             if runs:
                 shown = ", ".join(repr(r) for r in runs[:5])
                 problems.append(
                     f"{rel} is an English-profile prompt but contains CJK text ({shown}); "
-                    f"write it entirely in English")
+                    f"write it entirely in English"
+                )
         lo, hi = length_bounds(pid)
         n = len(text)
         if n > hi:
             problems.append(
                 f"{rel} is {n} characters, over its cap of {hi} ({MAX_GROWTH:g}x the default "
-                f"{len(sites.base_value(pid))}); cut redundant lines before adding new ones")
+                f"{len(sites.base_value(pid))}); cut redundant lines before adding new ones"
+            )
         elif n < lo:
             problems.append(
                 f"{rel} is {n} characters, under its floor of {lo} ({MIN_SHRINK:g}x the default "
                 f"{len(sites.base_value(pid))}); a prompt cut this far has dropped the stage's "
-                f"instructions -- restore what the stage needs")
+                f"instructions -- restore what the stage needs"
+            )
     return problems
 
 
@@ -363,10 +398,12 @@ def validate_tree(tree: Mapping[str, str], *, task_dirs: Sequence[Path] | None =
     problems = tree_problems(tree, task_dirs=task_dirs)
     if problems:
         raise ValueError(
-            "the zi harness breaks these rules:\n" + "\n".join(f"- {p}" for p in problems))
+            "the zi harness breaks these rules:\n" + "\n".join(f"- {p}" for p in problems)
+        )
 
 
 # ── 任务渲染 ──────────────────────────────────────────────────────────────────
+
 
 def _bullets(items: Sequence[Any]) -> str:
     return "\n".join(f"  - {x}" for x in items) if items else "  - (none)"
@@ -404,8 +441,10 @@ def render_task_md(task: Mapping[str, Any]) -> str:
     lines += ["", "## Seeded canon"]
     for f in task.get("facts") or []:
         new = f.get("new") or {}
-        lines.append(f"- [{f.get('fact_type')}] {new.get('subject')} / {new.get('predicate')}: "
-                     f"{new.get('object')}")
+        lines.append(
+            f"- [{f.get('fact_type')}] {new.get('subject')} / {new.get('predicate')}: "
+            f"{new.get('object')}"
+        )
     for c in task.get("contracts") or []:
         lines += [
             "",
@@ -424,11 +463,16 @@ def render_task_md(task: Mapping[str, Any]) -> str:
             tail = f" ({'; '.join(extra)})" if extra else ""
             lines.append(f"  {b.get('seq')}. [{b.get('beat_type')}] {b.get('summary')}{tail}")
         lines += [
-            "- must advance:", _bullets(c.get("must_advance") or []),
-            "- must include entities:", _bullets(c.get("must_include_entities") or []),
-            "- must not reveal:", _bullets(c.get("must_not_reveal") or []),
-            "- must not resolve:", _bullets(c.get("must_not_resolve") or []),
-            "- success criteria:", _bullets(c.get("success_criteria") or []),
+            "- must advance:",
+            _bullets(c.get("must_advance") or []),
+            "- must include entities:",
+            _bullets(c.get("must_include_entities") or []),
+            "- must not reveal:",
+            _bullets(c.get("must_not_reveal") or []),
+            "- must not resolve:",
+            _bullets(c.get("must_not_resolve") or []),
+            "- success criteria:",
+            _bullets(c.get("success_criteria") or []),
             f"- closing hook line: {c.get('hook_text')}",
             f"- target emotion: {c.get('target_emotion')}; opening hook: "
             f"{c.get('opening_hook_type')}; ending hook: {c.get('hook_type')}; polarity: "
@@ -438,6 +482,7 @@ def render_task_md(task: Mapping[str, Any]) -> str:
 
 
 # ── 小工具 ────────────────────────────────────────────────────────────────────
+
 
 def _sha(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()[:16]
@@ -459,8 +504,11 @@ def code_sha() -> str:
     optimize 中途改代码不影响本进程，下次续跑才生效。工作区未提交的改动同样计入。
     """
     here = Path(__file__).resolve().parent
-    files = sorted(p for p in NOVELFORGE_DIR.rglob("*")
-                   if p.suffix in (".py", ".sql") and "__pycache__" not in p.parts)
+    files = sorted(
+        p
+        for p in NOVELFORGE_DIR.rglob("*")
+        if p.suffix in (".py", ".sql") and "__pycache__" not in p.parts
+    )
     files += [here / "runner.py", here / "sites.py"]
     h = hashlib.sha256()
     for p in files:
@@ -469,7 +517,7 @@ def code_sha() -> str:
     return h.hexdigest()[:16]
 
 
-def infra_failure(report: Mapping[str, Any]) -> Optional[str]:
+def infra_failure(report: Mapping[str, Any]) -> str | None:
     """run.json 是否记录了基础设施失败（provider 在 gateway 重试之后仍然报错）。
 
     这类失败与 harness 无关：不能缓存成"已完成"，也不能当证据喂给改进器。预算熔断
@@ -516,6 +564,7 @@ def _run_lock(key: str) -> threading.Lock:
 
 # ── adapter ───────────────────────────────────────────────────────────────────
 
+
 class ZiAdapter:
     """harness2.core.spec.BenchmarkAdapter 的 zi 实现。
 
@@ -544,8 +593,9 @@ class ZiAdapter:
         self.prompt_pack = prompt_pack
         self.substrate = ZiSubstrate()
         runs_root = (self.root / "runs") if root is not None else h2_config.RUNS
-        self.spec = spec or make_bench_spec(runs_root=runs_root, channel=channel,
-                                            prompt_pack=prompt_pack)
+        self.spec = spec or make_bench_spec(
+            runs_root=runs_root, channel=channel, prompt_pack=prompt_pack
+        )
         self.python = list(python) if python else [sys.executable]
         self._tasks: dict[str, dict] = {}
 
@@ -563,8 +613,10 @@ class ZiAdapter:
         if task_id not in self._tasks:
             task = runner.load_task(self.task_path(task_id))
             if task["task_id"] != task_id:
-                raise ValueError(f"{self.task_path(task_id)}: task_id {task['task_id']!r} "
-                                 f"does not match the file name")
+                raise ValueError(
+                    f"{self.task_path(task_id)}: task_id {task['task_id']!r} "
+                    f"does not match the file name"
+                )
             self._tasks[task_id] = task
         return self._tasks[task_id]
 
@@ -593,16 +645,17 @@ class ZiAdapter:
     def task_files(self, task_id: str) -> Path | None:
         """context/source/：任务 fixture 原文（task.json），供选择器核对契约与设定。"""
         d = self.root / "task_sources" / task_id
-        with _SOURCE_LOCK:   # Harness² 会并发构建多个 context，各自 rglob 复制这个目录
-            _write_if_changed(d / "task.json", self.task_path(task_id).read_bytes(),
-                              tmp_dir=d.parent)
+        with _SOURCE_LOCK:  # Harness² 会并发构建多个 context，各自 rglob 复制这个目录
+            _write_if_changed(
+                d / "task.json", self.task_path(task_id).read_bytes(), tmp_dir=d.parent
+            )
         return d
 
     # —— harness ——
     def base_harness(self) -> Path:
         """默认值树：prompts/<pid>.md = 各常量 import 后的活值（逐字节、内容确定）。"""
         d = self.root / "base_harness"
-        with _BASE_LOCK:   # 每次都核对（内容一致的文件不重写），顺手清掉不属于可编辑面的残留
+        with _BASE_LOCK:  # 每次都核对（内容一致的文件不重写），顺手清掉不属于可编辑面的残留
             keep = {p.resolve() for p in sites.export_base(d, sites.EDITABLE_PIDS)}
             for p in sorted(d.rglob("*")):
                 if p.is_file() and p.resolve() not in keep:
@@ -630,8 +683,17 @@ class ZiAdapter:
         return root / "executions" / "__".join(parts)
 
     def runner_command(self, task_id: str, run_dir: Path, harness_dir: Path | None) -> list[str]:
-        cmd = [*self.python, "-m", RUNNER_MODULE, "--task", str(self.task_path(task_id)),
-               "--out", str(run_dir), "--chapters", str(self.chapters)]
+        cmd = [
+            *self.python,
+            "-m",
+            RUNNER_MODULE,
+            "--task",
+            str(self.task_path(task_id)),
+            "--out",
+            str(run_dir),
+            "--chapters",
+            str(self.chapters),
+        ]
         if harness_dir is not None:
             cmd += ["--harness-dir", str(harness_dir)]
         if self.fake:
@@ -649,10 +711,14 @@ class ZiAdapter:
             "code_sha": code_sha(),
         }
 
-    def _identity_mismatch(self, run_dir: Path, mark: Mapping[str, Any]) -> Optional[str]:
+    def _identity_mismatch(self, run_dir: Path, mark: Mapping[str, Any]) -> str | None:
         """完成标记与当前身份不一致的第一处；一致返回 None。task id 取自标记里的 run_id。"""
         parts = [p for p in str(mark.get("run_id") or "").split("/") if p]
-        task_id = parts[1] if len(parts) == 3 else (_read_json(Path(run_dir) / "run.json") or {}).get("task_id")
+        task_id = (
+            parts[1]
+            if len(parts) == 3
+            else (_read_json(Path(run_dir) / "run.json") or {}).get("task_id")
+        )
         try:
             identity = self._identity(str(task_id))
         except (KeyError, OSError, ValueError) as exc:
@@ -705,11 +771,17 @@ class ZiAdapter:
             raise RuntimeError(f"refusing to remove {d}: outside the zi runs root {root}")
         shutil.rmtree(d)
 
-    def _spawn(self, cmd: list[str], timeout: int) -> tuple[Optional[int], str, str]:
+    def _spawn(self, cmd: list[str], timeout: int) -> tuple[int | None, str, str]:
         """跑 runner；超时杀整个进程组（AGY 的 harness 子进程也一起收掉）。"""
         proc = subprocess.Popen(
-            cmd, cwd=str(REPO_ROOT), stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-            text=True, encoding="utf-8", errors="replace", start_new_session=True,
+            cmd,
+            cwd=str(REPO_ROOT),
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            start_new_session=True,
         )
         try:
             out, err = proc.communicate(timeout=timeout)
@@ -736,18 +808,22 @@ class ZiAdapter:
                 print(f"  [zi] re-rolling {run_id}: {self._why_rerun(out, hdir)}", flush=True)
                 self._safe_rmtree(out)
             out.parent.mkdir(parents=True, exist_ok=True)
-            rc, stdout, stderr = self._spawn(self.runner_command(task_id, out, hdir),
-                                             int(timeout or self.timeout))
+            rc, stdout, stderr = self._spawn(
+                self.runner_command(task_id, out, hdir), int(timeout or self.timeout)
+            )
             out.mkdir(parents=True, exist_ok=True)
-            log = runner.scrub(f"$ exit={rc}\n--- stdout ---\n{stdout[-_LOG_TAIL:]}\n"
-                               f"--- stderr ---\n{stderr[-_LOG_TAIL:]}\n")
+            log = runner.scrub(
+                f"$ exit={rc}\n--- stdout ---\n{stdout[-_LOG_TAIL:]}\n"
+                f"--- stderr ---\n{stderr[-_LOG_TAIL:]}\n"
+            )
             (out / "runner.log").write_text(log, encoding="utf-8")
             report = _read_json(out / "run.json")
             if rc != 0:
                 why = (report or {}).get("error") if isinstance(report, dict) else None
                 tail = runner.scrub(stderr.strip()[-600:])
                 raise RuntimeError(
-                    f"zi runner failed for {run_id} (exit {rc}): {why or tail or 'no output'}")
+                    f"zi runner failed for {run_id} (exit {rc}): {why or tail or 'no output'}"
+                )
             if not isinstance(report, dict):
                 raise RuntimeError(f"zi runner wrote no readable run.json for {run_id}: {out}")
             infra = infra_failure(report)
@@ -755,11 +831,17 @@ class ZiAdapter:
                 # 与上游 lab adapter 同口径：基础设施失败不缓存、不当证据（死 rollout），下次续跑重滚
                 raise RuntimeError(
                     f"zi rollout {run_id} hit a transient provider failure ({infra}); not cached "
-                    f"-- the next run re-rolls it")
+                    f"-- the next run re-rolls it"
+                )
             runmark.mark_complete(
-                out, run_id=run_id, harness_dir=hdir,
-                extra={**identity, "status": report.get("status"),
-                       "output_fingerprint": self._output_fingerprint(out)},
+                out,
+                run_id=run_id,
+                harness_dir=hdir,
+                extra={
+                    **identity,
+                    "status": report.get("status"),
+                    "output_fingerprint": self._output_fingerprint(out),
+                },
             )
             return out
 
@@ -800,13 +882,17 @@ class ZiAdapter:
         return f"(no trajectory recorded for {run_dir.name})"
 
     def deliverable_files(self, run_dir: Path) -> dict[str, str]:
-        return {p.name: runner.scrub(p.read_text(encoding="utf-8"))
-                for _, p in _chapter_files(Path(run_dir))}
+        return {
+            p.name: runner.scrub(p.read_text(encoding="utf-8"))
+            for _, p in _chapter_files(Path(run_dir))
+        }
 
     def deliverable_text(self, run_dir: Path) -> str:
         files = self.deliverable_files(run_dir)
-        return "\n\n".join(f"----- FILE: {name} -----\n{text.strip() or '(empty file)'}"
-                           for name, text in files.items())
+        return "\n\n".join(
+            f"----- FILE: {name} -----\n{text.strip() or '(empty file)'}"
+            for name, text in files.items()
+        )
 
     def score(self, run_dir: Path, task_id: str) -> dict | None:
         """结构性检查（只给 core.judge 记账，从不进入方法本身）：每章完成、正文非空、
@@ -823,8 +909,7 @@ class ZiAdapter:
             value = length.get("value")
             text_path = Path(run_dir) / f"chapter_{n}.md"
             has_text = text_path.is_file() and bool(text_path.read_text(encoding="utf-8").strip())
-            in_range = (value is not None and rng[0] is not None
-                        and rng[0] <= value <= rng[1])
+            in_range = value is not None and rng[0] is not None and rng[0] <= value <= rng[1]
             for name, ok in (
                 ("chapter_ok", bool(ch.get("ok"))),
                 ("text_present", has_text),
@@ -834,9 +919,13 @@ class ZiAdapter:
             ):
                 checks.append({"chapter": n, "check": name, "ok": ok})
         n_ok = sum(1 for c in checks if c["ok"])
-        return {"n_passed": n_ok, "n_criteria": len(checks), "all_pass": n_ok == len(checks),
-                "checks": checks,
-                "note": "structural checks only; adoption is decided by tools/harness2_zi/evaluate.py"}
+        return {
+            "n_passed": n_ok,
+            "n_criteria": len(checks),
+            "all_pass": n_ok == len(checks),
+            "checks": checks,
+            "note": "structural checks only; adoption is decided by tools/harness2_zi/evaluate.py",
+        }
 
 
 __all__ = [

@@ -17,6 +17,7 @@ A/B（先跑 A/A 校准噪声）决定。
 目录：data/harness2/eval/<experiment>/<arm>/<task>/r<i>/（绝不放进 Harness² 的 runs 目录）。
 驱动入口（函数）：run_arm / judge_pairs / aa / ab / summarize；CLI 见 run.py 的 eval-aa / eval-ab。
 """
+
 from __future__ import annotations
 
 import hashlib
@@ -33,16 +34,17 @@ import sys
 import tempfile
 import time
 from collections import Counter
+from collections.abc import Callable, Iterable, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Callable, Iterable, Sequence
+from typing import Any
 
 logger = logging.getLogger(__name__)
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 EVAL_ROOT = REPO_ROOT / "data" / "harness2" / "eval"
-TASKS_DIR = Path(__file__).resolve().parent / "tasks"                 # 优化集（改进器可见）
+TASKS_DIR = Path(__file__).resolve().parent / "tasks"  # 优化集（改进器可见）
 HELDOUT_TASKS_DIR = Path(__file__).resolve().parent / "tasks_heldout"  # 留出集（只给 A/B）
 RUNNER_MODULE = "tools.harness2_zi.runner"
 
@@ -88,34 +90,60 @@ CHAPTER_FIELDS: dict[str, tuple[str, ...]] = {
 
 # 确定性指标：名字 -> 方向（+1 越大越好，-1 越小越好）。
 METRIC_DIRECTIONS: dict[str, int] = {
-    "alignment": 1, "plan_fidelity": 1, "language_ok": 1,
-    "continuity_block": -1, "craft_block": -1, "length_dev": -1,
-    "continuity_warn": -1, "craft_warn": -1, "dod_failed": -1,
-    "state_degraded": -1, "extraction_empty": -1,
-    "revise_stopped_early": -1, "full_rewrite_skipped": -1,
-    "tokens": -1, "usd": -1, "wall_s": -1,
+    "alignment": 1,
+    "plan_fidelity": 1,
+    "language_ok": 1,
+    "continuity_block": -1,
+    "craft_block": -1,
+    "length_dev": -1,
+    "continuity_warn": -1,
+    "craft_warn": -1,
+    "dod_failed": -1,
+    "state_degraded": -1,
+    "extraction_empty": -1,
+    "revise_stopped_early": -1,
+    "full_rewrite_skipped": -1,
+    "tokens": -1,
+    "usd": -1,
+    "wall_s": -1,
     # AI 腔（novelforge/craft/ai_tone.py）：越界规则数、全部规则原始命中数。只报告不进闸门——
     # 候选流程本身用同一检测器做修订，这是被测对象自己的量具。
-    "ai_tone": -1, "ai_tone_hits": -1,
+    "ai_tone": -1,
+    "ai_tone_hits": -1,
 }
 # 进入采纳闸门的指标，以及噪声带下限（A/A 恰好全 0 时也给一点容差；语言不给）。
 # state_degraded：结算块（canon/摘要/伏笔）失败；extraction_empty：终稿抽取 0 条提案
 # （抽取返回 [] 时硬 validator 无事可查，block 计数会虚低）。
 # 篇幅不是质量标准：length_dev 只报告、不进闸门（评委同样不看篇幅）。
-GATED_METRICS = ("alignment", "language_ok", "continuity_block", "craft_block",
-                 "state_degraded", "extraction_empty")
+GATED_METRICS = (
+    "alignment",
+    "language_ok",
+    "continuity_block",
+    "craft_block",
+    "state_degraded",
+    "extraction_empty",
+)
 NOISE_FLOORS: dict[str, float] = {
-    "alignment": 0.02, "language_ok": 0.0, "continuity_block": 0.1,
-    "craft_block": 0.1, "state_degraded": 0.1, "extraction_empty": 0.1,
+    "alignment": 0.02,
+    "language_ok": 0.0,
+    "continuity_block": 0.1,
+    "craft_block": 0.1,
+    "state_degraded": 0.1,
+    "extraction_empty": 0.1,
 }
 # 自报指标的“量具”：候选改了其中任一 prompt，该指标就是被测对象自己量的，移出闸门。
 # continuity_block = 硬 validator（查抽取出的提案）+ 软检查；craft_block = 纸片人检查。
 _COLD_EXTRACT = ("skills.cold_extract_skill._SYSTEM", "skills.cold_extract_skill._EN_SYSTEM")
 METRIC_INSTRUMENTS: dict[str, tuple[str, ...]] = {
-    "continuity_block": ("skills.continuity_check_skill._SOFT_SYSTEM",
-                         "skills.continuity_check_skill._SOFT_SYSTEM_EN", *_COLD_EXTRACT),
-    "craft_block": ("skills.craft_check_skill._FLAT_SYSTEM",
-                    "skills.craft_check_skill._FLAT_SYSTEM_EN"),
+    "continuity_block": (
+        "skills.continuity_check_skill._SOFT_SYSTEM",
+        "skills.continuity_check_skill._SOFT_SYSTEM_EN",
+        *_COLD_EXTRACT,
+    ),
+    "craft_block": (
+        "skills.craft_check_skill._FLAT_SYSTEM",
+        "skills.craft_check_skill._FLAT_SYSTEM_EN",
+    ),
 }
 # 两种语言共用的 prompt：改动必须在 zh 与 en rollout 里都被调用过才算验证
 # （伏笔结算已按语言拆成 _SETTLE_SYSTEM / _SETTLE_SYSTEM_EN，当前没有共用 prompt）
@@ -134,11 +162,20 @@ JUDGE_RETRIES = 2
 RETRY_BACKOFF_S = 5.0
 # 评委子进程环境的清洗规则与 proposer.codex_env 同口径（不 import 它：那边依赖 harness2）
 _SCRUB_TOKENS = (
-    "GEMINI", "GOOGLE", "NOVELFORGE", "ANTIGRAVITY", "OPENAI", "ANTHROPIC",
-    "VERTEX", "HARNESS2", "CLAUDE_CODE",
+    "GEMINI",
+    "GOOGLE",
+    "NOVELFORGE",
+    "ANTIGRAVITY",
+    "OPENAI",
+    "ANTHROPIC",
+    "VERTEX",
+    "HARNESS2",
+    "CLAUDE_CODE",
 )
 _SECRET_NAME_RE = re.compile(r"API_KEY|ACCESS_KEY|SECRET|TOKEN|PASSWORD|CREDENTIAL", re.I)
-_KEEP_ENV = frozenset({"PATH", "HOME", "CODEX_HOME", "LANG", "LC_ALL", "LC_CTYPE", "TMPDIR", "USER"})
+_KEEP_ENV = frozenset(
+    {"PATH", "HOME", "CODEX_HOME", "LANG", "LC_ALL", "LC_CTYPE", "TMPDIR", "USER"}
+)
 _PROXY_ENV = frozenset({"http_proxy", "https_proxy", "all_proxy", "no_proxy"})
 _KEY_SHAPES = re.compile(
     r"AIza[0-9A-Za-z_\-]{20,}|sk-[A-Za-z0-9_\-]{16,}|(?i:bearer)\s+[A-Za-z0-9._\-]{16,}"
@@ -288,7 +325,11 @@ def _sha256(text: str) -> str:
 
 
 def _check_slug(name: str, what: str) -> str:
-    if not isinstance(name, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,80}", name) or ".." in name:
+    if (
+        not isinstance(name, str)
+        or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,80}", name)
+        or ".." in name
+    ):
         raise ValueError(f"非法的 {what} 名：{name!r}（只允许字母数字 . _ -）")
     return name
 
@@ -334,7 +375,9 @@ def _task_id(data: dict, path: Path | None) -> str:
     return str(data.get("id") or data.get("task_id") or (path.stem if path else "task"))
 
 
-def load_task(task: str | Path | dict, tasks_dir: Path | str | None = None) -> tuple[str, Path | None, dict]:
+def load_task(
+    task: str | Path | dict, tasks_dir: Path | str | None = None
+) -> tuple[str, Path | None, dict]:
     """返回 (task_id, task_path, task_dict)；接受 dict、json 路径或任务 id。"""
     if isinstance(task, dict):
         return _check_slug(_task_id(task, None), "task"), None, task
@@ -364,7 +407,13 @@ def task_language(task: dict | None) -> str:
     return "zh-CN"
 
 
-_CONTRACT_LIST_PATHS = ("chapters", "contracts", "plan.chapters", "plan_chapters", "contract.chapters")
+_CONTRACT_LIST_PATHS = (
+    "chapters",
+    "contracts",
+    "plan.chapters",
+    "plan_chapters",
+    "contract.chapters",
+)
 
 
 def task_contract(task: dict | None, chapter: int) -> dict | None:
@@ -380,7 +429,11 @@ def task_contract(task: dict | None, chapter: int) -> dict | None:
             if isinstance(row, dict):
                 return row
     single = task.get("contract")
-    if isinstance(single, dict) and single.get("goal") and _as_int(single.get("chapter")) in (None, chapter):
+    if (
+        isinstance(single, dict)
+        and single.get("goal")
+        and _as_int(single.get("chapter")) in (None, chapter)
+    ):
         return single
     return None
 
@@ -424,19 +477,33 @@ def task_setting(task: dict | None) -> str:
     return "\n\n".join(parts)
 
 
-def task_target(task: dict | None, chapter: int | None = None) -> float | tuple[float, float] | None:
+def task_target(
+    task: dict | None, chapter: int | None = None
+) -> float | tuple[float, float] | None:
     task = task or {}
-    for key in ("target_length.value", "target_units", "target_chars", "draft_target_chars",
-                "target_words", "target"):
+    for key in (
+        "target_length.value",
+        "target_units",
+        "target_chars",
+        "draft_target_chars",
+        "target_words",
+        "target",
+    ):
         value = _as_float(_get(task, (key, f"config.{key}", f"cfg.{key}")))
         if value:
             return value
     for key in ("chapter_word_range", "word_range"):
-        value = _get(task, (
-            key, f"writing.writing_profile_overrides.{key}",
-            f"profile.writing_profile_overrides.{key}", f"writing_profile_overrides.{key}",
-            f"profile.{key}", f"config.{key}",
-        ))
+        value = _get(
+            task,
+            (
+                key,
+                f"writing.writing_profile_overrides.{key}",
+                f"profile.writing_profile_overrides.{key}",
+                f"writing_profile_overrides.{key}",
+                f"profile.{key}",
+                f"config.{key}",
+            ),
+        )
         rng = _as_range(value)
         if rng:
             return rng
@@ -488,9 +555,14 @@ def chapter_metrics(
         "target_units": list(target) if isinstance(target, (list, tuple)) else target,
         "length_dev": length_deviation(units, target),
         "language_ok": bool(language_matches(text, language)),
-        "ai_tone": None, "ai_tone_hits": None,
-        "alignment": None, "plan_fidelity": None, "goal_score": None,
-        "beat_score": None, "reveal_score": None, "plan_blocks": None,
+        "ai_tone": None,
+        "ai_tone_hits": None,
+        "alignment": None,
+        "plan_fidelity": None,
+        "goal_score": None,
+        "beat_score": None,
+        "reveal_score": None,
+        "plan_blocks": None,
     }
     try:
         tone = scan_ai_tone(text, language)
@@ -500,13 +572,19 @@ def chapter_metrics(
         out.update(ai_tone=tone.out_of_band, ai_tone_hits=sum(tone.counts.values()))
     if contract:
         from novelforge.planning.actuals import extract_chapter_actuals
-        from novelforge.planning.scoring import evaluate_candidate_against_plan, score_plan_alignment
+        from novelforge.planning.scoring import (
+            evaluate_candidate_against_plan,
+            score_plan_alignment,
+        )
 
         ctx = {"current_contract": contract}
         try:
             extraction = extract_chapter_actuals(chapter, text, ctx)
             report = score_plan_alignment(
-                extraction.actuals, ctx, draft_text=text, interaction_mode="autonomous",
+                extraction.actuals,
+                ctx,
+                draft_text=text,
+                interaction_mode="autonomous",
             )
             fidelity = evaluate_candidate_against_plan(text, chapter_contract=contract)
         except Exception as exc:  # 契约格式异常只让对齐缺失，不影响其他指标
@@ -683,12 +761,21 @@ def read_rollout(run_dir: Path | str, task: dict | None = None) -> dict[str, Any
             rec.update(text_path=None, text_sha=None)
         else:
             rec.update(text_path=str(path), text_sha=_sha256(text)[:16])
-            target = (_as_float(rec.get("target")) or _as_range(rec.get("target"))
-                      or _as_range(rec.get("target_range")) or task_target(task, n))
-            rec.update(chapter_metrics(
-                text, language=language, target=target,
-                contract=task_contract(task, n), chapter=n,
-            ))
+            target = (
+                _as_float(rec.get("target"))
+                or _as_range(rec.get("target"))
+                or _as_range(rec.get("target_range"))
+                or task_target(task, n)
+            )
+            rec.update(
+                chapter_metrics(
+                    text,
+                    language=language,
+                    target=target,
+                    contract=task_contract(task, n),
+                    chapter=n,
+                )
+            )
         chapters.append(rec)
 
     if not perr_seen and run:
@@ -700,14 +787,17 @@ def read_rollout(run_dir: Path | str, task: dict | None = None) -> dict[str, Any
     if unparseable:
         reasons.append(f"检查输出无法解析 {unparseable} 次（fail-open）")
 
-    harness = run.get("harness") if isinstance(run.get("harness"), dict) else {}
+    raw_harness = run.get("harness")
+    harness = raw_harness if isinstance(raw_harness, dict) else {}
     changed = harness.get("changed_pids")
     m = re.fullmatch(r"r(\d+)", run_dir.name)
     return {
         "run_dir": str(run_dir),
         "task": meta.get("task_id") or run.get("task_id") or run_dir.parent.name,
         "arm": meta.get("arm") or run_dir.parent.parent.name,
-        "repeat": _as_int(meta.get("repeat")) if meta.get("repeat") is not None else (int(m.group(1)) if m else 0),
+        "repeat": _as_int(meta.get("repeat"))
+        if meta.get("repeat") is not None
+        else (int(m.group(1)) if m else 0),
         "language": language,
         "task_data": task,
         "task_sha": task_sha(task),
@@ -720,14 +810,18 @@ def read_rollout(run_dir: Path | str, task: dict | None = None) -> dict[str, Any
     }
 
 
-def collect_arm(experiment: str, arm: str, *, eval_root: Path | str | None = None) -> list[dict[str, Any]]:
+def collect_arm(
+    experiment: str, arm: str, *, eval_root: Path | str | None = None
+) -> list[dict[str, Any]]:
     """读取某个 arm 下全部 rollout（含无效的，用于计算无效率）。"""
     arm_dir = _exp_dir(experiment, eval_root) / _check_slug(arm, "arm")
-    out = []
+    out: list[dict[str, Any]] = []
     if not arm_dir.is_dir():
         return out
     for task_dir in sorted(p for p in arm_dir.iterdir() if p.is_dir()):
-        for run_dir in sorted(p for p in task_dir.iterdir() if p.is_dir() and re.fullmatch(r"r\d+", p.name)):
+        for run_dir in sorted(
+            p for p in task_dir.iterdir() if p.is_dir() and re.fullmatch(r"r\d+", p.name)
+        ):
             out.append(read_rollout(run_dir))
     return out
 
@@ -738,6 +832,7 @@ def _pair_key(task: str, repeat: int, chapter: int) -> str:
 
 def pair_rollouts(left: Iterable[dict], right: Iterable[dict]) -> list[dict[str, Any]]:
     """按 (task, repeat, chapter) 配对；任一侧 rollout 无效则该键整体排除。"""
+
     def index(rollouts):
         idx = {}
         for r in rollouts:
@@ -752,11 +847,18 @@ def pair_rollouts(left: Iterable[dict], right: Iterable[dict]) -> list[dict[str,
     for key in sorted(set(li) & set(ri)):
         lr, lc = li[key]
         _, rc = ri[key]
-        pairs.append({
-            "key": _pair_key(*key), "task": key[0], "repeat": key[1], "chapter": key[2],
-            "task_data": lr.get("task_data") or {}, "language": lr.get("language") or "zh-CN",
-            "left": lc, "right": rc,
-        })
+        pairs.append(
+            {
+                "key": _pair_key(*key),
+                "task": key[0],
+                "repeat": key[1],
+                "chapter": key[2],
+                "task_data": lr.get("task_data") or {},
+                "language": lr.get("language") or "zh-CN",
+                "left": lc,
+                "right": rc,
+            }
+        )
     return pairs
 
 
@@ -811,7 +913,7 @@ def _norm_winner(value: Any) -> str | None:
     s = str(value or "").strip().strip("\"'`*").strip().lower()
     for prefix in ("output ", "text ", "candidate ", "draft ", "成稿", "稿件"):
         if s.startswith(prefix):
-            s = s[len(prefix):].strip()
+            s = s[len(prefix) :].strip()
     if s in ("a", "b"):
         return s.upper()
     if s in _TIE_WORDS:
@@ -824,7 +926,7 @@ def _extract_json(raw: str) -> Any:
     candidates = [text]
     candidates += re.findall(r"```(?:json)?\s*(\{.*?\})\s*```", text, flags=re.S)
     if "{" in text and "}" in text:
-        candidates.append(text[text.find("{"): text.rfind("}") + 1])
+        candidates.append(text[text.find("{") : text.rfind("}") + 1])
     for cand in candidates:
         try:
             return json.loads(cand)
@@ -858,7 +960,9 @@ def parse_verdict(raw: str) -> dict[str, Any] | None:
 
 
 def verdict_cache_key(prompt: str, model: str, effort: str) -> str:
-    blob = json.dumps([JUDGE_VERSION, model, effort, JUDGE_SCHEMA, prompt], ensure_ascii=False, sort_keys=True)
+    blob = json.dumps(
+        [JUDGE_VERSION, model, effort, JUDGE_SCHEMA, prompt], ensure_ascii=False, sort_keys=True
+    )
     return _sha256(blob)
 
 
@@ -874,14 +978,33 @@ def _codex_exec(prompt: str, *, model: str, effort: str, timeout: float) -> str:
         out_path = Path(tmp) / "verdict.json"
         schema_path.write_text(json.dumps(JUDGE_SCHEMA, ensure_ascii=False), encoding="utf-8")
         cmd = [
-            codex, "exec", "-C", tmp, "-s", "read-only", "--skip-git-repo-check",
-            "--ephemeral", "--ignore-user-config", "-m", model,
-            "-c", f'model_reasoning_effort="{effort}"',
-            "--output-schema", str(schema_path), "-o", str(out_path), "-",
+            codex,
+            "exec",
+            "-C",
+            tmp,
+            "-s",
+            "read-only",
+            "--skip-git-repo-check",
+            "--ephemeral",
+            "--ignore-user-config",
+            "-m",
+            model,
+            "-c",
+            f'model_reasoning_effort="{effort}"',
+            "--output-schema",
+            str(schema_path),
+            "-o",
+            str(out_path),
+            "-",
         ]
         proc = subprocess.run(
-            cmd, input=prompt, text=True, capture_output=True, timeout=timeout,
-            env=scrubbed_env(), cwd=tmp,
+            cmd,
+            input=prompt,
+            text=True,
+            capture_output=True,
+            timeout=timeout,
+            env=scrubbed_env(),
+            cwd=tmp,
         )
         if proc.returncode != 0:
             tail = _redact((proc.stderr or "")[-400:]).strip().replace("\n", " ")
@@ -904,7 +1027,11 @@ def judge_once(
     key = verdict_cache_key(prompt, model, effort)
     path = cache_root / key[:2] / f"{key}.json"
     hit = _read_json(path)
-    if isinstance(hit, dict) and isinstance(hit.get("verdict"), dict) and hit["verdict"].get("winner"):
+    if (
+        isinstance(hit, dict)
+        and isinstance(hit.get("verdict"), dict)
+        and hit["verdict"].get("winner")
+    ):
         return hit["verdict"], True
     last: Exception | None = None
     for attempt in range(retries + 1):
@@ -916,12 +1043,20 @@ def judge_once(
         except (JudgeError, subprocess.TimeoutExpired, OSError) as exc:
             last = exc
             if attempt < retries:
-                _sleep(RETRY_BACKOFF_S * (2 ** attempt))
+                _sleep(RETRY_BACKOFF_S * (2**attempt))
             continue
-        _write_json(path, {
-            "key": key, "judge_version": JUDGE_VERSION, "model": model, "effort": effort,
-            "created_at": _now(), "verdict": verdict, "raw": raw,
-        })
+        _write_json(
+            path,
+            {
+                "key": key,
+                "judge_version": JUDGE_VERSION,
+                "model": model,
+                "effort": effort,
+                "created_at": _now(),
+                "verdict": verdict,
+                "raw": raw,
+            },
+        )
         return verdict, False
     raise JudgeError(f"评委调用失败（共 {retries + 1} 次）：{last}")
 
@@ -969,25 +1104,51 @@ def judge_pair(
     cache_dir: Path | str | None = None,
 ) -> dict[str, Any]:
     """左右两份成稿正反两序各评一次；outcome ∈ left/right/tie/error（右侧视角：right=右胜）。"""
-    common = dict(contract=contract, setting=setting, language=language, chapter_goal=chapter_goal)
     orders = []
     try:
-        for order, (a, b) in (("left_first", (left_text, right_text)), ("right_first", (right_text, left_text))):
+        for order, (a, b) in (
+            ("left_first", (left_text, right_text)),
+            ("right_first", (right_text, left_text)),
+        ):
             verdict, cached = judge_once(
-                build_judge_prompt(a, b, **common), model=model, effort=effort,
-                retries=retries, timeout=timeout, cache_dir=cache_dir,
+                build_judge_prompt(
+                    a,
+                    b,
+                    contract=contract,
+                    setting=setting,
+                    language=language,
+                    chapter_goal=chapter_goal,
+                ),
+                model=model,
+                effort=effort,
+                retries=retries,
+                timeout=timeout,
+                cache_dir=cache_dir,
             )
             orders.append({"order": order, "cached": cached, **verdict})
     except JudgeError as exc:
-        return {"outcome": "error", "error": str(exc), "orders": orders, "dimensions": {},
-                "order_disagreement": False, "model": model, "effort": effort}
+        return {
+            "outcome": "error",
+            "error": str(exc),
+            "orders": orders,
+            "dimensions": {},
+            "order_disagreement": False,
+            "model": model,
+            "effort": effort,
+        }
     result = combine_orders(orders[0], orders[1])
     result.update(orders=orders, model=model, effort=effort)
     return result
 
 
-def _judgments_path(experiment: str, left_arm: str, right_arm: str, eval_root: Path | str | None) -> Path:
-    return _exp_dir(experiment, eval_root) / "judge" / f"{_check_slug(left_arm, 'arm')}__{_check_slug(right_arm, 'arm')}.json"
+def _judgments_path(
+    experiment: str, left_arm: str, right_arm: str, eval_root: Path | str | None
+) -> Path:
+    return (
+        _exp_dir(experiment, eval_root)
+        / "judge"
+        / f"{_check_slug(left_arm, 'arm')}__{_check_slug(right_arm, 'arm')}.json"
+    )
 
 
 def judge_pairs(
@@ -1006,8 +1167,10 @@ def judge_pairs(
     """对两个 arm 的全部有效配对做两序评审，写 <experiment>/judge/<left>__<right>.json。"""
     root = _eval_root(eval_root)
     cache_dir = Path(cache_dir) if cache_dir is not None else root / "_judge_cache"
-    pairs = pair_rollouts(collect_arm(experiment, left_arm, eval_root=root),
-                          collect_arm(experiment, right_arm, eval_root=root))
+    pairs = pair_rollouts(
+        collect_arm(experiment, left_arm, eval_root=root),
+        collect_arm(experiment, right_arm, eval_root=root),
+    )
 
     def one(pair: dict) -> tuple[str, dict]:
         task, n = pair["task_data"], pair["chapter"]
@@ -1015,9 +1178,15 @@ def judge_pairs(
             res = judge_pair(
                 Path(pair["left"]["text_path"]).read_text(encoding="utf-8"),
                 Path(pair["right"]["text_path"]).read_text(encoding="utf-8"),
-                contract=task_contract(task, n), setting=task_setting(task),
-                language=pair["language"], chapter_goal=task_chapter_goal(task, n),
-                model=model, effort=effort, retries=retries, timeout=timeout, cache_dir=cache_dir,
+                contract=task_contract(task, n),
+                setting=task_setting(task),
+                language=pair["language"],
+                chapter_goal=task_chapter_goal(task, n),
+                model=model,
+                effort=effort,
+                retries=retries,
+                timeout=timeout,
+                cache_dir=cache_dir,
             )
         except Exception as exc:  # 单对失败不拖垮整批
             res = {"outcome": "error", "error": f"{type(exc).__name__}: {exc}", "dimensions": {}}
@@ -1027,9 +1196,14 @@ def judge_pairs(
     with ThreadPoolExecutor(max_workers=max(1, int(concurrency))) as pool:
         results = dict(pool.map(one, pairs))
     payload = {
-        "experiment": experiment, "left_arm": left_arm, "right_arm": right_arm,
-        "judge_version": JUDGE_VERSION, "model": model, "effort": effort,
-        "generated_at": _now(), "n_pairs": len(pairs),
+        "experiment": experiment,
+        "left_arm": left_arm,
+        "right_arm": right_arm,
+        "judge_version": JUDGE_VERSION,
+        "model": model,
+        "effort": effort,
+        "generated_at": _now(),
+        "n_pairs": len(pairs),
         "outcomes": dict(Counter(r["outcome"] for r in results.values())),
         "judgments": results,
     }
@@ -1053,8 +1227,17 @@ def runner_command(
     fake: bool = False,
 ) -> list[str]:
     """runner 子进程命令（与 ZiAdapter.runner_command 同一 CLI）；harness_dir 为 None 即基线。"""
-    cmd = [sys.executable, "-m", RUNNER_MODULE, "--task", str(task_path), "--out", str(out_dir),
-           "--chapters", str(int(chapters or CHAPTERS))]
+    cmd = [
+        sys.executable,
+        "-m",
+        RUNNER_MODULE,
+        "--task",
+        str(task_path),
+        "--out",
+        str(out_dir),
+        "--chapters",
+        str(int(chapters or CHAPTERS)),
+    ]
     if harness_dir is not None:
         cmd += ["--harness-dir", str(harness_dir)]
     if fake:
@@ -1069,9 +1252,16 @@ def _run_runner(cmd: list[str], *, timeout: float) -> tuple[int | None, str, str
     """跑一次 runner 子进程 → (退出码, stderr, 错误)。独立进程组：超时连同 AGY 的
     localharness 子进程一起杀掉（与 ZiAdapter._spawn 同口径）。"""
     try:
-        proc = subprocess.Popen(cmd, cwd=str(REPO_ROOT), stdout=subprocess.PIPE,
-                                stderr=subprocess.PIPE, text=True, encoding="utf-8",
-                                errors="replace", start_new_session=True)
+        proc = subprocess.Popen(
+            cmd,
+            cwd=str(REPO_ROOT),
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            start_new_session=True,
+        )
     except OSError as exc:
         return None, "", f"{type(exc).__name__}: {exc}"
     try:
@@ -1087,8 +1277,13 @@ def _run_runner(cmd: list[str], *, timeout: float) -> tuple[int | None, str, str
 
 
 def _prepare_arm(
-    exp_dir: Path, arm: str, harness_dir: Path | str | None, force: bool,
-    *, chapters: int = CHAPTERS, fake: bool = False,
+    exp_dir: Path,
+    arm: str,
+    harness_dir: Path | str | None,
+    force: bool,
+    *,
+    chapters: int = CHAPTERS,
+    fake: bool = False,
 ) -> tuple[Path | None, str]:
     hdir = Path(harness_dir).resolve() if harness_dir is not None else None
     if hdir is not None and not hdir.is_dir():
@@ -1098,15 +1293,26 @@ def _prepare_arm(
     prev = _read_json(arm_json)
     if isinstance(prev, dict) and not force:
         if prev.get("harness_hash") != digest:
-            raise ValueError(f"arm {arm} 已用另一个 harness（{prev.get('harness_hash')}）跑过；换名或 force=True")
+            raise ValueError(
+                f"arm {arm} 已用另一个 harness（{prev.get('harness_hash')}）跑过；换名或 force=True"
+            )
         # 旧 arm.json 没有这两个字段时按默认值比较
         if int(prev.get("chapters") or CHAPTERS) != chapters or bool(prev.get("fake")) != fake:
             raise ValueError(
                 f"arm {arm} 已按 chapters={prev.get('chapters') or CHAPTERS} fake={bool(prev.get('fake'))} "
-                f"跑过，与本次 chapters={chapters} fake={fake} 不一致；换实验名或 force=True")
-    _write_json(arm_json, {"arm": arm, "harness_dir": str(hdir) if hdir else None,
-                           "harness_hash": digest, "chapters": chapters, "fake": fake,
-                           "updated_at": _now()})
+                f"跑过，与本次 chapters={chapters} fake={fake} 不一致；换实验名或 force=True"
+            )
+    _write_json(
+        arm_json,
+        {
+            "arm": arm,
+            "harness_dir": str(hdir) if hdir else None,
+            "harness_hash": digest,
+            "chapters": chapters,
+            "fake": fake,
+            "updated_at": _now(),
+        },
+    )
     return hdir, digest
 
 
@@ -1132,8 +1338,10 @@ def run_arms(
     """
     chapters = int(chapters or CHAPTERS)
     exp_dir = _exp_dir(experiment, eval_root)
-    prepared = [(arm, *_prepare_arm(exp_dir, arm, hdir, force, chapters=chapters, fake=fake))
-                for arm, hdir in arms]
+    prepared = [
+        (arm, *_prepare_arm(exp_dir, arm, hdir, force, chapters=chapters, fake=fake))
+        for arm, hdir in arms
+    ]
     task_list = [load_task(t) for t in (tasks if tasks is not None else list_tasks())]
     if not task_list:
         raise ValueError("没有任务：tools/harness2_zi/tasks/ 为空且未传 tasks")
@@ -1142,8 +1350,13 @@ def run_arms(
         if runner_cmd is not None:
             return runner_cmd(task_path, out, hdir)
         return runner_command(task_path, out, hdir, chapters=chapters, fake=fake)
-    jobs = [(arm, hdir, digest, t, i) for t in task_list for i in range(int(repeats))
-            for arm, hdir, digest in prepared]
+
+    jobs = [
+        (arm, hdir, digest, t, i)
+        for t in task_list
+        for i in range(int(repeats))
+        for arm, hdir, digest in prepared
+    ]
 
     def one(job) -> dict[str, Any]:
         arm, hdir, digest, (task_id, task_path, task), i = job
@@ -1168,15 +1381,27 @@ def run_arms(
                 tmp_task.unlink(missing_ok=True)
         out.mkdir(parents=True, exist_ok=True)
         meta = {
-            "experiment": experiment, "arm": arm, "task_id": task_id,
-            "task_path": str(task_path) if task_path else None, "task": task,
-            "repeat": i, "harness_dir": str(hdir) if hdir else None, "harness_hash": digest,
+            "experiment": experiment,
+            "arm": arm,
+            "task_id": task_id,
+            "task_path": str(task_path) if task_path else None,
+            "task": task,
+            "repeat": i,
+            "harness_dir": str(hdir) if hdir else None,
+            "harness_hash": digest,
             # 自定义 runner_cmd 不一定遵守 --chapters，此时不按章数查缺章
-            "chapters": chapters if runner_cmd is None else None, "fake": fake, "returncode": rc, "error": error, "stderr_tail": _redact(err[-2000:]),
-            "wall_s": round(time.monotonic() - t0, 2), "finished_at": _now(),
+            "chapters": chapters if runner_cmd is None else None,
+            "fake": fake,
+            "returncode": rc,
+            "error": error,
+            "stderr_tail": _redact(err[-2000:]),
+            "wall_s": round(time.monotonic() - t0, 2),
+            "finished_at": _now(),
         }
         _write_json(meta_path, meta)
-        logger.info("rollout %s/%s/%s/r%s rc=%s %.0fs", experiment, arm, task_id, i, rc, meta["wall_s"])
+        logger.info(
+            "rollout %s/%s/%s/r%s rc=%s %.0fs", experiment, arm, task_id, i, rc, meta["wall_s"]
+        )
         return meta
 
     with ThreadPoolExecutor(max_workers=max(1, int(concurrency))) as pool:
@@ -1199,9 +1424,19 @@ def run_arm(
     fake: bool = False,
 ) -> list[dict[str, Any]]:
     """跑一个 arm（harness_dir=None 为基线）的 tasks × repeats，返回每份 rollout 的 meta。"""
-    return run_arms(experiment, [(arm, harness_dir)], tasks=tasks, repeats=repeats,
-                    concurrency=concurrency, timeout=timeout, force=force,
-                    eval_root=eval_root, runner_cmd=runner_cmd, chapters=chapters, fake=fake)
+    return run_arms(
+        experiment,
+        [(arm, harness_dir)],
+        tasks=tasks,
+        repeats=repeats,
+        concurrency=concurrency,
+        timeout=timeout,
+        force=force,
+        eval_root=eval_root,
+        runner_cmd=runner_cmd,
+        chapters=chapters,
+        fake=fake,
+    )
 
 
 def _write_manifest(experiment: str, eval_root: Path | str | None, **fields: Any) -> None:
@@ -1231,14 +1466,34 @@ def aa(
 ) -> dict[str, Any]:
     """A/A：同一 harness（默认基线）跑两遍，测评委假阳性与确定性指标噪声带。"""
     left, right = AA_ARMS
-    _write_manifest(experiment, eval_root, kind="aa", left=left, right=right, repeats=repeats,
-                    harness_dir=str(harness_dir) if harness_dir else None,
-                    chapters=int(chapters or CHAPTERS), fake=fake)
-    run_arms(experiment, [(left, harness_dir), (right, harness_dir)], tasks=tasks, repeats=repeats,
-             concurrency=run_concurrency, timeout=timeout, force=force,
-             eval_root=eval_root, runner_cmd=runner_cmd, chapters=chapters, fake=fake)
+    _write_manifest(
+        experiment,
+        eval_root,
+        kind="aa",
+        left=left,
+        right=right,
+        repeats=repeats,
+        harness_dir=str(harness_dir) if harness_dir else None,
+        chapters=int(chapters or CHAPTERS),
+        fake=fake,
+    )
+    run_arms(
+        experiment,
+        [(left, harness_dir), (right, harness_dir)],
+        tasks=tasks,
+        repeats=repeats,
+        concurrency=run_concurrency,
+        timeout=timeout,
+        force=force,
+        eval_root=eval_root,
+        runner_cmd=runner_cmd,
+        chapters=chapters,
+        fake=fake,
+    )
     if judge:
-        judge_pairs(experiment, left, right, concurrency=judge_concurrency, eval_root=eval_root, **judge_kw)
+        judge_pairs(
+            experiment, left, right, concurrency=judge_concurrency, eval_root=eval_root, **judge_kw
+        )
     return summarize(experiment, left, right, kind="aa", eval_root=eval_root)
 
 
@@ -1271,20 +1526,53 @@ def ab(
     comparisons 是多重比较次数的下限；实际取它与“参照同一 A/A 的真实 A/B 实验数”的较大者。
     """
     left, right = AB_ARMS
-    _write_manifest(experiment, eval_root, kind="ab", left=left, right=right, repeats=repeats,
-                    candidate_dir=str(Path(candidate_dir).resolve()),
-                    base_dir=str(base_dir) if base_dir else None, aa_experiment=aa_experiment,
-                    chapters=int(chapters or CHAPTERS), fake=fake,
-                    min_decided=min_decided, min_tasks=min_tasks, comparisons=comparisons,
-                    allow_in_sample=allow_in_sample)
-    run_arms(experiment, [(left, base_dir), (right, candidate_dir)], tasks=tasks, repeats=repeats,
-             concurrency=run_concurrency, timeout=timeout, force=force,
-             eval_root=eval_root, runner_cmd=runner_cmd, chapters=chapters, fake=fake)
+    _write_manifest(
+        experiment,
+        eval_root,
+        kind="ab",
+        left=left,
+        right=right,
+        repeats=repeats,
+        candidate_dir=str(Path(candidate_dir).resolve()),
+        base_dir=str(base_dir) if base_dir else None,
+        aa_experiment=aa_experiment,
+        chapters=int(chapters or CHAPTERS),
+        fake=fake,
+        min_decided=min_decided,
+        min_tasks=min_tasks,
+        comparisons=comparisons,
+        allow_in_sample=allow_in_sample,
+    )
+    run_arms(
+        experiment,
+        [(left, base_dir), (right, candidate_dir)],
+        tasks=tasks,
+        repeats=repeats,
+        concurrency=run_concurrency,
+        timeout=timeout,
+        force=force,
+        eval_root=eval_root,
+        runner_cmd=runner_cmd,
+        chapters=chapters,
+        fake=fake,
+    )
     if judge:
-        judge_pairs(experiment, left, right, concurrency=judge_concurrency, eval_root=eval_root, **judge_kw)
-    return summarize(experiment, left, right, kind="ab", aa_experiment=aa_experiment,
-                     require_aa=require_aa, min_decided=min_decided, min_tasks=min_tasks,
-                     comparisons=comparisons, allow_in_sample=allow_in_sample, eval_root=eval_root)
+        judge_pairs(
+            experiment, left, right, concurrency=judge_concurrency, eval_root=eval_root, **judge_kw
+        )
+    return summarize(
+        experiment,
+        left,
+        right,
+        kind="ab",
+        aa_experiment=aa_experiment,
+        require_aa=require_aa,
+        min_decided=min_decided,
+        min_tasks=min_tasks,
+        comparisons=comparisons,
+        allow_in_sample=allow_in_sample,
+        eval_root=eval_root,
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -1310,12 +1598,16 @@ def sign_test_p(wins: int, losses: int) -> float:
     if n <= 0:
         return 1.0
     k = min(wins, losses)
-    tail = sum(math.comb(n, i) for i in range(k + 1)) / (2 ** n)
+    tail = sum(math.comb(n, i) for i in range(k + 1)) / (2**n)
     return min(1.0, 2 * tail)
 
 
 def bootstrap_ci(
-    values: Sequence[float], *, n_boot: int = 2000, alpha: float = 0.05, seed: int = 0,
+    values: Sequence[float],
+    *,
+    n_boot: int = 2000,
+    alpha: float = 0.05,
+    seed: int = 0,
 ) -> tuple[float | None, float | None]:
     """均值的百分位 bootstrap 区间（固定种子，可复现）。"""
     vals = [float(v) for v in values]
@@ -1336,8 +1628,12 @@ def mean_ci(values: Sequence[float], **kw: Any) -> dict[str, Any]:
     if not vals:
         return {"n": 0, "mean": None, "lo": None, "hi": None}
     lo, hi = bootstrap_ci(vals, **kw)
-    return {"n": len(vals), "mean": round(sum(vals) / len(vals), 6),
-            "lo": round(lo, 6), "hi": round(hi, 6)}
+    return {
+        "n": len(vals),
+        "mean": round(sum(vals) / len(vals), 6),
+        "lo": round(lo, 6) if lo is not None else None,
+        "hi": round(hi, 6) if hi is not None else None,
+    }
 
 
 def task_level_stats(task_outcomes: Iterable[tuple[str, str]]) -> dict[str, Any]:
@@ -1350,15 +1646,25 @@ def task_level_stats(task_outcomes: Iterable[tuple[str, str]]) -> dict[str, Any]
     for task, outcome in task_outcomes:
         per.setdefault(str(task), Counter())[outcome] += 1
     rows = {
-        t: {"wins": c.get("right", 0), "losses": c.get("left", 0), "ties": c.get("tie", 0),
-            "errors": c.get("error", 0), "net": c.get("right", 0) - c.get("left", 0)}
+        t: {
+            "wins": c.get("right", 0),
+            "losses": c.get("left", 0),
+            "ties": c.get("tie", 0),
+            "errors": c.get("error", 0),
+            "net": c.get("right", 0) - c.get("left", 0),
+        }
         for t, c in sorted(per.items())
     }
     tw = sum(1 for r in rows.values() if r["net"] > 0)
     tl = sum(1 for r in rows.values() if r["net"] < 0)
-    return {"n_tasks": len(rows), "task_wins": tw, "task_losses": tl,
-            "task_ties": len(rows) - tw - tl, "sign_p": round(sign_test_p(tw, tl), 6),
-            "per_task": rows}
+    return {
+        "n_tasks": len(rows),
+        "task_wins": tw,
+        "task_losses": tl,
+        "task_ties": len(rows) - tw - tl,
+        "sign_p": round(sign_test_p(tw, tl), 6),
+        "per_task": rows,
+    }
 
 
 def pairwise_stats(outcomes: Iterable[str], tasks: Sequence[str] | None = None) -> dict[str, Any]:
@@ -1369,12 +1675,21 @@ def pairwise_stats(outcomes: Iterable[str], tasks: Sequence[str] | None = None) 
     """
     outcomes = list(outcomes)
     c = Counter(outcomes)
-    wins, losses, ties, errors = c.get("right", 0), c.get("left", 0), c.get("tie", 0), c.get("error", 0)
+    wins, losses, ties, errors = (
+        c.get("right", 0),
+        c.get("left", 0),
+        c.get("tie", 0),
+        c.get("error", 0),
+    )
     decided = wins + losses
     lo, hi = wilson_ci(wins, decided)
-    out = {
-        "n_pairs": wins + losses + ties + errors, "wins": wins, "losses": losses,
-        "ties": ties, "errors": errors, "net": wins - losses,
+    out: dict[str, Any] = {
+        "n_pairs": wins + losses + ties + errors,
+        "wins": wins,
+        "losses": losses,
+        "ties": ties,
+        "errors": errors,
+        "net": wins - losses,
         "win_rate": round(wins / decided, 6) if decided else None,
         "wilson_lo": round(lo, 6) if decided else None,
         "wilson_hi": round(hi, 6) if decided else None,
@@ -1423,15 +1738,21 @@ def arm_means(rollouts: Iterable[dict]) -> dict[str, Any]:
 def rollout_validity(rollouts: Iterable[dict]) -> dict[str, Any]:
     rollouts = list(rollouts)
     invalid = [r for r in rollouts if not r.get("valid")]
-    reasons = Counter(re.sub(r"\d+", "N", reason) for r in invalid for reason in r["invalid_reasons"])
+    reasons = Counter(
+        re.sub(r"\d+", "N", reason) for r in invalid for reason in r["invalid_reasons"]
+    )
     return {
-        "total": len(rollouts), "valid": len(rollouts) - len(invalid), "invalid": len(invalid),
+        "total": len(rollouts),
+        "valid": len(rollouts) - len(invalid),
+        "invalid": len(invalid),
         "invalid_rate": round(len(invalid) / len(rollouts), 6) if rollouts else None,
         "invalid_reasons": dict(reasons),
     }
 
 
-def noise_band(aa_deltas: dict[str, dict] | None, floors: dict[str, float] | None = None) -> dict[str, float] | None:
+def noise_band(
+    aa_deltas: dict[str, dict] | None, floors: dict[str, float] | None = None
+) -> dict[str, float] | None:
     """由 A/A 的指标差值得到噪声带：max(下限, |mean|, |CI 两端|)。无 A/A 返回 None。"""
     if not aa_deltas:
         return None
@@ -1439,7 +1760,9 @@ def noise_band(aa_deltas: dict[str, dict] | None, floors: dict[str, float] | Non
     band = {}
     for metric in GATED_METRICS:
         d = aa_deltas.get(metric) or {}
-        vals = [abs(v) for v in (d.get("mean"), d.get("lo"), d.get("hi")) if isinstance(v, (int, float))]
+        vals = [
+            abs(v) for v in (d.get("mean"), d.get("lo"), d.get("hi")) if isinstance(v, (int, float))
+        ]
         band[metric] = round(max([floors.get(metric, 0.0), *vals]), 6)
     return band
 
@@ -1476,7 +1799,9 @@ def adoption_decision(
     net = int(pairwise.get("net") or 0)
     checks["net_positive"] = net > 0
     if not checks["net_positive"]:
-        reasons.append(f"净胜 {net} ≤ 0（胜 {pairwise.get('wins', 0)} / 负 {pairwise.get('losses', 0)}）")
+        reasons.append(
+            f"净胜 {net} ≤ 0（胜 {pairwise.get('wins', 0)} / 负 {pairwise.get('losses', 0)}）"
+        )
     comparisons = max(1, int(comparisons or 1))
     alpha = p_threshold / comparisons
     bt = pairwise.get("by_task")
@@ -1484,11 +1809,17 @@ def adoption_decision(
         checks["significant"] = False
         reasons.append("缺少任务级统计（显著性只按任务聚合判断）")
     else:
-        tw, tl, tp = int(bt.get("task_wins") or 0), int(bt.get("task_losses") or 0), bt.get("sign_p")
+        tw, tl, tp = (
+            int(bt.get("task_wins") or 0),
+            int(bt.get("task_losses") or 0),
+            bt.get("sign_p"),
+        )
         checks["significant"] = bool(tw > tl and tp is not None and tp < alpha)
         if not checks["significant"]:
-            reasons.append(f"任务级不显著：任务胜 {tw} / 负 {tl} / 平 {bt.get('task_ties', 0)}，"
-                           f"sign p={tp}，阈值 {alpha:.4g}（{p_threshold:g} / {comparisons} 次比较）")
+            reasons.append(
+                f"任务级不显著：任务胜 {tw} / 负 {tl} / 平 {bt.get('task_ties', 0)}，"
+                f"sign p={tp}，阈值 {alpha:.4g}（{p_threshold:g} / {comparisons} 次比较）"
+            )
         if min_tasks > 0:
             checks["enough_tasks"] = tw >= min_tasks
             if not checks["enough_tasks"]:
@@ -1504,7 +1835,7 @@ def adoption_decision(
         checks["aa_calibrated"] = calibrated
         if not calibrated:
             reasons.append("缺少可用的 A/A 噪声带")
-    use_band = band if calibrated else dict(NOISE_FLOORS)
+    use_band = band if band is not None else dict(NOISE_FLOORS)
     ungated = dict(ungated or {})
     regressions = []
     for metric in GATED_METRICS:
@@ -1524,19 +1855,31 @@ def adoption_decision(
         reasons.append("缺少无效率数据（某一侧没有 rollout）")
     else:
         # 无效率在 rollout_validity 里保留 6 位小数：比较也按这个精度
-        checks["invalid_rate_ok"] = invalid_rate_candidate <= invalid_rate_base + invalid_tolerance + 1e-6
+        checks["invalid_rate_ok"] = (
+            invalid_rate_candidate <= invalid_rate_base + invalid_tolerance + 1e-6
+        )
         if not checks["invalid_rate_ok"]:
-            reasons.append(f"无效率 {invalid_rate_candidate:.3f} 高于 base {invalid_rate_base:.3f}"
-                           f" + 容差 {invalid_tolerance:.3f}")
+            reasons.append(
+                f"无效率 {invalid_rate_candidate:.3f} 高于 base {invalid_rate_base:.3f}"
+                f" + 容差 {invalid_tolerance:.3f}"
+            )
     for name, (ok, why) in (extra_checks or {}).items():
         checks[name] = bool(ok)
         if not ok:
             reasons.append(why)
     return {
-        "adopted": all(checks.values()), "checks": checks, "reasons": reasons,
-        "regressions": regressions, "band": use_band, "calibrated": calibrated,
-        "ungated": ungated, "p_threshold": p_threshold, "comparisons": comparisons,
-        "alpha": alpha, "min_decided": min_decided, "min_tasks": min_tasks,
+        "adopted": all(checks.values()),
+        "checks": checks,
+        "reasons": reasons,
+        "regressions": regressions,
+        "band": use_band,
+        "calibrated": calibrated,
+        "ungated": ungated,
+        "p_threshold": p_threshold,
+        "comparisons": comparisons,
+        "alpha": alpha,
+        "min_decided": min_decided,
+        "min_tasks": min_tasks,
         "invalid_tolerance": invalid_tolerance,
     }
 
@@ -1559,16 +1902,33 @@ def changed_pid_coverage(rollouts: Iterable[dict]) -> dict[str, Any]:
         calls, langs = 0, set()
         for r in valid:
             for ch in r["chapters"]:
-                n = _as_int((ch.get("sites") or {}).get(pid)) if isinstance(ch.get("sites"), dict) else 0
+                n = (
+                    _as_int((ch.get("sites") or {}).get(pid))
+                    if isinstance(ch.get("sites"), dict)
+                    else 0
+                )
                 if n:
                     calls += n
                     langs.add(_lang_family(r.get("language")))
-        need = ({"zh", "en"} if pid in SHARED_LANGUAGE_PIDS
-                else {"en"} if _is_english_pid(pid) else {"zh"})
-        exercised[pid] = {"calls": calls, "languages": sorted(langs), "required": sorted(need),
-                          "ok": need <= langs}
-    return {"known": bool(recorded), "changed": changed, "exercised": exercised,
-            "unverified": [pid for pid, e in exercised.items() if not e["ok"]]}
+        need = (
+            {"zh", "en"}
+            if pid in SHARED_LANGUAGE_PIDS
+            else {"en"}
+            if _is_english_pid(pid)
+            else {"zh"}
+        )
+        exercised[pid] = {
+            "calls": calls,
+            "languages": sorted(langs),
+            "required": sorted(need),
+            "ok": need <= langs,
+        }
+    return {
+        "known": bool(recorded),
+        "changed": changed,
+        "exercised": exercised,
+        "unverified": [pid for pid, e in exercised.items() if not e["ok"]],
+    }
 
 
 def self_measured_metrics(changed: Iterable[str]) -> dict[str, str]:
@@ -1584,7 +1944,9 @@ def self_measured_metrics(changed: Iterable[str]) -> dict[str, str]:
 
 def tasks_of(*arms: Iterable[dict]) -> dict[str, str]:
     """实验用到的任务：task id -> 内容摘要。"""
-    return {r["task"]: r.get("task_sha") or task_sha(r.get("task_data")) for arm in arms for r in arm}
+    return {
+        r["task"]: r.get("task_sha") or task_sha(r.get("task_data")) for arm in arms for r in arm
+    }
 
 
 def in_sample_tasks(tasks: dict[str, str], train_dir: Path | str | None = None) -> list[str]:
@@ -1604,8 +1966,12 @@ def ab_family(aa_experiment: str | None, eval_root: Path | str | None = None) ->
     out = []
     for d in sorted(p for p in root.iterdir() if p.is_dir()) if root.is_dir() else []:
         m = _read_json(d / MANIFEST)
-        if (isinstance(m, dict) and m.get("kind") == "ab" and not m.get("fake")
-                and m.get("aa_experiment") == aa_experiment):
+        if (
+            isinstance(m, dict)
+            and m.get("kind") == "ab"
+            and not m.get("fake")
+            and m.get("aa_experiment") == aa_experiment
+        ):
             out.append(d.name)
     return out
 
@@ -1625,9 +1991,12 @@ def aa_calibration(
     if not isinstance(aa_report, dict) or not aa_report.get("metric_deltas"):
         info["problems"].append(f"A/A 实验 {aa_experiment} 没有报告或没有指标")
         return None, info
-    aa_manifest = aa_report.get("manifest") if isinstance(aa_report.get("manifest"), dict) else {}
-    info.update(pairwise=aa_report.get("pairwise"),
-                judge_false_positive=aa_report.get("judge_false_positive"))
+    raw_aa_manifest = aa_report.get("manifest")
+    aa_manifest = raw_aa_manifest if isinstance(raw_aa_manifest, dict) else {}
+    info.update(
+        pairwise=aa_report.get("pairwise"),
+        judge_false_positive=aa_report.get("judge_false_positive"),
+    )
     problems = info["problems"]
     if aa_report.get("kind") != "aa":
         problems.append(f"{aa_experiment} 不是 A/A 实验")
@@ -1640,14 +2009,23 @@ def aa_calibration(
         problems.append("A/A 与 A/B 的任务集合或任务内容不同")
     for key in ("chapters", "repeats"):
         if aa_manifest.get(key) != manifest.get(key):
-            problems.append(f"A/A 的 {key}={aa_manifest.get(key)} 与 A/B 的 {manifest.get(key)} 不同")
+            problems.append(
+                f"A/A 的 {key}={aa_manifest.get(key)} 与 A/B 的 {manifest.get(key)} 不同"
+            )
     aj = aa_report.get("judge") or {}
-    if judge.get("model") and (aj.get("model"), aj.get("effort")) != (judge.get("model"), judge.get("effort")):
-        problems.append(f"A/A 评委 {aj.get('model')}/{aj.get('effort')} 与 A/B 的 "
-                        f"{judge.get('model')}/{judge.get('effort')} 不同")
+    if judge.get("model") and (aj.get("model"), aj.get("effort")) != (
+        judge.get("model"),
+        judge.get("effort"),
+    ):
+        problems.append(
+            f"A/A 评委 {aj.get('model')}/{aj.get('effort')} 与 A/B 的 "
+            f"{judge.get('model')}/{judge.get('effort')} 不同"
+        )
     if judge.get("judge_version") and aj.get("judge_version") != judge.get("judge_version"):
-        problems.append(f"A/A 评委版本 {aj.get('judge_version')} 与 A/B 的 {judge.get('judge_version')} 不同"
-                        "（评审标准变了，需要重评 A/A）")
+        problems.append(
+            f"A/A 评委版本 {aj.get('judge_version')} 与 A/B 的 {judge.get('judge_version')} 不同"
+            "（评审标准变了，需要重评 A/A）"
+        )
     return (None if problems else noise_band(aa_report["metric_deltas"])), info
 
 
@@ -1694,13 +2072,17 @@ def summarize(
     jfile = _read_json(_judgments_path(experiment, left_arm, right_arm, root))
     judgments = (jfile or {}).get("judgments") or {}
     outcomes, out_tasks = [], []
-    dim_outcomes, stale, missing, disagreements = {d: [] for d in JUDGE_DIMENSIONS}, 0, 0, 0
+    dim_outcomes: dict[str, list[str]] = {d: [] for d in JUDGE_DIMENSIONS}
+    stale, missing, disagreements = 0, 0, 0
     for p in pairs:
         j = judgments.get(p["key"])
         if not j:
             missing += 1
             continue
-        if j.get("left_sha") != p["left"]["text_sha"] or j.get("right_sha") != p["right"]["text_sha"]:
+        if (
+            j.get("left_sha") != p["left"]["text_sha"]
+            or j.get("right_sha") != p["right"]["text_sha"]
+        ):
             stale += 1  # rollout 重跑过，旧评审作废
             continue
         outcomes.append(j.get("outcome", "error"))
@@ -1713,12 +2095,21 @@ def summarize(
     pairwise.update(unjudged=missing, stale=stale, order_disagreements=disagreements)
     deltas = metric_deltas(pairs)
     validity = {left_arm: rollout_validity(left), right_arm: rollout_validity(right)}
-    judge = {"model": (jfile or {}).get("model"), "effort": (jfile or {}).get("effort"),
-             "judge_version": (jfile or {}).get("judge_version")}
+    judge = {
+        "model": (jfile or {}).get("model"),
+        "effort": (jfile or {}).get("effort"),
+        "judge_version": (jfile or {}).get("judge_version"),
+    }
     warnings = []
     report: dict[str, Any] = {
-        "experiment": experiment, "kind": kind, "left_arm": left_arm, "right_arm": right_arm,
-        "generated_at": _now(), "manifest": manifest, "judge": judge, "tasks": tasks,
+        "experiment": experiment,
+        "kind": kind,
+        "left_arm": left_arm,
+        "right_arm": right_arm,
+        "generated_at": _now(),
+        "manifest": manifest,
+        "judge": judge,
+        "tasks": tasks,
         "rollouts": validity,
         "n_pairs": len(pairs),
         "pairwise": pairwise,
@@ -1729,7 +2120,7 @@ def summarize(
     if kind == "aa":
         # A/A 下评委对任一侧有显著偏好即假阳性（逐章检验：作为报警宁可敏感）；没评过 = None
         judged = pairwise["n_pairs"] - pairwise["errors"]
-        fp = (bool(pairwise["net"] != 0 and pairwise["sign_p"] < p_threshold) if judged else None)
+        fp = bool(pairwise["net"] != 0 and pairwise["sign_p"] < p_threshold) if judged else None
         report["judge_false_positive"] = fp
         report["noise_band"] = noise_band(deltas)
         if fp:
@@ -1739,8 +2130,9 @@ def summarize(
     else:
         band, aa_info = None, None
         if aa_experiment:
-            band, aa_info = aa_calibration(aa_experiment, eval_root=root, manifest=manifest,
-                                           tasks=tasks, judge=judge)
+            band, aa_info = aa_calibration(
+                aa_experiment, eval_root=root, manifest=manifest, tasks=tasks, judge=judge
+            )
         coverage = changed_pid_coverage(right)
         ungated = self_measured_metrics(coverage["changed"])
         in_sample = in_sample_tasks(tasks)
@@ -1752,26 +2144,43 @@ def summarize(
             fp = aa_info.get("judge_false_positive")
             extra["aa_judge_ok"] = (fp is False, f"参照的 A/A 评委假阳性={fp}（需为 False）")
         if not coverage["known"]:
-            extra["changed_pids_exercised"] = (False, "候选 rollout 的 run.json 没有 harness.changed_pids，无法确认改动是否被测到")
+            extra["changed_pids_exercised"] = (
+                False,
+                "候选 rollout 的 run.json 没有 harness.changed_pids，无法确认改动是否被测到",
+            )
         else:
             extra["changed_pids_exercised"] = (
                 not coverage["unverified"],
                 "改动的 prompt 没在所需语言的有效 rollout 里被调用过（未经验证）："
-                + ", ".join(coverage["unverified"]))
+                + ", ".join(coverage["unverified"]),
+            )
         extra["held_out"] = (
             allow_in_sample or not in_sample,
-            f"样本内评估：任务 {in_sample} 在优化集里（改进器看过），换留出任务或显式 --allow-in-sample")
+            f"样本内评估：任务 {in_sample} 在优化集里（改进器看过），换留出任务或显式 --allow-in-sample",
+        )
         adoption = adoption_decision(
-            pairwise, deltas, band=band,
+            pairwise,
+            deltas,
+            band=band,
             invalid_rate_base=validity[left_arm]["invalid_rate"],
             invalid_rate_candidate=validity[right_arm]["invalid_rate"],
-            p_threshold=p_threshold, require_aa=require_aa, min_decided=min_decided,
-            min_tasks=min_tasks, comparisons=n_cmp,
+            p_threshold=p_threshold,
+            require_aa=require_aa,
+            min_decided=min_decided,
+            min_tasks=min_tasks,
+            comparisons=n_cmp,
             invalid_tolerance=max(1.0 / n_cand if n_cand else 0.0, INVALID_RATE_TOLERANCE),
-            ungated=ungated, extra_checks=extra,
+            ungated=ungated,
+            extra_checks=extra,
         )
-        report.update(noise_band=band, aa=aa_info, adoption=adoption, coverage=coverage,
-                      in_sample_tasks=in_sample, comparison_family=family)
+        report.update(
+            noise_band=band,
+            aa=aa_info,
+            adoption=adoption,
+            coverage=coverage,
+            in_sample_tasks=in_sample,
+            comparison_family=family,
+        )
         for p in (aa_info or {}).get("problems") or []:
             warnings.append(f"A/A 不可用：{p}")
         for metric, why in ungated.items():
@@ -1779,7 +2188,9 @@ def summarize(
         if in_sample and allow_in_sample:
             warnings.append(f"样本内评估（{in_sample}）：结论会高估泛化")
         if n_cmp > 1:
-            warnings.append(f"多重比较：{n_cmp} 个 A/B 参照同一 A/A，显著性阈值按 Bonferroni 除以 {n_cmp}")
+            warnings.append(
+                f"多重比较：{n_cmp} 个 A/B 参照同一 A/A，显著性阈值按 Bonferroni 除以 {n_cmp}"
+            )
     if manifest.get("fake"):
         warnings.append("fake 模式（FakeProvider 罐头正文）：只验证管线，结论不可用于采纳")
         if "adoption" in report:
@@ -1811,7 +2222,9 @@ def render_report_md(report: dict[str, Any]) -> str:
     pw = report["pairwise"]
     lines = [f"# 评估报告：{report['experiment']}（{report['kind'].upper()}）", ""]
     if report["kind"] == "aa":
-        lines.append(f"A/A 噪声校准：{left} 对 {right}。评委假阳性：{_fmt(report.get('judge_false_positive'))}。")
+        lines.append(
+            f"A/A 噪声校准：{left} 对 {right}。评委假阳性：{_fmt(report.get('judge_false_positive'))}。"
+        )
     else:
         ad = report["adoption"]
         verdict = "采纳" if ad["adopted"] else "不采纳"
@@ -1823,7 +2236,9 @@ def render_report_md(report: dict[str, Any]) -> str:
     for w in report.get("warnings") or []:
         lines.append(f"注意：{w}")
     lines += [
-        "", "## 两两评审（两序一致才计胜负）", "",
+        "",
+        "## 两两评审（两序一致才计胜负）",
+        "",
         f"配对 {report['n_pairs']}，评审 {pw['n_pairs']}：胜 {pw['wins']} / 负 {pw['losses']} / 平 {pw['ties']} / 失败 {pw['errors']}，"
         f"两序冲突 {pw.get('order_disagreements', 0)}。",
         f"逐章（描述用，章节之间不独立）：胜率 {_fmt(pw['win_rate'], 3)}，Wilson 95% CI [{_fmt(pw['wilson_lo'], 3)}, "
@@ -1836,24 +2251,46 @@ def render_report_md(report: dict[str, Any]) -> str:
         lines += [
             f"任务级（采纳依据）：{bt['n_tasks']} 个任务，胜 {bt['task_wins']} / 负 {bt['task_losses']} / 平 "
             f"{bt['task_ties']}，符号检验 p = {_fmt(bt['sign_p'], 4)}"
-            + (f"，阈值 {ad['alpha']:.4g}（{ad['comparisons']} 次比较）" if ad.get("alpha") is not None else "") + "。",
-            "", "| 任务 | 胜 | 负 | 平 | 净胜 |", "|---|---|---|---|---|",
+            + (
+                f"，阈值 {ad['alpha']:.4g}（{ad['comparisons']} 次比较）"
+                if ad.get("alpha") is not None
+                else ""
+            )
+            + "。",
+            "",
+            "| 任务 | 胜 | 负 | 平 | 净胜 |",
+            "|---|---|---|---|---|",
         ]
         for task, row in bt["per_task"].items():
-            lines.append(f"| {task} | {row['wins']} | {row['losses']} | {row['ties']} | {row['net']:+d} |")
+            lines.append(
+                f"| {task} | {row['wins']} | {row['losses']} | {row['ties']} | {row['net']:+d} |"
+            )
     lines += ["", "| 维度 | 胜 | 负 | 平 | 胜率 |", "|---|---|---|---|---|"]
     for dim, st in report["dimensions"].items():
-        lines.append(f"| {dim} | {st['wins']} | {st['losses']} | {st['ties']} | {_fmt(st['win_rate'], 3)} |")
+        lines.append(
+            f"| {dim} | {st['wins']} | {st['losses']} | {st['ties']} | {_fmt(st['win_rate'], 3)} |"
+        )
     cov = report.get("coverage")
     if cov and cov.get("changed"):
-        lines += ["", "## 改动的 prompt 覆盖", "", "| pid | 调用次数 | 调用语言 | 需要语言 | 已验证 |", "|---|---|---|---|---|"]
+        lines += [
+            "",
+            "## 改动的 prompt 覆盖",
+            "",
+            "| pid | 调用次数 | 调用语言 | 需要语言 | 已验证 |",
+            "|---|---|---|---|---|",
+        ]
         for pid, e in cov["exercised"].items():
-            lines.append(f"| {pid} | {e['calls']} | {','.join(e['languages']) or '—'} | {','.join(e['required'])} | {_fmt(e['ok'])} |")
+            lines.append(
+                f"| {pid} | {e['calls']} | {','.join(e['languages']) or '—'} | {','.join(e['required'])} | {_fmt(e['ok'])} |"
+            )
     band = report.get("noise_band") or {}
     ungated = (report.get("adoption") or {}).get("ungated") or {}
     lines += [
-        "", f"## 确定性指标（配对差值 = {right} − {left}）", "",
-        "| 指标 | 方向 | n | 左均值 | 右均值 | 差值均值 | 95% CI | 噪声带 |", "|---|---|---|---|---|---|---|---|",
+        "",
+        f"## 确定性指标（配对差值 = {right} − {left}）",
+        "",
+        "| 指标 | 方向 | n | 左均值 | 右均值 | 差值均值 | 95% CI | 噪声带 |",
+        "|---|---|---|---|---|---|---|---|",
     ]
     for metric, d in report["metric_deltas"].items():
         gate = ("报告（自测）" if metric in ungated else "闸门") if metric in GATED_METRICS else ""
@@ -1863,25 +2300,83 @@ def render_report_md(report: dict[str, Any]) -> str:
             f"| {metric} | {direction} | {d['n']} | {_fmt(d['left_mean'])} | {_fmt(d['right_mean'])} "
             f"| {_fmt(d['mean'])} | {ci} | {_fmt(band.get(metric))} |"
         )
-    lines += ["", "## Rollout 有效性", "", "| arm | 总数 | 有效 | 无效 | 无效率 | 原因 |", "|---|---|---|---|---|---|"]
+    lines += [
+        "",
+        "## Rollout 有效性",
+        "",
+        "| arm | 总数 | 有效 | 无效 | 无效率 | 原因 |",
+        "|---|---|---|---|---|---|",
+    ]
     for arm, v in report["rollouts"].items():
         why = "；".join(f"{k}×{n}" for k, n in v["invalid_reasons"].items()) or "—"
-        lines.append(f"| {arm} | {v['total']} | {v['valid']} | {v['invalid']} | {_fmt(v['invalid_rate'], 3)} | {why} |")
+        lines.append(
+            f"| {arm} | {v['total']} | {v['valid']} | {v['invalid']} | {_fmt(v['invalid_rate'], 3)} | {why} |"
+        )
     lines.append("")
     return "\n".join(lines)
 
 
 __all__ = [
-    "AA_ARMS", "AB_ARMS", "CHAPTER_FIELDS", "EVAL_ROOT", "GATED_METRICS", "HELDOUT_TASKS_DIR",
-    "INVALID_RATE_TOLERANCE", "JUDGE_DIMENSIONS", "JUDGE_SCHEMA", "METRIC_DIRECTIONS",
-    "METRIC_INSTRUMENTS", "NOISE_FLOORS", "SHARED_LANGUAGE_PIDS", "JudgeError",
-    "aa", "aa_calibration", "ab", "ab_family", "adoption_decision", "arm_means", "bootstrap_ci",
-    "build_judge_prompt", "changed_pid_coverage", "chapter_metrics", "collect_arm",
-    "combine_orders", "count_dod", "extraction_empty", "in_sample_tasks", "judge_once",
-    "judge_pair", "judge_pairs", "length_deviation", "list_tasks", "load_task", "mean_ci",
-    "metric_deltas", "noise_band", "pair_rollouts", "pairwise_stats", "parse_verdict",
-    "read_rollout", "render_report_md", "rollout_validity", "run_arm", "run_arms",
-    "runner_command", "scrubbed_env", "self_measured_metrics", "sign_test_p", "summarize",
-    "task_contract", "task_language", "task_chapter_numbers", "task_level_stats", "task_setting",
-    "task_sha", "task_target", "tasks_of", "tree_hash", "verdict_cache_key", "wilson_ci",
+    "AA_ARMS",
+    "AB_ARMS",
+    "CHAPTER_FIELDS",
+    "EVAL_ROOT",
+    "GATED_METRICS",
+    "HELDOUT_TASKS_DIR",
+    "INVALID_RATE_TOLERANCE",
+    "JUDGE_DIMENSIONS",
+    "JUDGE_SCHEMA",
+    "METRIC_DIRECTIONS",
+    "METRIC_INSTRUMENTS",
+    "NOISE_FLOORS",
+    "SHARED_LANGUAGE_PIDS",
+    "JudgeError",
+    "aa",
+    "aa_calibration",
+    "ab",
+    "ab_family",
+    "adoption_decision",
+    "arm_means",
+    "bootstrap_ci",
+    "build_judge_prompt",
+    "changed_pid_coverage",
+    "chapter_metrics",
+    "collect_arm",
+    "combine_orders",
+    "count_dod",
+    "extraction_empty",
+    "in_sample_tasks",
+    "judge_once",
+    "judge_pair",
+    "judge_pairs",
+    "length_deviation",
+    "list_tasks",
+    "load_task",
+    "mean_ci",
+    "metric_deltas",
+    "noise_band",
+    "pair_rollouts",
+    "pairwise_stats",
+    "parse_verdict",
+    "read_rollout",
+    "render_report_md",
+    "rollout_validity",
+    "run_arm",
+    "run_arms",
+    "runner_command",
+    "scrubbed_env",
+    "self_measured_metrics",
+    "sign_test_p",
+    "summarize",
+    "task_contract",
+    "task_language",
+    "task_chapter_numbers",
+    "task_level_stats",
+    "task_setting",
+    "task_sha",
+    "task_target",
+    "tasks_of",
+    "tree_hash",
+    "verdict_cache_key",
+    "wilson_ci",
 ]
