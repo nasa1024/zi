@@ -911,12 +911,43 @@ export interface ChapterDraft {
   revision_round?: number | null;
   draft_text: string;
   word_count?: number | null;
+  status?: string | null;
   sha256?: string | null;
+  created_at?: string | null;
   updated_at?: string | null;
+  alignment_status?: string | null;
+  restored_from_revision_id?: string | null;
 }
 
 export interface ChapterDraftUpdateRequest {
   draft_text: string;
+  base_revision_id: string | null;
+}
+
+export interface ChapterDraftRevisionSummary {
+  revision_id: string;
+  revision_round: number;
+  word_count: number;
+  status: string;
+  sha256: string;
+  created_at: string;
+  is_current: boolean;
+}
+
+export interface ChapterDraftRevisionListResponse {
+  chapter: number;
+  total: number;
+  limit: number;
+  offset: number;
+  revisions: ChapterDraftRevisionSummary[];
+}
+
+export interface ChapterDraftRevisionDetail extends ChapterDraftRevisionSummary {
+  chapter: number;
+  draft_text: string;
+}
+
+export interface ChapterDraftRestoreRequest {
   base_revision_id: string | null;
 }
 
