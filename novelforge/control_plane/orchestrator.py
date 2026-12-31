@@ -2654,8 +2654,15 @@ def _persist_draft(
             )
         except sqlite3.Error:
             pass
-        # 新修订会使该章旧 L2 场景/向量失效；删除派生索引，等待本次 settle
+        # 新修订会使该章旧 L2 场景/向量/词法索引失效；删除派生索引，等待本次 settle
         # 或维护任务重建。L0 历史文件和 draft_index 修订记录仍完整保留。
+        try:
+            conn.execute(
+                "DELETE FROM l2_scenes_fts WHERE CAST(chapter AS INTEGER)=?",
+                (int(chapter),),
+            )
+        except sqlite3.Error:
+            pass
         try:
             conn.execute(
                 "DELETE FROM scene_vec WHERE scene_id IN"

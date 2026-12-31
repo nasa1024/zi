@@ -115,11 +115,13 @@ def rebuild_fts(
             project_tokenizer_version,
             rebuild_drafts_fts,
             rebuild_facts_fts,
+            rebuild_scenes_fts,
             set_meta,
         )
 
         n = rebuild_facts_fts(conn)
         draft_stats = rebuild_drafts_fts(conn)
+        rebuild_scenes_fts(conn)
         tv = project_tokenizer_version(conn)
         set_meta(conn, "tokenizer_version", tv)
         conn.commit()

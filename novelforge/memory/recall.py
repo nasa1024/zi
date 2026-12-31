@@ -475,8 +475,8 @@ def rrf_fuse(rank_lists: list[list[str]], k: int = 60) -> list[tuple[str, float]
     return sorted(scores.items(), key=lambda x: x[1], reverse=True)
 
 
-def _lexical_rank_scenes(conn, query: str, as_of: int, limit: int) -> list[str]:
-    """词法排名：按 query 分词在场景 summary+原文中的命中数排序（BM25 的轻量替身）。"""
+def _lexical_rank_scenes_fallback(conn, query: str, as_of: int, limit: int) -> list[str]:
+    """回退词法排名：供缺失或未填充 l2_scenes_fts 的旧库/直插测试夹具使用。"""
     from .embedding import _tokens
 
     q_tokens = set(_tokens(query))
@@ -494,6 +494,47 @@ def _lexical_rank_scenes(conn, query: str, as_of: int, limit: int) -> list[str]:
             scored.append((r["id"], hits))
     scored.sort(key=lambda x: x[1], reverse=True)
     return [sid for sid, _ in scored[:limit]]
+
+
+def _lexical_rank_scenes(conn, query: str, as_of: int, limit: int) -> list[str]:
+    """词法排名：基于 l2_scenes_fts 的 SQLite FTS5 BM25 索引检索，并严格按 as_of 过滤。"""
+    import sqlite3
+
+    from ..db.connection import project_tokenizer_context
+    from ..tokenizer import tokenize
+
+    query = (query or "").strip()[:500]
+    if not query or limit <= 0:
+        return []
+    as_of = max(0, int(as_of))
+    limit = int(limit)
+
+    language, terms = project_tokenizer_context(conn)
+    query_tokens: list[str] = []
+    for token in tokenize(query, language, user_terms=terms).split():
+        token = "".join(ch for ch in token.strip() if ch.isalnum() or ch == "_")[:64]
+        if token and token not in query_tokens:
+            query_tokens.append(token)
+    if not query_tokens:
+        return []
+
+    # OR 召回优先，按 BM25 排序；逐 token 引号包裹避免 FTS5 语法错误与操作符注入。
+    match_query = " OR ".join(f'"{token}"' for token in query_tokens[:30])
+    try:
+        rows = conn.execute(
+            "SELECT scene_id FROM l2_scenes_fts"
+            " WHERE l2_scenes_fts MATCH ? AND CAST(chapter AS INTEGER)<=?"
+            " ORDER BY bm25(l2_scenes_fts) LIMIT ?",
+            (match_query, as_of, limit),
+        ).fetchall()
+        if rows:
+            return [r["scene_id"] for r in rows]
+        # 索引表存在但为空时（如直接 INSERT l2_scenes 的遗留/测试夹具），安全回退。
+        if conn.execute("SELECT 1 FROM l2_scenes_fts LIMIT 1").fetchone() is None:
+            return _lexical_rank_scenes_fallback(conn, query, as_of, limit)
+        return []
+    except sqlite3.Error:
+        return _lexical_rank_scenes_fallback(conn, query, as_of, limit)
 
 
 def search_similar_scenes(

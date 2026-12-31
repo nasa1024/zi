@@ -238,3 +238,67 @@ def rebuild_drafts_fts(conn: sqlite3.Connection) -> dict[str, int]:
         drafts += 1
     conn.commit()
     return {"drafts": drafts, "chunks": chunks, "missing_files": missing}
+
+
+def index_scene_fts(
+    conn: sqlite3.Connection,
+    scene_id: str,
+    chapter: int,
+    summary: str | None,
+    scene_text: str | None,
+    *,
+    tokenizer_context: tuple[str, tuple[str, ...]] | None = None,
+) -> None:
+    """将单个 L2 场景的摘要与正文写入 l2_scenes_fts；调用方控制事务。"""
+    language, terms = (
+        project_tokenizer_context(conn) if tokenizer_context is None else tokenizer_context
+    )
+    summary_tok = tokenize(summary or "", language, user_terms=terms)
+    scene_text_tok = tokenize(scene_text or "", language, user_terms=terms)
+    conn.execute("DELETE FROM l2_scenes_fts WHERE scene_id=?", (scene_id,))
+    conn.execute(
+        "INSERT INTO l2_scenes_fts(scene_id, chapter, summary_tok, scene_text_tok) VALUES(?,?,?,?)",
+        (scene_id, int(chapter), summary_tok, scene_text_tok),
+    )
+
+
+def delete_scene_fts_by_ids(
+    conn: sqlite3.Connection, scene_ids: list[str] | tuple[str, ...]
+) -> None:
+    """按 scene_id 列表从 l2_scenes_fts 删除陈旧场景索引；调用方控制事务。"""
+    if not scene_ids:
+        return
+    ph = ",".join("?" * len(scene_ids))
+    conn.execute(f"DELETE FROM l2_scenes_fts WHERE scene_id IN ({ph})", tuple(scene_ids))
+
+
+def delete_scene_fts_by_chapter(conn: sqlite3.Connection, chapter: int) -> None:
+    """按章节号清除 l2_scenes_fts 索引；调用方控制事务。"""
+    conn.execute("DELETE FROM l2_scenes_fts WHERE CAST(chapter AS INTEGER)=?", (int(chapter),))
+
+
+def rebuild_scenes_fts(conn: sqlite3.Connection, *, commit: bool = True) -> int:
+    """从 l2_scenes 全量重建 l2_scenes_fts（派生索引，可丢可重放）。返回索引场景数。"""
+    language, terms = project_tokenizer_context(conn)
+    conn.execute("DELETE FROM l2_scenes_fts")
+    rows = conn.execute(
+        "SELECT id, chapter, summary, scene_text FROM l2_scenes ORDER BY chapter, scene_seq"
+    ).fetchall()
+    payload = [
+        (
+            row["id"],
+            int(row["chapter"]),
+            tokenize(row["summary"] or "", language, user_terms=terms),
+            tokenize(row["scene_text"] or "", language, user_terms=terms),
+        )
+        for row in rows
+    ]
+    if payload:
+        conn.executemany(
+            "INSERT INTO l2_scenes_fts(scene_id, chapter, summary_tok, scene_text_tok)"
+            " VALUES(?,?,?,?)",
+            payload,
+        )
+    if commit:
+        conn.commit()
+    return len(payload)
