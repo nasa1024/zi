@@ -11,6 +11,7 @@ import ImportManuscriptModal from '../components/studio/ImportManuscriptModal';
 import type { ImportResumeTarget } from '../components/studio/ImportManuscriptModal';
 import ExportMenu from '../components/ui/ExportMenu';
 import SkipLink from '../components/ui/SkipLink';
+import { LoadingStatus } from '../components/ui/StatusBanner';
 import { useDocumentTitle } from '../hooks/useDocumentTitle';
 import {
   contentLanguageLabel,
@@ -532,7 +533,7 @@ export default function StudioPage(): JSX.Element {
         </header>
 
         {loading ? (
-          <div className="workspace-loading"><span className="nf-spin" /> 正在清点书架…</div>
+          <LoadingStatus className="workspace-loading">正在清点书架…</LoadingStatus>
         ) : error ? (
           <section className="studio-picker-empty shelf-load-error" role="alert">
             <span>书架暂不可用</span>

@@ -32,6 +32,7 @@ import {
   userFacingError,
 } from '../../utils/uiText';
 import ConfirmDialog from '../ui/ConfirmDialog';
+import { LoadingStatus, StatusBanner } from '../ui/StatusBanner';
 import '../../styles/reference-workbench.css';
 
 interface ReferenceWorkbenchProps {
@@ -572,10 +573,9 @@ export default function ReferenceWorkbench({
           </p>
         </header>
         {degradedParts.length > 0 && (
-          <div className="nf-msg info">
-            <span>ℹ</span>
-            <span>模型不可用，以下为本地估算（{degradedParts.join('、')}），建议生成改写方案后再按你的想法修改。</span>
-          </div>
+          <StatusBanner tone="info" icon="ℹ">
+            模型不可用，以下为本地估算（{degradedParts.join('、')}），建议生成改写方案后再按你的想法修改。
+          </StatusBanner>
         )}
         <div className="rw-grid">
           <article className="rw-card">
@@ -722,10 +722,9 @@ export default function ReferenceWorkbench({
           <small className="field-help">{hints.length} / {MAX_HINTS}</small>
         </div>
         {current.degraded.adaptation && current.adaptations.length > 0 && (
-          <div className="nf-msg info">
-            <span>ℹ</span>
-            <span>模型不可用，以下改写方案为本地模板；人物名字留空，建议按你的想法修改后再应用。</span>
-          </div>
+          <StatusBanner tone="info" icon="ℹ">
+            模型不可用，以下改写方案为本地模板；人物名字留空，建议按你的想法修改后再应用。
+          </StatusBanner>
         )}
 
         {current.adaptations.length > 0 && (
@@ -934,21 +933,20 @@ export default function ReferenceWorkbench({
       </div>
 
       {loading ? (
-        <div className="nf-loading"><span className="nf-spin" /> 正在读取参考书记录…</div>
+        <LoadingStatus>正在读取参考书记录…</LoadingStatus>
       ) : (
         <>
           {loadError && (
-            <div className="nf-msg info"><span>ℹ</span><span>{loadError}</span></div>
+            <StatusBanner tone="info" icon="ℹ">{loadError}</StatusBanner>
           )}
           {blueprint && analyzing && renderProgress(blueprint)}
           {pollError && analyzing && (
-            <div className="nf-msg err" role="alert"><span>⚠</span><span>{pollError}</span></div>
+            <StatusBanner tone="err">{pollError}</StatusBanner>
           )}
           {blueprint && status === 'failed' && (
-            <div className="nf-msg err" role="alert">
-              <span>⚠</span>
-              <span>拆解失败：{chineseOr(blueprint.error, '拆解没有完成，请重新上传参考书后再试。')}</span>
-            </div>
+            <StatusBanner tone="err">
+              拆解失败：{chineseOr(blueprint.error, '拆解没有完成，请重新上传参考书后再试。')}
+            </StatusBanner>
           )}
 
           {!blueprint || status === 'failed' ? uploadPanel : !analyzing && (

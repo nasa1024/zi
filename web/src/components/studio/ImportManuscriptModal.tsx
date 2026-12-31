@@ -13,9 +13,58 @@ import AccessibleModal, {
   AccessibleModalDescription,
   AccessibleModalTitle,
 } from '../ui/AccessibleModal';
+import ProgressMeter from '../ui/ProgressMeter';
 
 export const LARGE_MANUSCRIPT_CHAR_THRESHOLD = 500_000;
 export const IMPORT_POLL_INTERVAL_MS = 1200;
+
+export interface ImportManuscriptProgressCardProps {
+  job: ColdStartJobInfo;
+  progressPercent: number;
+}
+
+export function ImportManuscriptProgressCard({
+  job,
+  progressPercent,
+}: ImportManuscriptProgressCardProps): JSX.Element {
+  return (
+    <div className="nf-import-progress-card">
+      <div className="nf-import-progress-top">
+        <span className={`nf-import-status-badge status-${job.status}`}>
+          {job.status === 'running'
+            ? '导入与抽取进行中…'
+            : job.status === 'completed'
+              ? '导入完成'
+              : '导入出错'}
+        </span>
+        <b>{job.chapters_done} / {job.chapters_total} 章（{progressPercent}%）</b>
+      </div>
+      <ProgressMeter
+        kind="progressbar"
+        className="nf-import-progress-bar"
+        fillAs="div"
+        value={progressPercent}
+        min={0}
+        max={100}
+        ariaLabel="稿件导入进度"
+        valueText={`${job.chapters_done} / ${job.chapters_total} 章（${progressPercent}%）`}
+      />
+
+      <dl className="nf-import-stats">
+        <div><dt>抽取提案</dt><dd>{job.proposals_extracted}</dd></div>
+        <div><dt>入库候选</dt><dd>{job.candidates_created}</dd></div>
+        <div><dt>自动晋升</dt><dd>{job.auto_promoted}</dd></div>
+        <div><dt>待人工审核</dt><dd>{job.queued_review}</dd></div>
+      </dl>
+
+      {job.error && (
+        <div className="nf-import-alert error" role="alert">
+          任务错误：{job.error}
+        </div>
+      )}
+    </div>
+  );
+}
 
 export interface ManuscriptValidationResult {
   valid: boolean;
@@ -503,40 +552,7 @@ export default function ImportManuscriptModal({
 
       {step === 'progress' && job && (
         <div className="nf-import-body">
-          <div className="nf-import-progress-card">
-            <div className="nf-import-progress-top">
-              <span className={`nf-import-status-badge status-${job.status}`}>
-                {job.status === 'running'
-                  ? '导入与抽取进行中…'
-                  : job.status === 'completed'
-                    ? '导入完成'
-                    : '导入出错'}
-              </span>
-              <b>{job.chapters_done} / {job.chapters_total} 章（{progressPercent}%）</b>
-            </div>
-            <div
-              className="nf-import-progress-bar"
-              role="progressbar"
-              aria-valuenow={progressPercent}
-              aria-valuemin={0}
-              aria-valuemax={100}
-            >
-              <div style={{ width: `${progressPercent}%` }} />
-            </div>
-
-            <dl className="nf-import-stats">
-              <div><dt>抽取提案</dt><dd>{job.proposals_extracted}</dd></div>
-              <div><dt>入库候选</dt><dd>{job.candidates_created}</dd></div>
-              <div><dt>自动晋升</dt><dd>{job.auto_promoted}</dd></div>
-              <div><dt>待人工审核</dt><dd>{job.queued_review}</dd></div>
-            </dl>
-
-            {job.error && (
-              <div className="nf-import-alert error" role="alert">
-                任务错误：{job.error}
-              </div>
-            )}
-          </div>
+          <ImportManuscriptProgressCard job={job} progressPercent={progressPercent} />
 
           <footer className="nf-import-footer">
             <button type="button" className="nf-import-btn ghost" onClick={onClose}>

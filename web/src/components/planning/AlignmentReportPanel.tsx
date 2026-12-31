@@ -1,6 +1,8 @@
 import type { JSX } from 'react';
 import type { AlignmentReport, DivergenceLevel } from '../../api/types';
 import { alignmentEvidenceLabel, divergenceLevelLabel, planActionLabel } from '../../utils/uiText';
+import ProgressMeter from '../ui/ProgressMeter';
+import { LoadingStatus } from '../ui/StatusBanner';
 
 interface AlignmentReportPanelProps {
   report: AlignmentReport | null;
@@ -29,7 +31,7 @@ export default function AlignmentReportPanel({
   onKeep,
 }: AlignmentReportPanelProps): JSX.Element {
   if (loading) {
-    return <div className="inspector-loading"><span className="nf-spin" /> 正在核对计划与实际…</div>;
+    return <LoadingStatus className="inspector-loading">正在核对计划与实际…</LoadingStatus>;
   }
 
   if (!report) {
@@ -68,10 +70,20 @@ export default function AlignmentReportPanel({
         </div>
       </div>
 
-      <div className="divergence-ruler" aria-label={`偏航程度 ${percent(score)}`}>
-        <span style={{ width: `${score * 100}%` }} />
-        <i className="ruler-a">15</i><i className="ruler-b">30</i><i className="ruler-c">50</i>
-      </div>
+      <ProgressMeter
+        kind="meter"
+        className="divergence-ruler"
+        fillAs="span"
+        value={Math.round(score * 100)}
+        min={0}
+        max={100}
+        ariaLabel="偏航程度"
+        valueText={`偏航程度 ${percent(score)}`}
+      >
+        <i className="ruler-a" aria-hidden="true">15</i>
+        <i className="ruler-b" aria-hidden="true">30</i>
+        <i className="ruler-c" aria-hidden="true">50</i>
+      </ProgressMeter>
 
       <dl className="alignment-metrics">
         {metrics.map(([label, value]) => (

@@ -3,6 +3,7 @@ import type { JSX } from 'react';
 import { ApiError, api } from '../../api/client';
 import type { BibleRenderResponse, FactHit, SearchFactsResponse, WorldStateSnapshot } from '../../api/types';
 import AccessibleModal from '../../components/ui/AccessibleModal';
+import { LoadingStatus } from '../../components/ui/StatusBanner';
 import WorkspaceErrorState from '../../components/workspace/WorkspaceErrorState';
 import { resolveWorkspaceViewState } from '../../components/workspace/workspaceLoadState';
 import { useWorkspaceOutlet } from '../../components/workspace/WorkspaceShell';
@@ -239,7 +240,7 @@ export function WorldWorkspaceBody({
   const inlineError = actionError ?? (hasLoaded ? loadError : null);
 
   if (viewState === 'loading') {
-    return <div className="workspace-loading"><span className="nf-spin" /> 正在读取该章状态…</div>;
+    return <LoadingStatus className="workspace-loading">正在读取该章状态…</LoadingStatus>;
   }
 
   if (viewState === 'error' && loadError) {

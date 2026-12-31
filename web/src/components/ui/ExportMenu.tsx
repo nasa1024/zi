@@ -1,8 +1,10 @@
-import { useEffect, useId, useRef, useState } from 'react';
+import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
+import { useRef, useState } from 'react';
 import type { JSX } from 'react';
 import { api } from '../../api/client';
 import type { ExportProjectParams } from '../../api/types';
 import { userFacingError } from '../../utils/uiText';
+import { StatusBanner } from './StatusBanner';
 
 export interface ExportMenuOption {
   id: string;
@@ -37,88 +39,87 @@ export default function ExportMenu({
   const [open, setOpen] = useState(false);
   const [downloadingId, setDownloadingId] = useState<string | null>(null);
   const [localError, setLocalError] = useState<string | null>(null);
-  const rootRef = useRef<HTMLDivElement>(null);
-  const menuId = useId();
+  const triggerRef = useRef<HTMLButtonElement>(null);
 
-  useEffect(() => {
-    if (!open) return undefined;
-    const handlePointerDown = (event: MouseEvent) => {
-      if (rootRef.current && !rootRef.current.contains(event.target as Node)) {
-        setOpen(false);
-      }
-    };
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        setOpen(false);
-      }
-    };
-    document.addEventListener('mousedown', handlePointerDown);
-    document.addEventListener('keydown', handleKeyDown);
-    return () => {
-      document.removeEventListener('mousedown', handlePointerDown);
-      document.removeEventListener('keydown', handleKeyDown);
-    };
-  }, [open]);
+  const handleOpenChange = (nextOpen: boolean) => {
+    if (nextOpen) {
+      setLocalError(null);
+    }
+    setOpen(nextOpen);
+  };
 
   const handleSelect = async (option: ExportMenuOption) => {
+    if (downloadingId !== null) return;
     setLocalError(null);
     setDownloadingId(option.id);
     try {
       const filename = await api.downloadProjectExport(projectId, option.params);
+      setDownloadingId(null);
       setOpen(false);
       onSuccess?.(filename);
     } catch (err) {
       const message = userFacingError(err, '导出失败，请稍后重试。');
+      setDownloadingId(null);
       setLocalError(message);
       onError?.(message);
-    } finally {
-      setDownloadingId(null);
     }
   };
 
+  const contentAlign = align === 'left' ? 'start' : 'end';
+  const contentSide = placement === 'up' ? 'top' : 'bottom';
+
   return (
-    <div className={`nf-export-menu align-${align} placement-${placement}`} ref={rootRef}>
-      <button
-        type="button"
-        className={buttonClassName}
-        aria-expanded={open}
-        aria-haspopup="menu"
-        aria-controls={open ? menuId : undefined}
-        disabled={disabled || downloadingId !== null}
-        onClick={() => {
-          setLocalError(null);
-          setOpen((prev) => !prev);
-        }}
-      >
-        {downloadingId ? '导出中…' : buttonLabel}
-      </button>
-      {open && (
-        <div
-          id={menuId}
-          className="nf-export-popover"
-          role="menu"
-          aria-label="选择导出格式与范围"
-        >
-          {options.map((option) => (
-            <button
-              key={option.id}
-              type="button"
-              role="menuitem"
-              className="nf-export-item"
-              disabled={downloadingId !== null}
-              onClick={() => { void handleSelect(option); }}
-            >
-              <span>{downloadingId === option.id ? `正在导出：${option.label}` : option.label}</span>
-              {option.detail && <small>{option.detail}</small>}
-            </button>
-          ))}
-          {localError && (
-            <div className="nf-export-error" role="alert">
-              {localError}
-            </div>
-          )}
-        </div>
-      )}
+    <div className={`nf-export-menu align-${align} placement-${placement}`}>
+      <DropdownMenu.Root open={open} onOpenChange={handleOpenChange}>
+        <DropdownMenu.Trigger asChild>
+          <button
+            ref={triggerRef}
+            type="button"
+            className={buttonClassName}
+            disabled={disabled || downloadingId !== null}
+          >
+            {downloadingId ? '导出中…' : buttonLabel}
+          </button>
+        </DropdownMenu.Trigger>
+        <DropdownMenu.Portal>
+          <DropdownMenu.Content
+            className="nf-export-popover"
+            align={contentAlign}
+            side={contentSide}
+            sideOffset={8}
+            collisionPadding={12}
+            loop
+            aria-label="选择导出格式与范围"
+            onCloseAutoFocus={(event) => {
+              const trigger = triggerRef.current;
+              if (trigger && trigger.isConnected && !trigger.disabled) {
+                event.preventDefault();
+                trigger.focus();
+              }
+            }}
+          >
+            {options.map((option) => (
+              <DropdownMenu.Item
+                key={option.id}
+                className="nf-export-item"
+                disabled={downloadingId !== null}
+                onSelect={(event) => {
+                  event.preventDefault();
+                  void handleSelect(option);
+                }}
+              >
+                <span>{downloadingId === option.id ? `正在导出：${option.label}` : option.label}</span>
+                {option.detail && <small>{option.detail}</small>}
+              </DropdownMenu.Item>
+            ))}
+            {localError && (
+              <StatusBanner tone="err" className="nf-export-error">
+                {localError}
+              </StatusBanner>
+            )}
+          </DropdownMenu.Content>
+        </DropdownMenu.Portal>
+      </DropdownMenu.Root>
     </div>
   );
 }

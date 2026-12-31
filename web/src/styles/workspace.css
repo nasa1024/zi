@@ -1150,8 +1150,6 @@
 }
 
 .nf-export-popover {
-  position: absolute;
-  top: calc(100% + 8px);
   z-index: 120;
   min-width: 248px;
   max-height: min(70vh, 460px);
@@ -1165,19 +1163,6 @@
   box-shadow: 6px 6px 0 var(--ink);
 }
 
-.nf-export-menu.align-right .nf-export-popover {
-  right: 0;
-}
-
-.nf-export-menu.align-left .nf-export-popover {
-  left: 0;
-}
-
-.nf-export-menu.placement-up .nf-export-popover {
-  top: auto;
-  bottom: calc(100% + 8px);
-}
-
 .nf-export-item {
   display: grid;
   gap: 2px;
@@ -1189,15 +1174,19 @@
   color: var(--ink);
   text-align: left;
   cursor: pointer;
+  outline: none;
   transition: background .12s, border-color .12s;
 }
 
-.nf-export-item:hover:not(:disabled) {
+.nf-export-item:hover:not(:disabled):not([data-disabled]),
+.nf-export-item[data-highlighted]:not([data-disabled]),
+.nf-export-item:focus-visible:not([data-disabled]) {
   background: var(--cream-2);
   border-color: var(--ink);
 }
 
-.nf-export-item:disabled {
+.nf-export-item:disabled,
+.nf-export-item[data-disabled] {
   opacity: .55;
   cursor: wait;
 }

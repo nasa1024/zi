@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import type { JSX } from 'react';
 import { api } from '../../api/client';
 import type { ReviewQueueItem } from '../../api/types';
+import { LoadingStatus } from '../../components/ui/StatusBanner';
 import WorkspaceErrorState from '../../components/workspace/WorkspaceErrorState';
 import { resolveWorkspaceViewState } from '../../components/workspace/workspaceLoadState';
 import { useWorkspaceOutlet } from '../../components/workspace/WorkspaceShell';
@@ -204,7 +205,7 @@ export function ReviewWorkspaceBody({
   const inlineError = actionError ?? (hasLoaded ? loadError : null);
 
   if (viewState === 'loading') {
-    return <div className="workspace-loading"><span className="nf-spin" /> 正在搬运待审校样…</div>;
+    return <LoadingStatus className="workspace-loading">正在搬运待审校样…</LoadingStatus>;
   }
 
   if (viewState === 'error' && loadError) {
