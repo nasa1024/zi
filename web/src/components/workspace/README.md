@@ -6,8 +6,8 @@ Shared chrome of the per-project workspace route (`/studio/:projectId/*`): the s
 ## Interface
 - `WorkspaceShell.tsx` — default export `WorkspaceShell()`, the layout element of `Route path="/studio/:projectId"` in `src/App.tsx`. Loads the project with `useProject(projectId)` and engine health with `useHealth()` from `../../api/hooks`, renders the top bar, `StoryFlowRail` and an `<Outlet>`. Also exports `WorkspaceOutletContext { project: ProjectResponse; refetchProjects: () => void }` and the hook `useWorkspaceOutlet()` that child pages use to read it.
 - `StoryFlowRail.tsx` — default export `StoryFlowRail({ projectId, currentChapter, workspaceSearch?, currentStep? })`; exports types `StoryFlowStepKey` (`start|direction|future|write|select|proofread|continue`), `StoryFlowStep` (key or zero-based index) and `StoryFlowRailProps`. Accepts English and Chinese step aliases.
-- `StorySpine.tsx` — default export `StorySpine({ projectId, chapters: StoryMapChapter[], volumes: VolumeInfo[], currentChapter, workspaceSearch? })`; shows chapters within +/-12 of the current one, the current volume, and previous/next chapter links.
-- `StoryFlowRail.test.ts` — vitest spec; not part of the public surface.
+- `StorySpine.tsx` — default export `StorySpine({ projectId, chapters: StoryMapChapter[], volumes: VolumeInfo[], currentChapter, workspaceSearch? })`; renders the full scrollable chapter list with collapsible volume groups, a compact jump/filter bar, active-row auto-scroll, and previous/next/latest chapter links.
+- `StoryFlowRail.test.ts`, `StorySpine.test.ts` — vitest specs; not part of the public surface.
 
 ## Invariants
 - The current chapter is resolved from the `:chapter` param or `/write/<n>` in the path; on `/plan` it defaults to `chapter_count + 1`, elsewhere to `max(1, chapter_count)`.
