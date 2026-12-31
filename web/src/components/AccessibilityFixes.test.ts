@@ -101,6 +101,43 @@ describe('Studio panel accessibility fixes (VolumesPanel, AgentPanel, MemoryPane
     expect(markup).toContain('aria-label="新增关键结果"');
   });
 
+  it('renders KrStatusChip with semantic .status-chip classes, zero inline color styles, and aria-hidden emoji', () => {
+    const markup = renderToStaticMarkup(
+      createElement(VolumeCard, {
+        projectId: 'book-1',
+        vol: {
+          id: 'vol-2',
+          volume_no: 2,
+          title: '第二卷',
+          status: 'writing',
+          objective: '宗门大比',
+          synopsis: '',
+          start_chapter: 21,
+          end_chapter: 40,
+          created_at: '2026-01-01T00:00:00Z',
+          key_results: [
+            { id: 'kr-met', text: '进入决赛', status: 'met', evidence: '第25章' },
+            { id: 'kr-partial', text: '结交盟友', status: 'partial', evidence: '第28章' },
+            { id: 'kr-missed', text: '夺得魁首', status: 'missed', evidence: '' },
+            { id: 'kr-pending', text: '秘境开启', status: 'pending', evidence: '' },
+          ],
+        },
+        onChanged: () => undefined,
+      }),
+    );
+
+    expect(markup).toContain('class="status-chip is-success"');
+    expect(markup).toContain('class="status-chip is-warning"');
+    expect(markup).toContain('class="status-chip is-danger"');
+    expect(markup).toContain('class="status-chip is-neutral"');
+    expect(markup).not.toContain('class="rs-chip"');
+    expect(markup).not.toMatch(/class="status-chip[^"]*"[^>]*style=/);
+    expect(markup).toContain('<span aria-hidden="true">✅</span>');
+    expect(markup).toContain('<span aria-hidden="true">🟡</span>');
+    expect(markup).toContain('<span aria-hidden="true">🔴</span>');
+    expect(markup).toContain('<span aria-hidden="true">⏳</span>');
+  });
+
   it('adds aria-label, aria-expanded, aria-controls, and LoadingStatus in VolumesPanel', () => {
     const markup = renderToStaticMarkup(
       createElement(VolumesPanel, {

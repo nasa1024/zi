@@ -41,6 +41,8 @@ npm ci
 npm run lint
 npm run check
 # First-time setup if Chromium is not installed: npx playwright install chromium
+# CI runs `npm run build` before `npm run test:e2e` (which serves `dist/` via `vite preview` when `CI` is set)
+npm run build
 npm run test:e2e
 ```
 

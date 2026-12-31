@@ -25,7 +25,7 @@
 }
 
 .workspace-shell > .writing-workspace {
-  height: calc(100vh - var(--desk-topbar) - var(--desk-flow-space));
+  height: calc(100vh - var(--desk-topbar) - var(--desk-flow-space) - var(--desk-bottom-nav, 0px));
 }
 
 /* Context is useful to assistive technology through each link's label, but
@@ -149,6 +149,12 @@
 
   .story-flow-connector {
     margin-inline: 3px;
+  }
+}
+
+@media (min-width: 861px) and (max-width: 1180px) {
+  .workspace-shell > .writing-workspace {
+    min-height: 0;
   }
 }
 

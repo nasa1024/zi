@@ -8,7 +8,7 @@ Deterministic, rule-based consistency checks for chapter drafts (MVP0). `extract
   - `ClaimType` (str enum): `power_level`, `knowledge`, `timeline`, `location_move`, `numeric`, `item_ownership`, `gimmick`, `foreshadow`, `tone`, `motivation`, `setting_fuzzy`. `HARD_CLAIM_TYPES` is the set of the hard ones (the last three are soft).
   - `Claim` (pydantic): `claim_id`, `chapter`, `ctype`, `subject_entity`, `object_entity`, `span`, `span_offset`, `payload`, `exempt_tags`.
   - `Issue` (pydantic): `code`, `severity` (`critical`, `major`, `minor`, `info`), `kind` (`hard`, `soft`), `claim_id`, `chapter`, `message`, `evidence_refs`, `suggested_fix`.
-  - `WorldState(as_of, conn, branch_id=None)`: `rank_order_map`, `power_history(entity_id)`, `knowledge_set(entity_id, chapter)`, `is_public(secret_key, chapter)`, `numeric_state(entity_id, metric_key)`, `item_qty(owner, item)`, `ever_owned(owner, item)`. `PowerEntry`, `KnowledgeEntry`, `NumericEntry` and `ItemOwnershipEntry` are row models defined here but not exported.
+  - `WorldState(as_of, conn, branch_id=None)`: `rank_order_map`, `power_history(entity_id)`, `knowledge_set(entity_id, chapter)`, `is_public(secret_key, chapter)`, `numeric_state(entity_id, metric_key)`, `item_qty(owner, item)`, `ever_owned(owner, item)`.
 - Validators, each `(claims, world, conn) -> list[Issue]`:
   - `power.validate_power_monotonicity`: `POWER_UNKNOWN_RANK`, `POWER_REGRESSION` (critical), `POWER_LEVEL_SKIP`.
   - `knowledge.validate_knowledge_edges`: `KNOWLEDGE_LEAK` (critical).

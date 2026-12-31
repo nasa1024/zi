@@ -68,8 +68,8 @@
 }
 
 .writing-draft-state.is-conflict {
-  background: var(--pink);
-  color: var(--cream);
+  background: var(--status-danger-bg);
+  color: var(--status-danger-fg);
 }
 
 .writing-recovery-banner {

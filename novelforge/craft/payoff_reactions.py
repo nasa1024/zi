@@ -29,6 +29,7 @@ from typing import Any
 
 from ..planning.actuals import find_evidence_span
 from ..planning.contract_fields import normalize_witnesses
+from ..planning.helpers import plan_context_to_dict
 from ..planning.models import EvidenceSpan, ReactionEvidence
 
 # ── 词表 ──────────────────────────────────────────────────────────────────────
@@ -813,20 +814,8 @@ def _union_witnesses(beats: Sequence[PayoffBeat], exclude: Iterable[str] = ()) -
     return out
 
 
-def _context_dict(plan_context: Any) -> dict[str, Any]:
-    if plan_context is None:
-        return {}
-    if isinstance(plan_context, Mapping):
-        return dict(plan_context)
-    to_dict = getattr(plan_context, "to_dict", None)
-    if callable(to_dict):
-        value = to_dict()
-        return value if isinstance(value, dict) else {}
-    return {}
-
-
 def _contract_beats(plan_context: Any) -> list[Any]:
-    contract = _context_dict(plan_context).get("current_contract") or {}
+    contract = plan_context_to_dict(plan_context).get("current_contract") or {}
     beats = contract.get("beats") if isinstance(contract, Mapping) else None
     return list(beats or [])
 
@@ -1598,7 +1587,7 @@ def enrich_actuals(actuals: Any, draft_text: str, plan_context: Any) -> None:
     """
     if actuals is None or not (draft_text or "").strip():
         return
-    context = _context_dict(plan_context)
+    context = plan_context_to_dict(plan_context)
     beats = payoff_beats(_contract_beats(context))
     if not beats:
         return
@@ -1626,7 +1615,7 @@ _SECRECY_RANK = {"top_secret": 3, "secret": 2, "open_secret": 0, "public": -1}
 def _info_gap_targets(conn: Any, workspace: Mapping[str, Any], protagonist_id: str) -> list[str]:
     """Entity ids of this chapter's cast: contract ``must_include_entities``, else recall
     (also when none of the contract's names resolves to an entity or alias)."""
-    contract = _context_dict(workspace.get("plan_context")).get("current_contract") or {}
+    contract = plan_context_to_dict(workspace.get("plan_context")).get("current_contract") or {}
     names = contract.get("must_include_entities") if isinstance(contract, Mapping) else None
     ids: list[str] = []
     if isinstance(names, (list, tuple)):
@@ -1650,7 +1639,7 @@ def _info_gap_targets(conn: Any, workspace: Mapping[str, Any], protagonist_id: s
 
 
 def _forbidden_texts(workspace: Mapping[str, Any]) -> list[str]:
-    context = _context_dict(workspace.get("plan_context"))
+    context = plan_context_to_dict(workspace.get("plan_context"))
     contract = context.get("current_contract") or {}
     texts: list[str] = []
     if isinstance(contract, Mapping):
