@@ -115,6 +115,13 @@ function stubBaseWorkspaceCalls(options?: {
   }
   vi.spyOn(api, 'getChapterAlignment').mockResolvedValue(null as never);
   vi.spyOn(api, 'getChapterPlanVersions').mockResolvedValue([]);
+  vi.spyOn(api, 'listChapterDraftRevisions').mockResolvedValue({
+    chapter: 4,
+    total: 0,
+    limit: 20,
+    offset: 0,
+    revisions: [],
+  });
   vi.spyOn(api, 'listPipelineRuns').mockResolvedValue([]);
   const listCardsSpy = options?.chapterCards instanceof Error
     ? vi.spyOn(api, 'listChapterCards').mockRejectedValue(options.chapterCards)
@@ -201,6 +208,13 @@ describe('loadChapterWorkspaceData', () => {
     vi.spyOn(api, 'getChapterContract').mockRejectedValue(new ApiError('Not Found', 404));
     vi.spyOn(api, 'getChapterAlignment').mockResolvedValue(null as never);
     vi.spyOn(api, 'getChapterPlanVersions').mockResolvedValue([]);
+    vi.spyOn(api, 'listChapterDraftRevisions').mockResolvedValue({
+      chapter: 4,
+      total: 0,
+      limit: 20,
+      offset: 0,
+      revisions: [],
+    });
     vi.spyOn(api, 'listPipelineRuns').mockResolvedValue([]);
     const listCardsSpy = vi.spyOn(api, 'listChapterCards').mockReturnValue(pendingCards);
 
@@ -226,5 +240,44 @@ describe('loadChapterWorkspaceData', () => {
 
     await expect(loadChapterWorkspaceData('proj-1', 4)).rejects.toThrow('Internal Server Error');
     expect(listCardsSpy).not.toHaveBeenCalled();
+  });
+
+  it('loads draft revisions and falls back to an empty list on 404', async () => {
+    stubBaseWorkspaceCalls({ contract: CONTRACT_CH4 });
+    vi.spyOn(api, 'listChapterDraftRevisions').mockResolvedValueOnce({
+      chapter: 4,
+      total: 2,
+      limit: 20,
+      offset: 0,
+      revisions: [
+        {
+          revision_id: 'draft-2',
+          revision_round: 1,
+          word_count: 120,
+          status: 'draft',
+          sha256: 'abc',
+          created_at: '2026-01-02T00:00:00Z',
+          is_current: true,
+        },
+        {
+          revision_id: 'draft-1',
+          revision_round: 0,
+          word_count: 90,
+          status: 'draft',
+          sha256: 'def',
+          created_at: '2026-01-01T00:00:00Z',
+          is_current: false,
+        },
+      ],
+    });
+
+    const loaded = await loadChapterWorkspaceData('proj-1', 4);
+    expect(loaded?.draftRevisionsTotal).toBe(2);
+    expect(loaded?.draftRevisions.map((item) => item.revision_id)).toEqual(['draft-2', 'draft-1']);
+
+    vi.spyOn(api, 'listChapterDraftRevisions').mockRejectedValueOnce(new ApiError('Not Found', 404));
+    const degraded = await loadChapterWorkspaceData('proj-1', 4);
+    expect(degraded?.draftRevisions).toEqual([]);
+    expect(degraded?.draftRevisionsTotal).toBe(0);
   });
 });

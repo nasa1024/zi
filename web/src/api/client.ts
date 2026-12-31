@@ -18,6 +18,9 @@ import type {
   ChapterCard,
   ChapterContract,
   ChapterDraft,
+  ChapterDraftRestoreRequest,
+  ChapterDraftRevisionDetail,
+  ChapterDraftRevisionListResponse,
   ChapterDraftUpdateRequest,
   ChapterPlanVersion,
   ChapterReplanRequest,
@@ -1057,6 +1060,45 @@ export const api = {
     return request<ChapterDraft>(
       'PATCH',
       `/v1/${encodeURIComponent(id)}/chapters/${chapter}/draft`,
+      req,
+    );
+  },
+
+  listChapterDraftRevisions(
+    id: string,
+    chapter: number,
+    options?: { limit?: number; offset?: number },
+  ): Promise<ChapterDraftRevisionListResponse> {
+    const params = new URLSearchParams();
+    if (options?.limit != null) params.set('limit', String(options.limit));
+    if (options?.offset != null) params.set('offset', String(options.offset));
+    const query = params.toString();
+    return request<ChapterDraftRevisionListResponse>(
+      'GET',
+      `/v1/${encodeURIComponent(id)}/chapters/${chapter}/draft/revisions${query ? `?${query}` : ''}`,
+    );
+  },
+
+  getChapterDraftRevision(
+    id: string,
+    chapter: number,
+    revisionId: string,
+  ): Promise<ChapterDraftRevisionDetail> {
+    return request<ChapterDraftRevisionDetail>(
+      'GET',
+      `/v1/${encodeURIComponent(id)}/chapters/${chapter}/draft/revisions/${encodeURIComponent(revisionId)}`,
+    );
+  },
+
+  restoreChapterDraftRevision(
+    id: string,
+    chapter: number,
+    revisionId: string,
+    req: ChapterDraftRestoreRequest,
+  ): Promise<ChapterDraft> {
+    return request<ChapterDraft>(
+      'POST',
+      `/v1/${encodeURIComponent(id)}/chapters/${chapter}/draft/revisions/${encodeURIComponent(revisionId)}/restore`,
       req,
     );
   },

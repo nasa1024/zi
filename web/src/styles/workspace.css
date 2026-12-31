@@ -761,7 +761,8 @@
 .contract-empty,
 .alignment-empty,
 .alignment-report,
-.plan-version-panel { margin-top: 17px; padding-top: 15px; border-top: 2px dashed var(--desk-rule); }
+.plan-version-panel,
+.draft-version-panel { margin-top: 17px; padding-top: 15px; border-top: 2px dashed var(--desk-rule); }
 .story-anchor-card > span,
 .volume-contract-card > span { color: var(--blue-text); font: 700 0.55rem/1 var(--font-mono); letter-spacing: 0.1em; }
 .story-anchor-card p { margin-top: 7px; font-size: 0.74rem; line-height: 1.5; }
@@ -833,6 +834,52 @@
 .plan-version-list li.superseded .plan-version-dot { background: var(--orange); }
 .plan-version-list p { margin: 2px 0; color: var(--ink-soft); }
 .plan-version-list small { color: var(--pink-text); font-family: var(--font-mono); }
+
+.draft-version-list { display: grid; gap: 10px; margin-top: 10px; list-style: none; }
+.draft-version-list li { display: grid; grid-template-columns: 13px 1fr; gap: 8px; font-size: 0.68rem; }
+.draft-version-dot { width: 11px; height: 11px; margin-top: 4px; border: 2px solid var(--ink); border-radius: 50%; background: var(--cream-2); }
+.draft-version-list li.current .draft-version-dot { background: var(--lime); }
+.draft-version-list li.historical .draft-version-dot { background: var(--orange); }
+.draft-version-item-body { display: grid; gap: 4px; min-width: 0; }
+.draft-version-item-head { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+.draft-version-current-badge { padding: 2px 6px; border: 1.5px solid var(--ink); border-radius: 999px; background: var(--lime); color: var(--ink); font: 700 0.52rem/1 var(--font-mono); }
+.draft-version-meta { display: flex; align-items: center; gap: 5px; margin: 0; color: var(--ink-soft); font: 500 0.58rem/1.3 var(--font-mono); }
+.draft-version-action { justify-self: start; margin-top: 2px; padding: 4px 10px; border: 1.5px solid var(--ink); border-radius: 999px; background: var(--cream); color: var(--ink); font: 500 0.62rem/1.1 var(--font-cn); cursor: pointer; }
+.draft-version-action:hover { background: var(--lime); }
+.draft-version-action:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
+.draft-version-load-more { width: 100%; margin-top: 10px; padding: 7px 10px; border: 1.5px dashed var(--ink); border-radius: 10px; background: var(--cream-2); color: var(--ink); font: 500 0.64rem/1.2 var(--font-cn); cursor: pointer; }
+.draft-version-load-more:hover:not(:disabled) { background: var(--cream); }
+.draft-version-load-more:disabled { opacity: 0.6; cursor: wait; }
+
+.draft-revision-meta-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; margin-top: 14px; padding: 10px 12px; border: 2px solid var(--ink); border-radius: 12px; background: var(--cream-2); font: 500 0.66rem/1.4 var(--font-mono); color: var(--ink-soft); }
+.draft-diff-counts { display: inline-flex; gap: 8px; margin-left: auto; font-style: normal; }
+.draft-diff-counts em { font-style: normal; padding: 2px 7px; border: 1.5px solid var(--ink); border-radius: 999px; color: var(--ink); }
+.draft-diff-counts em.added { background: color-mix(in srgb, var(--lime) 60%, var(--cream)); }
+.draft-diff-counts em.removed { background: color-mix(in srgb, var(--pink) 35%, var(--cream)); }
+.draft-revision-tabs { display: inline-flex; gap: 6px; margin-top: 14px; }
+.draft-revision-tabs button { padding: 7px 14px; border: 2px solid var(--ink); border-radius: 999px; background: var(--cream); color: var(--ink); font: 400 0.74rem/1 var(--font-cn); cursor: pointer; }
+.draft-revision-tabs button.active { background: var(--lime); box-shadow: 2px 2px 0 var(--ink); }
+.draft-revision-status { margin-top: 14px; padding: 16px; border: 2px dashed var(--desk-rule); border-radius: 12px; color: var(--ink-soft); font-size: 0.78rem; text-align: center; }
+.draft-revision-preview-box { margin-top: 12px; max-height: 46vh; overflow: auto; border: 2px solid var(--ink); border-radius: 14px; background: var(--cream-2); }
+.draft-diff-identical { padding: 18px; color: var(--ink-soft); font-size: 0.78rem; text-align: center; }
+.draft-diff-lines { display: grid; font-family: var(--font-body); font-size: 0.8rem; line-height: 1.65; }
+.draft-diff-line { display: grid; grid-template-columns: 28px 1fr; padding: 4px 12px; border-bottom: 1px solid color-mix(in srgb, var(--desk-rule) 45%, transparent); }
+.draft-diff-line:last-child { border-bottom: 0; }
+.draft-diff-line.added { background: color-mix(in srgb, var(--lime) 40%, var(--cream)); }
+.draft-diff-line.removed { background: color-mix(in srgb, var(--pink) 24%, var(--cream)); text-decoration: line-through; text-decoration-color: color-mix(in srgb, var(--ink) 45%, transparent); }
+.draft-diff-gutter { font-family: var(--font-mono); font-weight: 700; color: var(--ink-soft); user-select: none; }
+.draft-diff-line.added .draft-diff-gutter { color: var(--ink); }
+.draft-diff-line.removed .draft-diff-gutter { color: var(--pink-text); }
+.draft-diff-text { white-space: pre-wrap; overflow-wrap: anywhere; }
+.draft-revision-fulltext { margin: 0; padding: 16px; white-space: pre-wrap; overflow-wrap: anywhere; font-family: var(--font-body); font-size: 0.82rem; line-height: 1.75; color: var(--ink); }
+.draft-revision-guard-banner { margin-top: 12px; padding: 10px 12px; border: 2px solid var(--ink); border-left: 6px solid var(--orange); border-radius: 10px; background: color-mix(in srgb, var(--orange) 22%, var(--cream)); font-size: 0.75rem; color: var(--ink); }
+.draft-revision-confirm-box { margin-top: 14px; padding: 14px; border: 2px solid var(--ink); border-left: 6px solid var(--blue); border-radius: 12px; background: var(--cream-2); display: grid; gap: 8px; }
+.draft-revision-confirm-box b { font-size: 0.86rem; }
+.draft-revision-confirm-box p { margin: 0; font-size: 0.75rem; color: var(--ink-soft); line-height: 1.5; }
+.draft-revision-confirm-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 4px; }
+.draft-revision-confirm-actions button { padding: 8px 13px; border: 2px solid var(--ink); border-radius: 999px; background: var(--cream); color: var(--ink); font: 400 0.74rem/1 var(--font-cn); cursor: pointer; }
+.draft-revision-confirm-actions button.primary { background: var(--lime); box-shadow: 2px 2px 0 var(--ink); }
+.draft-revision-confirm-actions button.danger { background: color-mix(in srgb, var(--pink) 35%, var(--cream)); }
 
 /* ── Replan modal ────────────────────────────────────────────── */
 .replan-backdrop { position: fixed; inset: 0; z-index: 150; display: grid; place-items: center; padding: 24px; background: rgba(24,22,36,.72); backdrop-filter: blur(4px); }
