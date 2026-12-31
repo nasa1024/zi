@@ -6,7 +6,7 @@ import sqlite3
 from concurrent.futures import ThreadPoolExecutor
 
 from ..config import NovelForgeConfig, effective_memory_settings
-from ..db.connection import rebuild_drafts_fts
+from ..db.connection import rebuild_drafts_fts, rebuild_scenes_fts
 from ..db.l0 import load_latest_draft_text, resolve_draft_path
 from .embedding import build_embedder
 from .l1_atoms import rebuild_l1_atoms
@@ -138,6 +138,20 @@ def memory_health(conn: sqlite3.Connection, cfg: NovelForgeConfig) -> dict:
     l1_superseded = _count(conn, "SELECT COUNT(*) FROM l1_atoms WHERE status='superseded'")
     l2_scenes = _count(conn, "SELECT COUNT(*) FROM l2_scenes")
     l2_chapters = _count(conn, "SELECT COUNT(DISTINCT chapter) FROM l2_scenes")
+    try:
+        l2_fts_scenes = _count(
+            conn,
+            "SELECT COUNT(DISTINCT f.scene_id) FROM l2_scenes_fts f"
+            " JOIN l2_scenes s ON s.id=f.scene_id",
+        )
+        l2_fts_orphans = _count(
+            conn,
+            "SELECT COUNT(*) FROM l2_scenes_fts f"
+            " LEFT JOIN l2_scenes s ON s.id=f.scene_id WHERE s.id IS NULL",
+        )
+    except sqlite3.Error:
+        l2_fts_scenes = 0
+        l2_fts_orphans = 0
     embedder = build_embedder(cfg.memory, dim=cfg.memory.embedding_dim)
     expected_dim = int(getattr(embedder, "dim", 0) or 0)
     vector_rows = conn.execute(
@@ -172,6 +186,10 @@ def memory_health(conn: sqlite3.Connection, cfg: NovelForgeConfig) -> dict:
         warnings.append(f"L1 有 {l1_unanchored} 条原子缺少可核验证据行")
     if cfg.memory.enable_l2 and l2_completed < draft_chapters:
         warnings.append(f"L2 尚有 {draft_chapters - l2_completed} 章待聚合")
+    if l2_fts_scenes < l2_scenes:
+        warnings.append(f"L2 场景词法索引尚缺 {l2_scenes - l2_fts_scenes} 条")
+    if l2_fts_orphans:
+        warnings.append(f"L2 场景词法索引有 {l2_fts_orphans} 条孤儿记录")
     if cfg.recall.enable_summaries and summaries < draft_chapters:
         warnings.append(f"叙事摘要尚有 {draft_chapters - summaries} 章未生成")
     if cfg.recall.enable_vector and usable_vectors < l2_scenes:
@@ -217,6 +235,9 @@ def memory_health(conn: sqlite3.Connection, cfg: NovelForgeConfig) -> dict:
                 "completed_chapters": l2_completed,
                 "coverage_pct": _coverage(l2_completed, draft_chapters),
                 "details": {
+                    "fts_scenes": l2_fts_scenes,
+                    "fts_coverage_pct": _coverage(l2_fts_scenes, l2_scenes),
+                    "orphan_fts_scenes": l2_fts_orphans,
                     "vectors": usable_vectors,
                     "vector_rows": vectors,
                     "stale_vectors": stale_vectors,
@@ -258,7 +279,7 @@ def rebuild_memory(
     embedder = build_embedder(cfg.memory, dim=cfg.memory.embedding_dim) if rebuild_vectors else None
     if rebuild_l2:
         up_to = _count(conn, "SELECT COALESCE(MAX(chapter),0) FROM draft_index")
-        result["l2"] = run_l2_window(
+        l2_stats = run_l2_window(
             conn,
             gateway,
             up_to_chapter=up_to,
@@ -271,6 +292,8 @@ def rebuild_memory(
             preserve_existing_summaries=gateway is None,
             invalidate_vectors=not rebuild_vectors,
         )
+        l2_stats["fts_scenes"] = rebuild_scenes_fts(conn)
+        result["l2"] = l2_stats
 
     if embedder is not None:
         store = SceneVectorStore(conn, embedder)

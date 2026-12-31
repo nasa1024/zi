@@ -5,4 +5,4 @@
 """
 
 __version__ = "0.1.0"
-SCHEMA_VERSION = "26"  # +sessions/decision_sets 索引（agent sessions & last_decision）
+SCHEMA_VERSION = "27"  # +l2_scenes_fts 场景词法 BM25 索引

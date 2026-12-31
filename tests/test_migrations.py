@@ -331,8 +331,8 @@ class TestMigrations:
         old, new = migrate(conn)
 
         assert (old, new) == ("18", SCHEMA_VERSION)
-        assert SCHEMA_VERSION == "26"
-        for table in ("l2_scenes", "scene_vec", "drafts_fts"):
+        assert SCHEMA_VERSION == "27"
+        for table in ("l2_scenes", "scene_vec", "drafts_fts", "l2_scenes_fts"):
             assert table_exists(conn, table), f"v19 未修复 v18 缺表 {table}"
         assert column_exists(conn, "fact_candidates", "source_draft_id")
         candidate = conn.execute(
@@ -830,6 +830,43 @@ class TestMigrations:
         # 幂等重放无副作用
         migrate_v26(conn)
         conn.commit()
+        conn.close()
+
+    def test_v27_creates_and_backfills_l2_scenes_fts(self, tmp_path):
+        """v26 -> v27 迁移创建 l2_scenes_fts，从已有 l2_scenes 回填，并支持幂等重放。"""
+        from novelforge import SCHEMA_VERSION
+        from novelforge.db.connection import init_db, set_meta
+        from novelforge.db.migrations import migrate, table_exists
+        from novelforge.db.migrations.v27 import migrate_v27
+        from novelforge.memory.recall import _lexical_rank_scenes
+
+        conn = init_db(tmp_path / "legacy26.db")
+        conn.execute("DROP TABLE IF EXISTS l2_scenes_fts")
+        conn.execute(
+            "INSERT INTO l2_scenes(id, chapter, scene_seq, scene_text, summary)"
+            " VALUES('s_fire', 1, 0, '叶凡施展焚天火焰焚烧荒古妖兽', '焚天火焰之战')"
+        )
+        conn.execute(
+            "INSERT INTO l2_scenes(id, chapter, scene_seq, scene_text, summary)"
+            " VALUES('s_future', 9, 0, '叶凡施展焚天火焰破阵', '后期焚天火焰')"
+        )
+        set_meta(conn, "schema_version", "26")
+        conn.commit()
+
+        assert not table_exists(conn, "l2_scenes_fts")
+
+        old, new = migrate(conn)
+        assert (old, new) == ("26", SCHEMA_VERSION)
+        assert table_exists(conn, "l2_scenes_fts")
+        assert conn.execute("SELECT COUNT(*) FROM l2_scenes_fts").fetchone()[0] == 2
+
+        ranked = _lexical_rank_scenes(conn, "焚天火焰", as_of=5, limit=5)
+        assert ranked == ["s_fire"]
+
+        # 幂等重放不会重复插入
+        migrate_v27(conn)
+        conn.commit()
+        assert conn.execute("SELECT COUNT(*) FROM l2_scenes_fts").fetchone()[0] == 2
         conn.close()
 
     def test_get_db_version(self, tmp_path):

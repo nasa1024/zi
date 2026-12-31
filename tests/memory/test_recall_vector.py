@@ -127,3 +127,124 @@ class TestGatherIntegration:
         )
         rendered = pack.to_dynamic_context_str()
         assert "相似" in rendered  # 相似桥段通道出现在动态层
+
+
+class TestLexicalSceneFTS5:
+    def test_uses_fts5_without_loading_scene_text(self, conn):
+        from novelforge.db.connection import index_scene_fts
+        from novelforge.memory.recall import _lexical_rank_scenes
+
+        conn.execute(
+            "INSERT INTO l2_scenes(id, chapter, scene_seq, scene_text, summary) VALUES(?,?,?,?,?)",
+            ("s_target", 2, 0, "林枫在青云山门祭出玄铁重剑击退妖修。", "青云山门迎战"),
+        )
+        conn.execute(
+            "INSERT INTO l2_scenes(id, chapter, scene_seq, scene_text, summary) VALUES(?,?,?,?,?)",
+            ("s_other", 3, 0, "城中集市人声鼎沸，商旅往来不绝。", "集市漫步"),
+        )
+        index_scene_fts(conn, "s_target", 2, "青云山门迎战", "林枫在青云山门祭出玄铁重剑击退妖修。")
+        index_scene_fts(conn, "s_other", 3, "集市漫步", "城中集市人声鼎沸，商旅往来不绝。")
+        conn.commit()
+
+        traced: list[str] = []
+        conn.set_trace_callback(traced.append)
+        try:
+            ranked = _lexical_rank_scenes(conn, "玄铁重剑 妖修", as_of=5, limit=5)
+        finally:
+            conn.set_trace_callback(None)
+
+        assert ranked == ["s_target"]
+        assert any("l2_scenes_fts" in sql and "bm25" in sql.lower() for sql in traced)
+        assert not any("scene_text" in sql and "FROM l2_scenes" in sql for sql in traced)
+
+    def test_as_of_filtering_and_operator_sanitization(self, conn):
+        from novelforge.db.connection import index_scene_fts
+        from novelforge.memory.recall import _lexical_rank_scenes
+
+        for sid, ch, text in (
+            ("s_ch1", 1, "青云剑阵在山巅展开，寒芒逼人。"),
+            ("s_ch8", 8, "青云剑阵再度开启，剑气纵横千里。"),
+        ):
+            conn.execute(
+                "INSERT INTO l2_scenes(id, chapter, scene_seq, scene_text, summary)"
+                " VALUES(?,?,?,?,?)",
+                (sid, ch, 0, text, text),
+            )
+            index_scene_fts(conn, sid, ch, text, text)
+        conn.commit()
+
+        assert _lexical_rank_scenes(conn, "青云剑阵", as_of=5, limit=5) == ["s_ch1"]
+        # 包含 FTS5 操作符与引号/通配符的查询不得抛出语法错误
+        safe_hits = _lexical_rank_scenes(
+            conn, '青云剑阵 AND NOT "foo*" OR NEAR/2 (bar:baz)', as_of=5, limit=5
+        )
+        assert "s_ch1" in safe_hits
+        assert "s_ch8" not in safe_hits
+
+    def test_english_and_custom_project_terms(self, conn):
+        import json
+
+        from novelforge.db.connection import index_scene_fts, set_meta
+        from novelforge.memory.recall import _lexical_rank_scenes
+
+        set_meta(conn, "content_language", "en-US")
+        set_meta(conn, "tokenizer_user_terms_json", json.dumps(["Starforge"]))
+        conn.execute(
+            "INSERT INTO l2_scenes(id, chapter, scene_seq, scene_text, summary) VALUES(?,?,?,?,?)",
+            (
+                "s_en_1",
+                1,
+                0,
+                "Rowan activated the Starforge beacon above the frozen harbor.",
+                "Starforge beacon awakens",
+            ),
+        )
+        conn.execute(
+            "INSERT INTO l2_scenes(id, chapter, scene_seq, scene_text, summary) VALUES(?,?,?,?,?)",
+            (
+                "s_en_2",
+                2,
+                0,
+                "Merchants bargained quietly in the lantern market.",
+                "Quiet market scene",
+            ),
+        )
+        index_scene_fts(
+            conn,
+            "s_en_1",
+            1,
+            "Starforge beacon awakens",
+            "Rowan activated the Starforge beacon above the frozen harbor.",
+        )
+        index_scene_fts(
+            conn,
+            "s_en_2",
+            2,
+            "Quiet market scene",
+            "Merchants bargained quietly in the lantern market.",
+        )
+        conn.commit()
+
+        ranked = _lexical_rank_scenes(conn, "Starforge beacon", as_of=5, limit=5)
+        assert ranked == ["s_en_1"]
+
+    def test_fallback_when_fts_unpopulated_or_absent(self, conn):
+        from novelforge.memory.recall import _lexical_rank_scenes
+
+        conn.execute(
+            "INSERT INTO l2_scenes(id, chapter, scene_seq, scene_text, summary) VALUES(?,?,?,?,?)",
+            ("s_direct", 2, 0, "叶凡施展焚天火焰焚烧妖兽群", "焚天火焰"),
+        )
+        conn.execute(
+            "INSERT INTO l2_scenes(id, chapter, scene_seq, scene_text, summary) VALUES(?,?,?,?,?)",
+            ("s_future", 10, 0, "叶凡施展焚天火焰焚烧妖兽群", "焚天火焰"),
+        )
+        conn.commit()
+
+        # 1) 表存在但未填充（直接 INSERT l2_scenes 夹具）→ 安全回退且遵守 as_of
+        assert _lexical_rank_scenes(conn, "焚天火焰", as_of=5, limit=5) == ["s_direct"]
+
+        # 2) 表缺失（旧库）→ 安全回退且不抛异常
+        conn.execute("DROP TABLE l2_scenes_fts")
+        conn.commit()
+        assert _lexical_rank_scenes(conn, "焚天火焰", as_of=5, limit=5) == ["s_direct"]

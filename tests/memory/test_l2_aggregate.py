@@ -453,3 +453,26 @@ class TestWindow:
             max_scenes=6,
         )
         assert out["processed"] == 1
+
+    def test_aggregate_keeps_l2_scenes_fts_synchronized(self, conn):
+        from novelforge.memory.recall import _lexical_rank_scenes
+
+        aggregate_chapter_scenes(
+            conn,
+            None,
+            1,
+            "旧稿第一场：林枫在青云山门遭遇袭击。\n***\n旧稿第二场：玄铁矿洞坍塌。",
+        )
+        assert conn.execute("SELECT COUNT(*) FROM l2_scenes_fts").fetchone()[0] == 2
+        assert len(_lexical_rank_scenes(conn, "玄铁矿洞", as_of=5, limit=5)) == 1
+
+        # 修订后场景变少：尾部场景的 FTS 索引必须一并清理
+        aggregate_chapter_scenes(
+            conn,
+            None,
+            1,
+            "新稿仅留一场：林枫独守青云山门。",
+        )
+        assert conn.execute("SELECT COUNT(*) FROM l2_scenes_fts").fetchone()[0] == 1
+        assert _lexical_rank_scenes(conn, "玄铁矿洞", as_of=5, limit=5) == []
+        assert len(_lexical_rank_scenes(conn, "青云山门", as_of=5, limit=5)) == 1
