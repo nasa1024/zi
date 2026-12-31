@@ -476,3 +476,90 @@ describe('project lifecycle API methods', () => {
     expect(restored.archived).toBe(false);
   });
 });
+
+describe('governance batchApprove and revertFact API methods', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it('calls POST /v1/{project_id}/reviews/batch_approve with candidate_ids, actor, and require_no_conflict', async () => {
+    const fetchMock = vi.fn().mockResolvedValueOnce(
+      new Response(JSON.stringify({
+        approved: [{ candidate_id: 'cand-1', fact_id: 'fact-1', new_status: 'canon' }],
+        skipped: [{ candidate_id: 'cand-2', reason: 'has_conflict_flags' }],
+      }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      }),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+
+    const result = await api.batchApprove('book 1', {
+      candidate_ids: ['cand-1', 'cand-2'],
+      actor: 'web-author',
+      require_no_conflict: true,
+    });
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      '/v1/book%201/reviews/batch_approve',
+      expect.objectContaining({
+        method: 'POST',
+        body: JSON.stringify({
+          candidate_ids: ['cand-1', 'cand-2'],
+          actor: 'web-author',
+          require_no_conflict: true,
+        }),
+      }),
+    );
+    expect(result.approved).toHaveLength(1);
+    expect(result.skipped).toEqual([{ candidate_id: 'cand-2', reason: 'has_conflict_flags' }]);
+  });
+
+  it('calls POST /v1/{project_id}/facts/{fact_id}/revert and surfaces 404 ApiError', async () => {
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({
+          fact_id: 'fact-1',
+          reverted_to: 'rev-1',
+          promotion_log_id: 'plog-2',
+        }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        }),
+      )
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ detail: 'fact fact-2 没有可回退的前一版本（只有 1 条修订）' }), {
+          status: 404,
+          headers: { 'Content-Type': 'application/json' },
+        }),
+      );
+    vi.stubGlobal('fetch', fetchMock);
+
+    const reverted = await api.revertFact('book-1', 'fact-1', {
+      actor: 'web-author',
+      reason: '第 12 章误判境界',
+    });
+
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      1,
+      '/v1/book-1/facts/fact-1/revert',
+      expect.objectContaining({
+        method: 'POST',
+        body: JSON.stringify({
+          actor: 'web-author',
+          reason: '第 12 章误判境界',
+        }),
+      }),
+    );
+    expect(reverted).toEqual({
+      fact_id: 'fact-1',
+      reverted_to: 'rev-1',
+      promotion_log_id: 'plog-2',
+    });
+
+    await expect(api.revertFact('book-1', 'fact-2', {
+      actor: 'web-author',
+      reason: '撤销误操作',
+    })).rejects.toMatchObject({ status: 404 });
+  });
+});
