@@ -21,8 +21,57 @@ export interface ExportMenuProps {
   align?: 'left' | 'right';
   placement?: 'down' | 'up';
   disabled?: boolean;
+  onBeforeExport?: () => Promise<boolean>;
   onError?: (message: string) => void;
   onSuccess?: (filename: string) => void;
+}
+
+export interface RunExportSelectionArgs {
+  projectId: string;
+  option: ExportMenuOption;
+  onBeforeExport?: () => Promise<boolean>;
+  downloadExport?: typeof api.downloadProjectExport;
+  setDownloadingId: (id: string | null) => void;
+  setLocalError: (message: string | null) => void;
+  setOpen: (open: boolean) => void;
+  onSuccess?: (filename: string) => void;
+  onError?: (message: string) => void;
+}
+
+export async function runExportSelection({
+  projectId,
+  option,
+  onBeforeExport,
+  downloadExport = (id, params) => api.downloadProjectExport(id, params),
+  setDownloadingId,
+  setLocalError,
+  setOpen,
+  onSuccess,
+  onError,
+}: RunExportSelectionArgs): Promise<boolean> {
+  setLocalError(null);
+  setDownloadingId(option.id);
+  try {
+    if (onBeforeExport) {
+      const canProceed = await onBeforeExport();
+      if (!canProceed) {
+        setDownloadingId(null);
+        setOpen(false);
+        return false;
+      }
+    }
+    const filename = await downloadExport(projectId, option.params);
+    setDownloadingId(null);
+    setOpen(false);
+    onSuccess?.(filename);
+    return true;
+  } catch (err) {
+    const message = userFacingError(err, '导出失败，请稍后重试。');
+    setDownloadingId(null);
+    setLocalError(message);
+    onError?.(message);
+    return false;
+  }
 }
 
 export default function ExportMenu({
@@ -33,6 +82,7 @@ export default function ExportMenu({
   align = 'right',
   placement = 'down',
   disabled = false,
+  onBeforeExport,
   onError,
   onSuccess,
 }: ExportMenuProps): JSX.Element {
@@ -50,19 +100,16 @@ export default function ExportMenu({
 
   const handleSelect = async (option: ExportMenuOption) => {
     if (downloadingId !== null) return;
-    setLocalError(null);
-    setDownloadingId(option.id);
-    try {
-      const filename = await api.downloadProjectExport(projectId, option.params);
-      setDownloadingId(null);
-      setOpen(false);
-      onSuccess?.(filename);
-    } catch (err) {
-      const message = userFacingError(err, '导出失败，请稍后重试。');
-      setDownloadingId(null);
-      setLocalError(message);
-      onError?.(message);
-    }
+    await runExportSelection({
+      projectId,
+      option,
+      onBeforeExport,
+      setDownloadingId,
+      setLocalError,
+      setOpen,
+      onSuccess,
+      onError,
+    });
   };
 
   const contentAlign = align === 'left' ? 'start' : 'end';

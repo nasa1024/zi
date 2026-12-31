@@ -432,7 +432,7 @@ export default function SettingsWorkspacePage(): JSX.Element {
           <div>
             <span>备份 · 迁移 · 离线编辑</span>
             <h2>导出作品与世界观</h2>
-            <p>只读导出最新章节正文与已确认 Story Bible，不会修改任何章节或世界观数据。</p>
+            <p>只读导出最新章节正文与已确认设定，不会修改任何章节或世界观数据。</p>
           </div>
         </div>
         <SettingsExportStatus exportError={exportError} exportMessage={exportMessage} />
@@ -447,7 +447,7 @@ export default function SettingsWorkspacePage(): JSX.Element {
               disabled={exporting}
             >
               <option value="book">全书正文（全部已写章节）</option>
-              <option value="bible">仅世界观设定集（Story Bible）</option>
+              <option value="bible">仅世界观设定集</option>
             </select>
           </div>
           <div className="nf-field">
@@ -473,7 +473,7 @@ export default function SettingsWorkspacePage(): JSX.Element {
                 onChange={(event) => setExportIncludeBible(event.target.checked)}
                 disabled={exporting}
               />
-              <span>在全书末尾附带世界观设定集（Story Bible）</span>
+              <span>在全书末尾附带世界观设定集</span>
             </label>
           )}
           <div className="settings-export-actions">
