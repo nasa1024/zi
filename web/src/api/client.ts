@@ -35,6 +35,8 @@ import type {
   MemoryRebuildResponse,
   MemorySettings,
   MemorySettingsPatch,
+  PassageReviseRequest,
+  PassageStreamHandlers,
   PipelineRunDetail,
   PipelineRunRecord,
   PipelineRunRequest,
@@ -64,6 +66,7 @@ import type {
   SettingSuggestRequest,
   SettingSuggestResponse,
   SettleKrResponse,
+  SSEPassageEvent,
   SSEPipelineEvent,
   StateQueryRequest,
   StoryMap,
@@ -1204,6 +1207,58 @@ export const api = {
                 : ev.alignment_report,
             });
           }
+          else if (ev.event === 'error') handlers.onError?.(ev);
+        } catch { /* malformed line */ }
+      }
+    }
+  },
+
+  async revisePassageStream(
+    id: string,
+    chapter: number,
+    req: PassageReviseRequest,
+    handlers: PassageStreamHandlers,
+    signal?: AbortSignal,
+  ): Promise<void> {
+    const headers: Record<string, string> = {
+      'Content-Type': 'application/json',
+      Accept: 'text/event-stream',
+    };
+    const key = getApiKey();
+    if (key) headers['Authorization'] = 'Bearer ' + key;
+
+    const res = await fetch(
+      API_BASE + `/v1/${encodeURIComponent(id)}/chapters/${chapter}/passage/stream`,
+      {
+        method: 'POST',
+        headers,
+        body: JSON.stringify(req),
+        signal,
+      },
+    );
+
+    if (!res.ok) {
+      const text = await res.text().catch(() => res.statusText);
+      throw new ApiError(text || res.statusText, res.status);
+    }
+
+    const reader = res.body!.getReader();
+    const decoder = new TextDecoder();
+    let buffer = '';
+
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      const lines = buffer.split('\n');
+      buffer = lines.pop()!;
+      for (const line of lines) {
+        if (!line.startsWith('data: ')) continue;
+        try {
+          const ev = JSON.parse(line.slice(6)) as SSEPassageEvent;
+          if (ev.event === 'stage') handlers.onStage?.(ev);
+          else if (ev.event === 'result') handlers.onResult?.(ev);
+          else if (ev.event === 'done') handlers.onDone?.(ev);
           else if (ev.event === 'error') handlers.onError?.(ev);
         } catch { /* malformed line */ }
       }

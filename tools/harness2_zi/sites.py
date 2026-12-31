@@ -58,6 +58,8 @@ _SITES: tuple[tuple[str, str], ...] = (
     ("craft.candidate_judge", "_SCORE_SYSTEM_EN"),
     ("craft.foreshadow_settle", "_SETTLE_SYSTEM"),
     ("craft.foreshadow_settle", "_SETTLE_SYSTEM_EN"),
+    ("craft.passage_revise", "_PASSAGE_SYSTEM_ZH"),
+    ("craft.passage_revise", "_PASSAGE_SYSTEM_EN"),
     ("craft.patch_revise", "_PATCH_SYSTEM"),
     ("craft.patch_revise", "_PATCH_SYSTEM_EN"),
     ("craft.volume_kr", "_KR_SYSTEM"),
@@ -378,6 +380,9 @@ PROTECTED_TOKENS: dict[str, list[str]] = {
         '"entity"',
         '"action":"mention|advance|payoff"',
     ],
+    # 行内段落改写与续写：输出纯正文片段
+    "craft.passage_revise._PASSAGE_SYSTEM_ZH": [],
+    "craft.passage_revise._PASSAGE_SYSTEM_EN": [],
     # 锚点补丁：parse_patches 只收含 find 的对象
     "craft.patch_revise._PATCH_SYSTEM": ['"find"', '"replace"'],
     "craft.patch_revise._PATCH_SYSTEM_EN": ['"find"', '"replace"'],

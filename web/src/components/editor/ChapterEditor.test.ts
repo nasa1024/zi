@@ -101,4 +101,31 @@ describe('ChapterEditor', () => {
     expect(offlineMarkup).toContain('离线备份');
     expect(offlineMarkup).toContain('已保留本地离线备份');
   });
+
+  it('exposes cursor continue when editable and disables whole-chapter generate while passage preview is open', () => {
+    const markup = renderToStaticMarkup(createElement(ChapterEditor, {
+      projectId: 'book-1',
+      baseRevisionId: 'rev-1',
+      chapter: 4,
+      title: '潮汐钟',
+      text: '林默推开铁门，雨点打在石阶上。',
+      textareaRef: createRef<HTMLTextAreaElement>(),
+      dirty: true,
+      canSave: true,
+      canEdit: true,
+      saving: false,
+      saveMessage: '待自动保存',
+      generating: false,
+      generationStages: [],
+      passageOpen: true,
+      contentLanguage: 'zh-CN',
+      onChange: () => undefined,
+      onSave: () => undefined,
+      onGenerate: () => undefined,
+    }));
+
+    expect(markup).toContain('光标续写');
+    expect(markup).not.toContain('readOnly');
+    expect(markup).toContain('disabled=""');
+  });
 });

@@ -565,3 +565,129 @@ test('409 conflict pauses autosave, preserves local text, and allows manual retr
   });
   await expect(page.getByRole('status')).toContainText('第 2 次修订已保存');
 });
+
+test('inline passage selection toolbar streams rewrite diff, accepts into draft, and guards stale edits', async ({ page }) => {
+  await mockWritingApi(page, {
+    currentDraft: '夜雨敲打着铁皮棚。林默推开铁门，看见走廊尽头站着一个人。灯光忽明忽暗。',
+    currentRevision: 'rev-inline-1',
+  });
+
+  const passagePayloads: Array<Record<string, unknown>> = [];
+  const patchCalls: Array<{ draft_text: string; base_revision_id: string | null }> = [];
+  let pipelineStreamCalled = false;
+
+  await page.route('**/v1/flow-book/pipeline/run/stream', async (route) => {
+    pipelineStreamCalled = true;
+    await route.abort();
+  });
+
+  await page.route('**/v1/flow-book/chapters/4/passage/stream', async (route) => {
+    const body = JSON.parse(route.request().postData() || '{}') as Record<string, unknown>;
+    passagePayloads.push(body);
+    const proposed = body.action === 'continue'
+      ? '门缝里透出一股潮湿的铁锈味，远处传来钟摆的轻响。'
+      : '林默猛地推开生锈的铁门，冷雨裹着寒风涌进昏暗的走廊，尽头赫然立着一道黑影。';
+    const sseBody = [
+      `data: ${JSON.stringify({ event: 'stage', stage: 'prepare', status: 'ok', detail: { action: body.action, chapter: 4 } })}`,
+      `data: ${JSON.stringify({ event: 'stage', stage: 'generate', status: 'running', detail: { action: body.action } })}`,
+      `data: ${JSON.stringify({ event: 'result', action: body.action, chapter: 4, proposed_text: proposed, base_revision_id: body.base_revision_id, tokens: 148, usd: 0.0012, model: 'mid-test' })}`,
+      `data: ${JSON.stringify({ event: 'done', action: body.action, chapter: 4, proposed_text: proposed, base_revision_id: body.base_revision_id, tokens: 148, usd: 0.0012, model: 'mid-test' })}`,
+      '',
+    ].join('\n\n');
+    await route.fulfill({
+      status: 200,
+      contentType: 'text/event-stream',
+      body: sseBody,
+    });
+  });
+
+  await page.route('**/v1/flow-book/chapters/4/draft', async (route) => {
+    if (route.request().method() === 'PATCH') {
+      const payload = JSON.parse(route.request().postData() || '{}') as {
+        draft_text: string;
+        base_revision_id: string | null;
+      };
+      patchCalls.push(payload);
+      await json(route, {
+        chapter: 4,
+        draft_id: 'draft-4-v2',
+        revision_id: 'rev-inline-2',
+        revision_round: 2,
+        draft_text: payload.draft_text,
+        word_count: payload.draft_text.length,
+        status: 'draft',
+        created_at: '2026-12-28T09:00:00Z',
+        sha256: 'inline-sha-2',
+      });
+      return;
+    }
+    await route.fallback();
+  });
+
+  await page.goto('/studio/flow-book/write/4');
+  const editor = page.getByRole('textbox', { name: '第 4 章正文' });
+  await expect(editor).toHaveValue('夜雨敲打着铁皮棚。林默推开铁门，看见走廊尽头站着一个人。灯光忽明忽暗。');
+
+  // Highlight middle sentence inside textarea
+  const target = '林默推开铁门，看见走廊尽头站着一个人。';
+  await editor.evaluate((el: HTMLTextAreaElement, phrase: string) => {
+    const start = el.value.indexOf(phrase);
+    el.focus();
+    el.setSelectionRange(start, start + phrase.length);
+    el.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
+  }, target);
+
+  const toolbar = page.getByRole('toolbar', { name: '段落改写工具栏' });
+  await expect(toolbar).toBeVisible();
+  await expect(toolbar.getByRole('button', { name: '改写' })).toBeEnabled();
+  await expect(toolbar.getByRole('button', { name: '扩写' })).toBeEnabled();
+  await expect(toolbar.getByRole('button', { name: '精简' })).toBeEnabled();
+  await expect(toolbar.getByRole('button', { name: '续写' })).toBeEnabled();
+
+  // Fill custom instruction and trigger Rewrite
+  await toolbar.getByRole('textbox', { name: '自定义改写指令' }).fill('加强雨夜压迫感');
+  await toolbar.getByRole('button', { name: '改写' }).click();
+
+  const popover = page.getByRole('region', { name: '段落改写预览' });
+  await expect(popover).toBeVisible();
+  await expect(popover).toContainText('林默猛地推开生锈的铁门');
+  await expect(popover).toContainText('指令：加强雨夜压迫感');
+
+  // Textarea must remain editable (not readOnly) while whole-chapter generate is disabled
+  await expect(editor).toBeEditable();
+  await expect(page.getByRole('button', { name: '✦ 生成候选' })).toBeDisabled();
+
+  expect(pipelineStreamCalled).toBe(false);
+  expect(passagePayloads).toHaveLength(1);
+  expect(passagePayloads[0]).toMatchObject({
+    action: 'rewrite',
+    selected_text: target,
+    instruction: '加强雨夜压迫感',
+    base_revision_id: 'rev-inline-1',
+  });
+
+  // Accept replaces only the selected span and triggers debounced autosave
+  await popover.getByRole('button', { name: '采用' }).click();
+  await expect(popover).toBeHidden();
+  const expectedAfterAccept = '夜雨敲打着铁皮棚。林默猛地推开生锈的铁门，冷雨裹着寒风涌进昏暗的走廊，尽头赫然立着一道黑影。灯光忽明忽暗。';
+  await expect(editor).toHaveValue(expectedAfterAccept);
+
+  await expect.poll(() => patchCalls.length, { timeout: 5_000 }).toBe(1);
+  expect(patchCalls[0]).toEqual({
+    draft_text: expectedAfterAccept,
+    base_revision_id: 'rev-inline-1',
+  });
+
+  // Stale-selection guard: invoke cursor Continue, then edit the textarea manually
+  await page.getByRole('button', { name: '✦ 光标续写' }).click();
+  await expect(popover).toBeVisible();
+  await expect(popover).toContainText('门缝里透出一股潮湿的铁锈味');
+
+  await editor.fill(expectedAfterAccept + '手动补了一句。');
+  await expect(popover).toContainText('原选区偏移已失效');
+  await expect(popover.getByRole('button', { name: '采用' })).toBeDisabled();
+
+  await popover.getByRole('button', { name: '放弃' }).click();
+  await expect(popover).toBeHidden();
+  await expect(editor).toHaveValue(expectedAfterAccept + '手动补了一句。');
+});
