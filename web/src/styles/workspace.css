@@ -402,8 +402,9 @@
   cursor: not-allowed;
 }
 
-/* ── Archive confirmation modal ─────────────────────────────── */
-.archive-modal-backdrop {
+/* ── Archive & shared confirmation modals ──────────────────── */
+.archive-modal-backdrop,
+.confirm-modal-backdrop {
   position: fixed;
   inset: 0;
   z-index: 150;
@@ -413,7 +414,8 @@
   background: rgba(24, 22, 36, 0.72);
   backdrop-filter: blur(4px);
 }
-.archive-modal-dialog {
+.archive-modal-dialog,
+.confirm-modal-dialog {
   position: relative;
   width: min(520px, 100%);
   max-height: calc(100vh - 48px);
@@ -424,7 +426,8 @@
   background: var(--cream);
   box-shadow: 10px 10px 0 var(--orange);
 }
-.archive-modal-close {
+.archive-modal-close,
+.confirm-modal-close {
   position: absolute;
   top: 13px;
   right: 13px;
@@ -437,19 +440,22 @@
   font-size: 1.15rem;
   cursor: pointer;
 }
-.archive-modal-kicker {
+.archive-modal-kicker,
+.confirm-modal-kicker {
   color: var(--blue-text);
   font: 600 0.61rem/1 var(--font-mono);
   letter-spacing: 0.13em;
 }
-.archive-modal-dialog h2 {
+.archive-modal-dialog h2,
+.confirm-modal-dialog h2 {
   margin: 10px 0;
   padding-right: 36px;
   font-family: var(--font-cn);
   font-size: 1.75rem;
   font-weight: 400;
 }
-.archive-modal-dialog > p {
+.archive-modal-dialog > p,
+.confirm-modal-dialog > p {
   color: var(--ink-soft);
   font-size: 0.84rem;
   line-height: 1.6;
@@ -476,30 +482,36 @@
   margin-top: 14px;
   margin-bottom: 0;
 }
-.archive-modal-actions {
+.archive-modal-actions,
+.confirm-modal-actions {
   display: flex;
   justify-content: flex-end;
   gap: 8px;
   margin-top: 22px;
 }
-.archive-modal-actions button {
+.archive-modal-actions button,
+.confirm-modal-actions button {
   padding: 10px 16px;
   border: 2px solid var(--ink);
   border-radius: 999px;
   font: 400 0.82rem/1 var(--font-cn);
   cursor: pointer;
 }
-.archive-modal-cancel {
+.archive-modal-cancel,
+.confirm-modal-cancel {
   color: var(--ink);
   background: var(--cream-2);
 }
-.archive-modal-confirm {
+.archive-modal-confirm,
+.confirm-modal-confirm {
   color: var(--cream);
   background: var(--ink);
   box-shadow: 3px 3px 0 var(--orange);
 }
 .archive-modal-actions button:disabled,
-.archive-modal-close:disabled {
+.archive-modal-close:disabled,
+.confirm-modal-actions button:disabled,
+.confirm-modal-close:disabled {
   opacity: 0.55;
   cursor: not-allowed;
 }
