@@ -331,3 +331,148 @@ def test_index_draft_fts_preserves_caller_transaction_and_query_parity(
         assert row is not None and row["draft_id"] == "d1"
     finally:
         conn.close()
+
+
+def test_rebuild_drafts_fts_skips_per_chapter_deletes_and_hoists_path_lookups(
+    isolated_tokenizer_state,
+    tmp_path: Path,
+):
+    db_path = tmp_path / "novel.db"
+    l0_dir = tmp_path / "l0"
+    conn = init_db(db_path)
+    try:
+        # Chapters 1..5: chapter 1 has an older revision that must not be indexed.
+        old_text = "旧版独有词条：赤炎残卷。"
+        _, old_sha = atomic_write_l0(l0_dir, "ch0001_r00.txt", old_text)
+        conn.execute(
+            "INSERT INTO draft_index(id, chapter, revision_round, file_path, sha256, word_count)"
+            " VALUES('d_1_old', 1, 0, 'l0/ch0001_r00.txt', ?, ?)",
+            (old_sha, len(old_text)),
+        )
+
+        for ch in range(1, 6):
+            text = f"第{ch}章第一段：星海剑修{ch}踏入青云宗。\n\n第{ch}章第二段：突破太虚境。"
+            rev = 1 if ch == 1 else 0
+            rel = f"ch{ch:04d}_r{rev:02d}.txt"
+            _, sha = atomic_write_l0(l0_dir, rel, text)
+            conn.execute(
+                "INSERT INTO draft_index(id, chapter, revision_round, file_path, sha256, word_count)"
+                " VALUES(?, ?, ?, ?, ?, ?)",
+                (f"d_{ch}", ch, rev, f"l0/{rel}", sha, len(text)),
+            )
+
+        # Chapter 6: missing L0 file on disk.
+        conn.execute(
+            "INSERT INTO draft_index(id, chapter, revision_round, file_path, sha256, word_count)"
+            " VALUES('d_missing', 6, 0, 'l0/ch0006_r00.txt', 'missing_sha', 0)"
+        )
+
+        # Chapter 7: path traversal outside project l0 directory must be rejected and counted missing.
+        (tmp_path / "secret.txt").write_text("机密内容：绝密暗语。", encoding="utf-8")
+        conn.execute(
+            "INSERT INTO draft_index(id, chapter, revision_round, file_path, sha256, word_count)"
+            " VALUES('d_escape', 7, 0, '../secret.txt', 'escape_sha', 0)"
+        )
+        conn.commit()
+
+        traced_sql: list[str] = []
+        conn.set_trace_callback(traced_sql.append)
+        try:
+            stats = rebuild_drafts_fts(conn)
+        finally:
+            conn.set_trace_callback(None)
+
+        assert stats == {"drafts": 5, "chunks": 10, "missing_files": 2}
+
+        normalized = [" ".join(sql.split()) for sql in traced_sql]
+        per_chapter_deletes = [
+            s for s in normalized if s.startswith("DELETE FROM drafts_fts WHERE chapter_no")
+        ]
+        per_chapter_file_selects = [
+            s for s in normalized if s.startswith("SELECT file_path FROM draft_index WHERE id")
+        ]
+        pragma_db_list_calls = [s for s in normalized if s.startswith("PRAGMA database_list")]
+
+        assert per_chapter_deletes == []
+        assert per_chapter_file_selects == []
+        assert len(pragma_db_list_calls) <= 1
+
+        # Verify fts_indexed_at is populated only for indexed latest revisions.
+        indexed_ids = {
+            r["id"]
+            for r in conn.execute(
+                "SELECT id FROM draft_index WHERE fts_indexed_at IS NOT NULL"
+            ).fetchall()
+        }
+        assert indexed_ids == {f"d_{ch}" for ch in range(1, 6)}
+
+        # Verify search parity: latest revisions match; old revision and escaped file do not.
+        lang, terms = conn_mod.project_tokenizer_context(conn)
+        q_latest = tok_mod.tokenize("星海剑修1", lang, user_terms=terms)
+        hit = conn.execute(
+            "SELECT draft_id, chapter_no FROM drafts_fts WHERE drafts_fts MATCH ?",
+            (f'"{q_latest}"',),
+        ).fetchone()
+        assert hit is not None
+        assert hit["draft_id"] == "d_1"
+        assert hit["chapter_no"] == 1
+
+        q_old = tok_mod.tokenize("赤炎残卷", lang, user_terms=terms)
+        assert (
+            conn.execute(
+                "SELECT draft_id FROM drafts_fts WHERE drafts_fts MATCH ?",
+                (f'"{q_old}"',),
+            ).fetchone()
+            is None
+        )
+
+        q_secret = tok_mod.tokenize("绝密暗语", lang, user_terms=terms)
+        assert (
+            conn.execute(
+                "SELECT draft_id FROM drafts_fts WHERE drafts_fts MATCH ?",
+                (f'"{q_secret}"',),
+            ).fetchone()
+            is None
+        )
+    finally:
+        conn.close()
+
+
+def test_index_draft_fts_clear_existing_default_removes_stale_and_false_skips_delete(
+    isolated_tokenizer_state,
+):
+    conn = _memory_db()
+    try:
+        index_draft_fts(conn, "d1_r0", 1, "旧版本内容：玄冰剑诀。")
+        conn.commit()
+
+        # Default clear_existing=True removes previous chapter chunks before inserting new ones.
+        index_draft_fts(conn, "d1_r1", 1, "新版本内容：紫电枪法。")
+        conn.commit()
+
+        rows = conn.execute("SELECT draft_id FROM drafts_fts WHERE chapter_no=1").fetchall()
+        assert [r["draft_id"] for r in rows] == ["d1_r1"]
+
+        # clear_existing=False skips DELETE FROM drafts_fts WHERE chapter_no=? and respects rollback.
+        traced_sql: list[str] = []
+        conn.set_trace_callback(traced_sql.append)
+        try:
+            count = index_draft_fts(
+                conn,
+                "d2_r0",
+                2,
+                "第二章第一段。\n\n第二章第二段。",
+                clear_existing=False,
+            )
+            assert count == 2
+            assert conn.in_transaction
+        finally:
+            conn.set_trace_callback(None)
+
+        normalized = [" ".join(sql.split()) for sql in traced_sql]
+        assert not any(s.startswith("DELETE FROM drafts_fts WHERE chapter_no") for s in normalized)
+
+        conn.rollback()
+        assert conn.execute("SELECT COUNT(*) FROM drafts_fts WHERE chapter_no=2").fetchone()[0] == 0
+    finally:
+        conn.close()
