@@ -2,13 +2,13 @@
 
 from __future__ import annotations
 
-import json
-from typing import Any, Literal
+from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
 from ...planning.context import gather_plan_context
+from ...planning.helpers import load_json_or_fallback
 from ...planning.replanner import build_replan_context, render_replan_hints
 from ...planning.repository import DecisionConflictError, load_decision, resolve_decision
 from ...planning.service import PlanningService
@@ -195,7 +195,7 @@ def get_chapter_alignment(
         if row is None:
             raise HTTPException(404, f"第 {chapter} 章尚无偏航报告")
         report = dict(row)
-        report["detail"] = _load_json(report.pop("detail_json"), {})
+        report["detail"] = load_json_or_fallback(report.pop("detail_json"), {})
         actuals = conn.execute(
             "SELECT id, draft_id, payload_json, extractor_version, created_at"
             " FROM chapter_actuals WHERE id=?",
@@ -208,7 +208,7 @@ def get_chapter_alignment(
                     key: actuals[key]
                     for key in ("id", "draft_id", "extractor_version", "created_at")
                 },
-                "payload": _load_json(actuals["payload_json"], {}),
+                "payload": load_json_or_fallback(actuals["payload_json"], {}),
             }
         return report
     finally:
@@ -306,7 +306,7 @@ def get_plan_versions(
             (chapter,),
         ).fetchall():
             item = dict(row)
-            item["payload"] = _load_json(item.pop("payload_json"), {})
+            item["payload"] = load_json_or_fallback(item.pop("payload_json"), {})
             item["beats"] = []
             for beat in conn.execute(
                 "SELECT seq, beat_type, summary, value_axis, arc_id, constraint_level,"
@@ -315,7 +315,7 @@ def get_plan_versions(
                 (item["id"],),
             ).fetchall():
                 beat_item = dict(beat)
-                beat_item["witnesses"] = _load_json(beat_item.pop("witnesses_json"), [])
+                beat_item["witnesses"] = load_json_or_fallback(beat_item.pop("witnesses_json"), [])
                 item["beats"].append(beat_item)
             out.append(item)
         return out
@@ -445,12 +445,3 @@ def update_chapter_draft(
         }
     finally:
         conn.close()
-
-
-def _load_json(raw: str | None, fallback: Any) -> Any:
-    if not raw:
-        return fallback
-    try:
-        return json.loads(raw)
-    except (TypeError, json.JSONDecodeError):
-        return fallback

@@ -17,12 +17,12 @@ Use **uv** as the only Python package manager for this repository.
 uv sync --all-groups
 
 # Lint, format-check, and type-check backend Python code
-uv run ruff check novelforge tests
-uv run ruff format --check novelforge tests
-uv run mypy novelforge
+uv run ruff check novelforge tests tools/harness2_zi
+uv run ruff format --check novelforge tests tools/harness2_zi
+uv run mypy novelforge tools/harness2_zi
 
 # Auto-format backend Python code
-uv run ruff format novelforge tests
+uv run ruff format novelforge tests tools/harness2_zi
 
 # Run the backend test suite
 uv run pytest -q
@@ -41,6 +41,8 @@ npm ci
 npm run lint
 npm run check
 # First-time setup if Chromium is not installed: npx playwright install chromium
+# CI runs `npm run build` before `npm run test:e2e` (which serves `dist/` via `vite preview` when `CI` is set)
+npm run build
 npm run test:e2e
 ```
 

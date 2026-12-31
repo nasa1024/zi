@@ -26,7 +26,7 @@ NovelForge 的前端：营销官网（Landing）+ 创作工作台（Studio）。
 - `package.json` scripts：`dev`、`typecheck`、`lint`、`test`、`test:e2e`、`build`、`preview`、`check`
 - `vite.config.ts` — dev server `:5173` 与 `vite preview` `:4173` 共用同一份 proxy：`/v1`、`/health` → `http://127.0.0.1:8787`（`changeOrigin: true`，不改写路径）
 - `vitest.config.ts` — `environment: 'node'`，只收集 `src/**/*.test.ts`，`restoreMocks: true`
-- `playwright.config.ts` — `testDir: ./e2e`，`baseURL: http://127.0.0.1:4173`，`workers: 1`，仅 Chromium；`webServer` 以 `npm run dev -- --host 127.0.0.1 --port 4173` 启动并 `reuseExistingServer`
+- `playwright.config.ts` — `testDir: ./e2e`，`baseURL: http://127.0.0.1:4173`，`workers: 1`，仅 Chromium；本地 `webServer` 启动 `npm run dev -- --host 127.0.0.1 --port 4173` 并 `reuseExistingServer: true`，CI 下（`process.env.CI` 为真）启动 `npm run preview -- --host 127.0.0.1 --port 4173 --strictPort` 且关闭 `reuseExistingServer`
 - `eslint.config.js` — `typescript-eslint` recommended + `react-hooks/rules-of-hooks`；忽略 `dist/`、`test-results/`、`playwright-report/`、`**/*.d.ts`
 - 环境变量 `VITE_API_BASE`（见下文）
 
@@ -37,14 +37,14 @@ NovelForge 的前端：营销官网（Landing）+ 创作工作台（Studio）。
 - 项目 ID、章节号和工作区视图只存在于 URL（以及 `?session=` 查询与 hash），不得改为依赖 localStorage 恢复业务位置。
 - 必须保持 data router（`createBrowserRouter`），写作页依赖 `useBlocker` 拦截未保存的离开。
 - 单元测试运行在 Node 环境，没有 DOM；需要浏览器行为的验证放到 `e2e/`。
-- Playwright 复用 `:4173` 上已在运行的服务器；如果该端口已有 `vite preview` 进程，E2E 会测到构建产物而不是 dev server。
+- 本地运行 Playwright 时会复用 `:4173` 上已在运行的服务器（如果该端口已有 `vite preview` 进程，E2E 会测到构建产物而不是 dev server）；CI 下会关闭 `reuseExistingServer` 并通过 `vite preview --strictPort` 验证 `dist/` 构建产物。
 - `tsc -b` 生成的 `vite.config.d.ts`、`*.tsbuildinfo` 已被 `.gitignore` 忽略，不要提交。
 
 ## Side Effects
 
 - `npm run dev` / `npm run preview` 监听 `:5173` / `:4173`，并把 `/v1`、`/health` 代理到 `127.0.0.1:8787`。
 - `npm run build` 写入 `dist/`；`tsc -b` 写入 `vite.config.d.ts` 与 tsbuildinfo。
-- `npm run test:e2e` 会自动启动 Vite dev server，失败时写入 `test-results/`（截图与 trace）。
+- `npm run test:e2e` 本地会自动启动 Vite dev server，CI 下会自动启动 `vite preview`，失败时写入 `test-results/`（截图与 trace）。
 - 运行时：浏览器向后端发起 HTTP/SSE 请求，并读写 localStorage 键 `nf_api_key`（见 [`src/`](./src/README.md)）。
 
 ## URL 驱动的创作工作台

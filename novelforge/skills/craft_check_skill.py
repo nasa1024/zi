@@ -32,7 +32,7 @@ from ..control_plane.skill_contract import (
 from ..craft.language_quality import check_english_quality
 from ..craft.payoff_binding import check_payoff_binding
 from ..craft.voice import check_voice_distinctness
-from .continuity_check_skill import extract_llm_json
+from ..llm_json import extract_llm_json
 
 logger = logging.getLogger(__name__)
 

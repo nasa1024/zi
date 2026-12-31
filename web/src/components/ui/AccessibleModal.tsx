@@ -10,6 +10,7 @@ export interface AccessibleModalProps {
   overlayClassName?: string;
   contentClassName?: string;
   initialFocusRef?: RefObject<HTMLElement | null>;
+  returnFocusRef?: RefObject<HTMLElement | null>;
   ariaLabel?: string;
   ariaLabelledBy?: string;
   ariaDescribedBy?: string | null;
@@ -27,6 +28,7 @@ export default function AccessibleModal({
   overlayClassName,
   contentClassName,
   initialFocusRef,
+  returnFocusRef,
   ariaLabel,
   ariaLabelledBy,
   ariaDescribedBy,
@@ -70,7 +72,7 @@ export default function AccessibleModal({
               }
             }}
             onCloseAutoFocus={(event) => {
-              const target = restoreFocusRef.current;
+              const target = restoreFocusRef.current ?? returnFocusRef?.current ?? null;
               restoreFocusRef.current = null;
               if (target && target.isConnected) {
                 event.preventDefault();

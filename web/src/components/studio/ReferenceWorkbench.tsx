@@ -31,6 +31,8 @@ import {
   turningPointLabel,
   userFacingError,
 } from '../../utils/uiText';
+import ConfirmDialog from '../ui/ConfirmDialog';
+import { LoadingStatus, StatusBanner } from '../ui/StatusBanner';
 import '../../styles/reference-workbench.css';
 
 interface ReferenceWorkbenchProps {
@@ -51,6 +53,7 @@ interface BookSlot {
 type SettingKey = Exclude<keyof ReferenceAdaptationSetting, 'power_ranks'>;
 type LaunchKind = 'guided' | 'autonomous';
 type BusyKind = 'analyze' | 'adapt' | LaunchKind;
+type PendingConfirm = { kind: 'adapt' } | { kind: 'pick'; index: number };
 
 const POLL_MS = 2500;
 const BACKGROUND_RUN_HINT = '后台连写进行中，完成后可再次应用。';
@@ -155,6 +158,7 @@ export default function ReferenceWorkbench({
   const [autoChapters, setAutoChapters] = useState(20);
   const [busy, setBusy] = useState<BusyKind | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [pendingConfirm, setPendingConfirm] = useState<PendingConfirm | null>(null);
   // 本作品是否有后台连写在跑：有则锁住"应用并启动"，避免在运行中的会话底下改设定、再起第二个会话。
   const [backgroundRunning, setBackgroundRunning] = useState(false);
   const [runCheck, setRunCheck] = useState(0);
@@ -173,6 +177,7 @@ export default function ReferenceWorkbench({
   const acceptBlueprint = useCallback((next: ReferenceBlueprint | null): void => {
     setBlueprint(next);
     selectAdaptation(next, next?.applied?.adaptation_index ?? null);
+    setPendingConfirm(null);
     setHints(next?.rewrite_hints ?? '');
     setAutoChapters(clampInt(next?.blueprint_chapters ?? 20, 1, MAX_AUTO_CHAPTERS, 20));
   }, [selectAdaptation]);
@@ -315,9 +320,8 @@ export default function ReferenceWorkbench({
     }
   };
 
-  const adapt = async (): Promise<void> => {
+  const executeAdapt = async (): Promise<void> => {
     if (!blueprint || busyAny) return;
-    if (edited && !window.confirm('重新生成会替换当前方案，已编辑的内容将丢失。确定吗？')) return;
     setBusy('adapt');
     setError(null);
     try {
@@ -333,10 +337,38 @@ export default function ReferenceWorkbench({
     }
   };
 
+  const adapt = async (): Promise<void> => {
+    if (!blueprint || busyAny) return;
+    if (edited) {
+      setPendingConfirm({ kind: 'adapt' });
+      return;
+    }
+    await executeAdapt();
+  };
+
   const pick = (index: number): void => {
     if (!blueprint || index === selectedIdx) return;
-    if (edited && !window.confirm('切换方案会丢弃当前编辑的内容。确定吗？')) return;
+    if (edited) {
+      setPendingConfirm({ kind: 'pick', index });
+      return;
+    }
     selectAdaptation(blueprint, index);
+  };
+
+  const handleConfirmDiscard = async (): Promise<void> => {
+    if (!pendingConfirm) return;
+    if (pendingConfirm.kind === 'adapt') {
+      try {
+        await executeAdapt();
+      } finally {
+        setPendingConfirm(null);
+      }
+      return;
+    }
+    if (blueprint) {
+      selectAdaptation(blueprint, pendingConfirm.index);
+    }
+    setPendingConfirm(null);
   };
 
   const setSettingField = (key: SettingKey, value: string): void => {
@@ -541,10 +573,9 @@ export default function ReferenceWorkbench({
           </p>
         </header>
         {degradedParts.length > 0 && (
-          <div className="nf-msg info">
-            <span>ℹ</span>
-            <span>模型不可用，以下为本地估算（{degradedParts.join('、')}），建议生成改写方案后再按你的想法修改。</span>
-          </div>
+          <StatusBanner tone="info" icon="ℹ">
+            模型不可用，以下为本地估算（{degradedParts.join('、')}），建议生成改写方案后再按你的想法修改。
+          </StatusBanner>
         )}
         <div className="rw-grid">
           <article className="rw-card">
@@ -691,10 +722,9 @@ export default function ReferenceWorkbench({
           <small className="field-help">{hints.length} / {MAX_HINTS}</small>
         </div>
         {current.degraded.adaptation && current.adaptations.length > 0 && (
-          <div className="nf-msg info">
-            <span>ℹ</span>
-            <span>模型不可用，以下改写方案为本地模板；人物名字留空，建议按你的想法修改后再应用。</span>
-          </div>
+          <StatusBanner tone="info" icon="ℹ">
+            模型不可用，以下改写方案为本地模板；人物名字留空，建议按你的想法修改后再应用。
+          </StatusBanner>
         )}
 
         {current.adaptations.length > 0 && (
@@ -903,21 +933,20 @@ export default function ReferenceWorkbench({
       </div>
 
       {loading ? (
-        <div className="nf-loading"><span className="nf-spin" /> 正在读取参考书记录…</div>
+        <LoadingStatus>正在读取参考书记录…</LoadingStatus>
       ) : (
         <>
           {loadError && (
-            <div className="nf-msg info"><span>ℹ</span><span>{loadError}</span></div>
+            <StatusBanner tone="info" icon="ℹ">{loadError}</StatusBanner>
           )}
           {blueprint && analyzing && renderProgress(blueprint)}
           {pollError && analyzing && (
-            <div className="nf-msg err" role="alert"><span>⚠</span><span>{pollError}</span></div>
+            <StatusBanner tone="err">{pollError}</StatusBanner>
           )}
           {blueprint && status === 'failed' && (
-            <div className="nf-msg err" role="alert">
-              <span>⚠</span>
-              <span>拆解失败：{chineseOr(blueprint.error, '拆解没有完成，请重新上传参考书后再试。')}</span>
-            </div>
+            <StatusBanner tone="err">
+              拆解失败：{chineseOr(blueprint.error, '拆解没有完成，请重新上传参考书后再试。')}
+            </StatusBanner>
           )}
 
           {!blueprint || status === 'failed' ? uploadPanel : !analyzing && (
@@ -940,6 +969,25 @@ export default function ReferenceWorkbench({
           )}
         </>
       )}
+
+      <ConfirmDialog
+        open={pendingConfirm !== null}
+        kicker="参考书工作台 · 未保存修改"
+        title={pendingConfirm?.kind === 'adapt' ? '重新生成改写方案？' : '切换改写方案？'}
+        description={
+          pendingConfirm?.kind === 'adapt'
+            ? '重新生成会替换当前方案，已编辑的内容将丢失。确定吗？'
+            : '切换方案会丢弃当前编辑的内容。确定吗？'
+        }
+        confirmLabel={pendingConfirm?.kind === 'adapt' ? '确认重新生成' : '确认切换'}
+        busyLabel={pendingConfirm?.kind === 'adapt' ? '生成中…' : undefined}
+        cancelLabel="取消"
+        busy={busy === 'adapt'}
+        onCancel={() => {
+          if (busy !== 'adapt') setPendingConfirm(null);
+        }}
+        onConfirm={handleConfirmDiscard}
+      />
     </div>
   );
 }

@@ -18,6 +18,7 @@ from ..control_plane.skill_contract import (
     SkillContract,
     SkillTrigger,
 )
+from ..llm_json import extract_llm_json_array_tolerant
 from ..planning.contract_fields import normalize_witnesses
 from ..writing_profiles import compile_system_prompt, get_project_writing_profile
 
@@ -378,41 +379,17 @@ def _parse_output(text: str, chapter: int) -> tuple[str, list[dict]]:
 
     # ── 提取 proposals 块 ─────────────────────────────────────────────────────
     proposals: list[dict] = []
-
-    # 优先：完整闭合的 ```proposals ... ```
-    pm = re.search(r"```proposals\s*(.*?)\s*```", text, re.DOTALL)
-    if pm:
-        proposals = _try_parse_proposals(pm.group(1), chapter)
-    else:
-        # 兜底：块被截断（stop=length）——找 ```proposals 后的所有内容尝试解析
-        pm2 = re.search(r"```proposals\s*(.*)", text, re.DOTALL)
-        if pm2:
-            proposals = _try_parse_proposals(pm2.group(1).strip(), chapter)
+    if "```proposals" in text:
+        parsed = extract_llm_json_array_tolerant(
+            text,
+            fence_tags=("proposals",),
+            suffixes=("", "]", "}]", "}]}"),
+            allow_single_dict=True,
+        )
+        if parsed:
+            proposals = [_normalize_proposal(p, chapter) for p in parsed if isinstance(p, dict)]
 
     return draft_text, proposals
-
-
-def _try_parse_proposals(raw: str, chapter: int) -> list[dict]:
-    """解析 proposals JSON；截断时逐步补全 ] 尝试抢救。"""
-    raw = raw.strip()
-    # 正常解析
-    try:
-        parsed = json.loads(raw)
-        if isinstance(parsed, list):
-            return [_normalize_proposal(p, chapter) for p in parsed if isinstance(p, dict)]
-        if isinstance(parsed, dict):
-            return [_normalize_proposal(parsed, chapter)]
-    except json.JSONDecodeError:
-        pass
-    # 截断抢救：逐步补 ]
-    for suffix in ("]", "}]", "}]}"):
-        try:
-            parsed = json.loads(raw + suffix)
-            if isinstance(parsed, list):
-                return [_normalize_proposal(p, chapter) for p in parsed if isinstance(p, dict)]
-        except json.JSONDecodeError:
-            continue
-    return []
 
 
 def _proposal_output_valid(text: str) -> bool:

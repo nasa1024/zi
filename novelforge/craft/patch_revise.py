@@ -9,9 +9,9 @@
 
 from __future__ import annotations
 
-import json
-import re
 from dataclasses import dataclass, field
+
+from ..llm_json import extract_llm_json_array_tolerant
 
 _PATCH_SYSTEM = """\
 你是 NovelForge 修订助手。根据问题列表对草稿做**最小化修改**：只改有问题的句段，
@@ -108,23 +108,13 @@ def generate_patches(
 
 def parse_patches(text: str) -> list[dict]:
     """解析补丁 JSON；截断时逐步补 ] 抢救（与 proposals 解析同风格）。"""
-    raw = text.strip()
-    m = re.search(r"```(?:json|patches)?\s*(\[.*?\])\s*```", raw, re.DOTALL)
-    if m:
-        raw = m.group(1)
-    else:
-        m2 = re.search(r"\[.*", raw, re.DOTALL)
-        raw = m2.group(0) if m2 else ""
-    if not raw:
-        return []
-    parsed = None
-    for suffix in ("", "]", "}]", '"}]'):
-        try:
-            parsed = json.loads(raw + suffix)
-            break
-        except json.JSONDecodeError:
-            continue
-    if not isinstance(parsed, list):
+    parsed = extract_llm_json_array_tolerant(
+        text,
+        fence_tags=("json", "patches"),
+        allow_unclosed_bracket=True,
+        suffixes=("", "]", "}]", '"}]'),
+    )
+    if not parsed:
         return []
     return [p for p in parsed if isinstance(p, dict) and "find" in p]
 

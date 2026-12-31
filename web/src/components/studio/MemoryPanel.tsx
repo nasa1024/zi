@@ -9,6 +9,7 @@ import type {
   MemorySettingsPatch,
 } from '../../api/types';
 import { memorySettingLabel, memoryWarningText, userFacingError } from '../../utils/uiText';
+import ConfirmDialog from '../ui/ConfirmDialog';
 import { LoadingStatus, StatusBanner } from '../ui/StatusBanner';
 
 type BooleanSettingKey = 'enable_l2' | 'enable_vector' | 'enable_l3' | 'enable_summaries';
@@ -242,6 +243,7 @@ export default function MemoryPanel({ projectId }: { projectId: string }): JSX.E
   const [loading, setLoading] = useState<boolean>(true);
   const [saving, setSaving] = useState<boolean>(false);
   const [rebuilding, setRebuilding] = useState<boolean>(false);
+  const [rebuildConfirmOpen, setRebuildConfirmOpen] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
@@ -282,6 +284,7 @@ export default function MemoryPanel({ projectId }: { projectId: string }): JSX.E
     setNotice(null);
     setSaving(false);
     setRebuilding(false);
+    setRebuildConfirmOpen(false);
     void load();
     return () => { requestSeq.current += 1; };
   }, [load]);
@@ -359,11 +362,7 @@ export default function MemoryPanel({ projectId }: { projectId: string }): JSX.E
     }
   };
 
-  const rebuild = async () => {
-    const accepted = window.confirm(
-      '将从现有正文重新生成全文索引、证据记录、场景记忆与向量。过程可重放，但可能需要一些时间。继续吗？',
-    );
-    if (!accepted) return;
+  const executeRebuild = async () => {
     const seq = ++requestSeq.current;
     const requestProjectId = projectId;
     const isCurrent = () => (
@@ -392,7 +391,10 @@ export default function MemoryPanel({ projectId }: { projectId: string }): JSX.E
     } catch (err) {
       if (isCurrent()) setError(errMessage(err, '重建记忆失败'));
     } finally {
-      if (isCurrent()) setRebuilding(false);
+      if (isCurrent()) {
+        setRebuilding(false);
+        setRebuildConfirmOpen(false);
+      }
     }
   };
 
@@ -534,12 +536,27 @@ export default function MemoryPanel({ projectId }: { projectId: string }): JSX.E
               撤销修改
             </button>
             <span className="memory-action-spacer" />
-            <button type="button" className="nf-btn pink" onClick={() => void rebuild()} disabled={loading || saving || rebuilding}>
+            <button type="button" className="nf-btn pink" onClick={() => setRebuildConfirmOpen(true)} disabled={loading || saving || rebuilding}>
               {rebuilding ? '重建中…' : '♻ 一键重建全部记忆'}
             </button>
           </div>
         </section>
       )}
+
+      <ConfirmDialog
+        open={rebuildConfirmOpen}
+        kicker="项目记忆 · 可重放操作"
+        title="重建全部项目记忆？"
+        description="将从现有正文重新生成全文索引、证据记录、场景记忆与向量。过程可重放，但可能需要一些时间。继续吗？"
+        confirmLabel="确认重建"
+        busyLabel="重建中…"
+        cancelLabel="取消"
+        busy={rebuilding}
+        onCancel={() => {
+          if (!rebuilding) setRebuildConfirmOpen(false);
+        }}
+        onConfirm={executeRebuild}
+      />
     </div>
   );
 }

@@ -58,49 +58,6 @@ class Issue(BaseModel):
     suggested_fix: str | None = None
 
 
-class PowerEntry(BaseModel):
-    """A row from character_power_log."""
-
-    entity_id: str
-    system_name: str
-    rank_id: str
-    rank_order: int
-    change_chapter: int
-    change_type: str  # breakthrough|injury_drop|seal|unseal|init|self_cripple
-    source_fact_id: str | None = None
-
-
-class KnowledgeEntry(BaseModel):
-    """A row from knowledge_edges."""
-
-    knower_entity_id: str
-    secret_key: str
-    knowledge_state: str
-    learned_chapter: int
-    public_from_chapter: int | None = None
-    secrecy_level: str | None = None
-
-
-class NumericEntry(BaseModel):
-    """A row from numeric_facts."""
-
-    entity_id: str | None
-    metric_key: str
-    value: float
-    unit: str
-    as_of_chapter: int
-    monotonic: str = "none"
-
-
-class ItemOwnershipEntry(BaseModel):
-    """A row from item_ownership."""
-
-    item_entity_id: str
-    owner_entity_id: str | None
-    quantity: int
-    since_chapter: int
-
-
 class WorldState:
     """Lightweight world state snapshot. Populated by replay_* queries from *_log tables.
 

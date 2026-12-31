@@ -31,6 +31,7 @@ from ..control_plane.llm.tiers import ModelTier
 from ..craft import reference_blueprint as rb
 from ..craft.hooks import hook_menu
 from ..db.connection import connect, get_meta
+from ..llm_json import extract_llm_json
 from .batch import split_manuscript
 
 logger = logging.getLogger(__name__)
@@ -207,35 +208,6 @@ def start_analysis(
         _unregister(blueprint_id)
         raise
     return thread
-
-
-# ── JSON 提取 ────────────────────────────────────────────────────────────────
-
-
-def _extract_json(text: str) -> Any:
-    source = (text or "").strip()
-    if not source:
-        return None
-    try:
-        return json.loads(source)
-    except json.JSONDecodeError:
-        pass
-    for pattern in (r"```(?:json)?\s*(\[.*?\])\s*```", r"```(?:json)?\s*(\{.*?\})\s*```"):
-        match = re.search(pattern, source, re.DOTALL)
-        if match:
-            try:
-                return json.loads(match.group(1))
-            except json.JSONDecodeError:
-                continue
-    left = min((i for i in (source.find("["), source.find("{")) if i >= 0), default=-1)
-    if left >= 0:
-        right = max(source.rfind("]"), source.rfind("}"))
-        if right > left:
-            try:
-                return json.loads(source[left : right + 1])
-            except json.JSONDecodeError:
-                pass
-    return None
 
 
 def _visible_text(value: Any) -> str:
@@ -453,7 +425,7 @@ def _parse_structure(expected: list[int], language: str) -> Callable[[str], dict
     """返回 ``{"chapters": {index: chapter}, "names": [...]}``；兼容模型只给章节数组。"""
 
     def parse(text: str) -> dict | None:
-        raw = _extract_json(text)
+        raw = extract_llm_json(text, (list, dict))
         names: list[dict[str, str]] = []
         if isinstance(raw, Mapping):
             names = normalize_names(raw.get("names"))
@@ -511,7 +483,7 @@ def normalize_style_profile(raw: Any) -> dict[str, Any]:
 
 def _parse_style(language: str) -> Callable[[str], dict | None]:
     def parse(text: str) -> dict | None:
-        raw = _extract_json(text)
+        raw = extract_llm_json(text, (list, dict))
         if not isinstance(raw, Mapping):
             return None
         profile = normalize_style_profile(raw.get("style_profile"))
@@ -576,7 +548,7 @@ def normalize_archetype(raw: Any) -> dict[str, Any]:
 
 def _parse_archetype(language: str) -> Callable[[str], dict | None]:
     def parse(text: str) -> dict | None:
-        raw = _extract_json(text)
+        raw = extract_llm_json(text, (list, dict))
         if not isinstance(raw, Mapping):
             return None
         slots = normalize_slots(raw.get("character_slots"))
@@ -1423,7 +1395,7 @@ def _blueprint_summary(blueprint: Mapping[str, Any], chapters: list[dict]) -> di
 
 def _parse_adaptations(chapters: list[dict], language: str) -> Callable[[str], list[dict] | None]:
     def parse(text: str) -> list[dict] | None:
-        raw = _extract_json(text)
+        raw = extract_llm_json(text, (list, dict))
         if isinstance(raw, Mapping):
             raw = raw.get("options") or raw.get("adaptations")
         if not isinstance(raw, list) or len(raw) < 2:

@@ -192,4 +192,48 @@ describe('Cold-start import & export API client', () => {
     )).toBe('my_book-ch1.txt');
     expect(parseContentDispositionFilename(null, 'fallback.md')).toBe('fallback.md');
   });
+
+  it('supports docx and epub export formats with standard fallback MIME types', async () => {
+    const docxHeaders = new Headers({
+      'Content-Disposition': "attachment; filename=\"proj_1-ch1.docx\"; filename*=UTF-8''%E5%B1%B1%E6%B5%B7-ch1.docx",
+    });
+    const epubHeaders = new Headers({
+      'Content-Disposition': "attachment; filename=\"proj_1.epub\"; filename*=UTF-8''%E5%B1%B1%E6%B5%B7.epub",
+    });
+
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        headers: docxHeaders,
+        blob: async () => new Blob([new Uint8Array([0x50, 0x4b, 0x03, 0x04])]),
+      } as unknown as Response)
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        headers: epubHeaders,
+        blob: async () => new Blob([new Uint8Array([0x50, 0x4b, 0x03, 0x04])]),
+      } as unknown as Response);
+    vi.stubGlobal('fetch', fetchMock);
+
+    const docxRes = await api.exportProject('proj_1', {
+      format: 'docx',
+      scope: 'chapter',
+      chapter_no: 1,
+    });
+    expect(docxRes.filename).toBe('山海-ch1.docx');
+    expect(docxRes.contentType).toBe(
+      'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+    );
+    expect(fetchMock.mock.calls[0][0]).toBe('/v1/proj_1/export?format=docx&scope=chapter&chapter_no=1');
+
+    const epubRes = await api.exportProject('proj_1', {
+      format: 'epub',
+      scope: 'book',
+      include_bible: true,
+    });
+    expect(epubRes.filename).toBe('山海.epub');
+    expect(epubRes.contentType).toBe('application/epub+zip');
+    expect(fetchMock.mock.calls[1][0]).toBe('/v1/proj_1/export?format=epub&scope=book&include_bible=true');
+  });
 });

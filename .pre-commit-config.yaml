@@ -6,19 +6,19 @@ repos:
         entry: uv run ruff check
         language: system
         types: [python]
-        files: ^(novelforge|tests)/
+        files: ^(novelforge|tests|tools/harness2_zi)/
       - id: ruff-format
         name: ruff format --check
         entry: uv run ruff format --check
         language: system
         types: [python]
-        files: ^(novelforge|tests)/
+        files: ^(novelforge|tests|tools/harness2_zi)/
       - id: mypy
         name: mypy
-        entry: uv run mypy novelforge
+        entry: uv run mypy novelforge tools/harness2_zi
         language: system
         types: [python]
-        files: ^novelforge/
+        files: ^(novelforge|tools/harness2_zi)/
         pass_filenames: false
       - id: eslint
         name: eslint (web)
