@@ -754,6 +754,11 @@ test('sticky overlay panels cause zero textarea shift and support one-step snaps
   const editor = page.getByRole('textbox', { name: '第 4 章正文' });
   await expect(editor).toHaveValue(originalDraft);
 
+  // Wait for the .writing-workspace desk-open entrance animation (translateY) to settle before measuring baseline
+  await page.evaluate(async () => {
+    await Promise.all(document.getAnimations().map((anim) => anim.finished));
+  });
+
   // Measure baseline textarea top coordinate
   const baselineTop = await editor.evaluate((el) => el.getBoundingClientRect().top);
 
@@ -791,11 +796,10 @@ test('sticky overlay panels cause zero textarea shift and support one-step snaps
   await editor.press('Control+z');
   await expect(undoBanner).toBeHidden();
   await expect(editor).toHaveValue(originalDraft);
-  const restoredSelection = await editor.evaluate((el: HTMLTextAreaElement) => ({
+  await expect.poll(() => editor.evaluate((el: HTMLTextAreaElement) => ({
     start: el.selectionStart,
     end: el.selectionEnd,
-  }));
-  expect(restoredSelection).toEqual({ start: firstStart, end: firstEnd });
+  }))).toEqual({ start: firstStart, end: firstEnd });
   expect(patchCalls).toHaveLength(0);
 
   // Re-run rewrite, accept, wait for 2s autosave to persist, then undo via button -> triggers fresh autosave with original text
@@ -841,7 +845,7 @@ test('sticky overlay panels cause zero textarea shift and support one-step snaps
     scroller.scrollTop = 500;
   });
   await editor.evaluate((el: HTMLTextAreaElement, [start, end]: [number, number]) => {
-    el.focus();
+    el.focus({ preventScroll: true });
     el.setSelectionRange(start, end);
     el.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
   }, [firstStart, firstEnd] as [number, number]);
