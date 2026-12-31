@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import json
 import logging
-import re
 from collections.abc import Mapping
 from typing import Any
 
@@ -20,6 +19,7 @@ from ..control_plane.skill_contract import (
     SkillContract,
     SkillTrigger,
 )
+from ..llm_json import extract_llm_json as extract_llm_json
 from ..text_metrics import chapter_window, language_matches
 from ..validators.types import WorldState
 
@@ -339,48 +339,6 @@ def _run_soft_check(draft_text: str, proposals: list[dict], ctx: SkillContext) -
     except Exception:
         pass
     return []
-
-
-# ── LLM 输出 JSON 宽容提取（continuity / craft / dedup 共用）────────────────────
-
-_FENCE_OPEN_RE = re.compile(r"^```[\w-]*[ \t]*\n?")
-_FENCE_CLOSE_RE = re.compile(r"\n?[ \t]*```\s*$")
-
-
-def extract_llm_json(text: str, expect: type = list) -> Any:
-    """从 LLM 输出中取出 expect 类型（list 或 dict）的 JSON 值；取不到返回 None。
-
-    顺序：剥首尾代码围栏（```json / ```）后整段直解 → 扫描原文，取第一个能完整
-    解析的顶层 JSON 值（raw_decode 保证括号平衡，嵌在其他值内部的不算顶层）。
-    不抛异常；None 由调用方按 fail-open 处理并记 warning。
-    """
-    source = (text or "").strip()
-    if not source:
-        return None
-    body = _FENCE_CLOSE_RE.sub("", _FENCE_OPEN_RE.sub("", source)).strip()
-    try:
-        value = json.loads(body)
-    except ValueError:
-        pass
-    else:
-        if isinstance(value, expect):
-            return value
-    decoder = json.JSONDecoder()
-    i = 0
-    n = len(source)
-    while i < n:
-        if source[i] not in "[{":
-            i += 1
-            continue
-        try:
-            value, end = decoder.raw_decode(source, i)
-        except ValueError:
-            i += 1
-            continue
-        if isinstance(value, expect):
-            return value
-        i = end  # 跳过整个非目标类型的值，不深入其内部
-    return None
 
 
 def _resolve_writing_profile(ctx: SkillContext) -> dict[str, Any]:

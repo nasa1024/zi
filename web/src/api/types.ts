@@ -1042,6 +1042,34 @@ export interface RejectRequest {
   reason?: string;
 }
 
+export interface BatchApproveRequest {
+  candidate_ids: string[];
+  actor: string;
+  require_no_conflict?: boolean;
+}
+
+export interface BatchApproveSkippedItem {
+  candidate_id: string;
+  reason: string;
+}
+
+export interface BatchApproveResponse {
+  approved: ApproveResponse[];
+  skipped: BatchApproveSkippedItem[];
+}
+
+export interface RevertRequest {
+  actor: string;
+  reason: string;
+  revert_to_revision_id?: string | null;
+}
+
+export interface RevertResponse {
+  fact_id: string;
+  reverted_to: string;
+  promotion_log_id: string;
+}
+
 // ── Cold-Start Manuscript Import (novelforge/app/models.py) ───────────────────
 
 export interface ColdStartChapterInput {
@@ -1086,9 +1114,9 @@ export interface ColdStartJobInfo {
   finished_at?: string | null;
 }
 
-// ── Markdown / TXT Export ─────────────────────────────────────────────────────
+// ── Manuscript Export (Markdown / TXT / DOCX / EPUB) ──────────────────────────
 
-export type ExportFormat = 'md' | 'txt';
+export type ExportFormat = 'md' | 'txt' | 'docx' | 'epub';
 export type ExportScope = 'book' | 'chapter' | 'bible';
 
 export interface ExportProjectParams {

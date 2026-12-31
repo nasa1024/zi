@@ -11,7 +11,7 @@ Near-neighbour deduplication for newly proposed fact candidates (design section 
   2. Query `facts_fts` (FTS5, `bm25`) for the top two canon hits. Escape FTS special characters with `_fts_escape`.
   3. Query `fact_candidates` where `status='proposed'` and `candidate_id` differs from the current one, using a `LIKE` on the first 20 characters of the query.
   4. Each hit goes to the arbiter. The first non-`store` verdict is returned; otherwise the result is `store` with reason `no_near_neighbor`.
-- Collaborators from other packages: `novelforge/contracts.py` (`FactCandidate`), `novelforge/control_plane/llm/provider.py` (`Message`), `novelforge/control_plane/llm/tiers.py` (`ModelTier`) and `novelforge/skills/continuity_check_skill.py` (`extract_llm_json`), the last three imported lazily inside the arbiter.
+- Collaborators from other packages: `novelforge/contracts.py` (`FactCandidate`), `novelforge/control_plane/llm/provider.py` (`Message`), `novelforge/control_plane/llm/tiers.py` (`ModelTier`) and `novelforge/llm_json.py` (`extract_llm_json`), the last three imported lazily inside the arbiter.
 
 ## Invariants
 - Fail-open: every error path (unparseable arbiter output, SQL error, arbiter exception, missing LLM gateway) yields `store`, or "no hit". Dedup never blocks a candidate on its own failure.

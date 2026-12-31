@@ -147,7 +147,7 @@ class DeduplicationEngine:
                 max_tokens=1024,  # 思考型模型推理计入预算，128 会截断 JSON
             )
             # 宽容解析：容忍 ```json 围栏 / 前后说明文字；整段 json.loads 会把围栏输出静默判成 store
-            from ..skills.continuity_check_skill import extract_llm_json
+            from ..llm_json import extract_llm_json
 
             text = resp.text.strip()
             result = extract_llm_json(text, dict)

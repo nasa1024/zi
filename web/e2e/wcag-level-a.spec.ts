@@ -293,20 +293,20 @@ test('ExportMenu supports keyboard navigation, focus restoration on Escape and s
   await expect(menu).toBeVisible();
 
   const items = menu.getByRole('menuitem');
-  await expect(items).toHaveCount(5);
+  await expect(items).toHaveCount(8);
   await expect(items.nth(0)).toBeFocused();
 
   await page.keyboard.press('ArrowDown');
   await expect(items.nth(1)).toBeFocused();
 
   await page.keyboard.press('End');
-  await expect(items.nth(4)).toBeFocused();
+  await expect(items.nth(7)).toBeFocused();
 
   await page.keyboard.press('Home');
   await expect(items.nth(0)).toBeFocused();
 
   await page.keyboard.press('ArrowUp');
-  await expect(items.nth(4)).toBeFocused();
+  await expect(items.nth(7)).toBeFocused();
 
   // Escape closes menu and restores focus to trigger
   await page.keyboard.press('Escape');

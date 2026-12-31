@@ -9,13 +9,13 @@ mention/advance 二分防假回收：
 
 from __future__ import annotations
 
-import json
 import re
 import sqlite3
 from typing import Any
 
 from ..control_plane.llm.tiers import ModelTier
 from ..ids import new_id
+from ..llm_json import extract_llm_json
 from ..text_metrics import chapter_window
 
 _OPEN_STATES = ("planted", "reinforced", "misled", "overdue")
@@ -241,13 +241,7 @@ def _fs_line(r: dict) -> str:
 
 
 def _parse_settle_json(text: str) -> dict | None:
-    m = re.search(r"\{.*\}", text, re.DOTALL)
-    if not m:
-        return None
-    try:
-        data = json.loads(m.group(0))
-    except json.JSONDecodeError:
-        return None
+    data = extract_llm_json(text, dict)
     return data if isinstance(data, dict) else None
 
 

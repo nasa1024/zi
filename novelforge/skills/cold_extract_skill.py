@@ -13,7 +13,6 @@
 
 from __future__ import annotations
 
-import json
 import re
 
 from ..control_plane.llm.tiers import ModelTier
@@ -24,6 +23,7 @@ from ..control_plane.skill_contract import (
     SkillContract,
     SkillTrigger,
 )
+from ..llm_json import extract_llm_json
 from ..text_metrics import chapter_window
 
 _CONTRACT = SkillContract(
@@ -259,15 +259,7 @@ def _parse_proposals_validated(
     ``None`` means malformed or wrong-language output and triggers another LLM
     attempt.  A real JSON ``[]`` remains a successful extraction with no facts.
     """
-    m = re.search(r"```proposals\s*(.*?)\s*```", text, re.DOTALL)
-    if not m:
-        m = re.search(r"```json\s*(.*?)\s*```", text, re.DOTALL)
-    raw = m.group(1).strip() if m else text.strip()
-
-    try:
-        data = json.loads(raw)
-    except (json.JSONDecodeError, TypeError):
-        return None
+    data = extract_llm_json(text, list, fence_tags=("proposals", "json"), scan_prose=False)
     if not isinstance(data, list) or not all(isinstance(p, dict) for p in data):
         return None
 

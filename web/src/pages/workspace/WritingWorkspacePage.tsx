@@ -16,6 +16,7 @@ import type {
   ChapterDraft,
   ChapterPlanVersion,
   PipelineRunDetail,
+  PipelineRunRecord,
   SSEStageEvent,
   StoryMap,
   StoryMapChapter,
@@ -115,7 +116,7 @@ function currentVolume(volumes: VolumeInfo[], chapter: number): VolumeInfo | nul
 
 function fallbackContract(
   chapter: number,
-  card: ChapterCard | undefined,
+  card: ChapterCard | null | undefined,
   map: StoryMap,
 ): ChapterContract | null {
   if (!card) return null;
@@ -166,6 +167,53 @@ function mapCards(cards: ChapterCard[]): StoryMapChapter[] {
     locked: card.locked ?? false,
     source_decision_id: card.source_decision_id,
   }));
+}
+
+export interface ChapterWorkspaceLoadResult {
+  storyMap: StoryMap;
+  activeCard: ChapterCard | null;
+  serverDraft: ChapterDraft | null;
+  contract: ChapterContract | null;
+  alignment: AlignmentReport | null;
+  versions: ChapterPlanVersion[];
+  runs: PipelineRunRecord[];
+}
+
+export async function loadChapterWorkspaceData(
+  projectId: string,
+  chapter: number,
+  isStale: () => boolean = () => false,
+): Promise<ChapterWorkspaceLoadResult | null> {
+  const [map, serverDraft, serverContract, report, planVersions, runs] = await Promise.all([
+    api.storyMap(projectId),
+    optional(api.getChapterDraft(projectId, chapter)),
+    optional(api.getChapterContract(projectId, chapter)),
+    optional(api.getChapterAlignment(projectId, chapter)),
+    optional(api.getChapterPlanVersions(projectId, chapter)),
+    api.listPipelineRuns(projectId, CHAPTER_RUNS_LIMIT, chapter),
+  ]);
+  if (isStale()) return null;
+
+  let activeCard: ChapterCard | null = null;
+  if (serverContract == null) {
+    const chapterCards = await optional(api.listChapterCards(projectId, chapter, chapter));
+    if (isStale()) return null;
+    activeCard = chapterCards?.find((item) => item.chapter === chapter) ?? null;
+  }
+
+  const storyMap = map.chapters.length > 0 || !activeCard
+    ? map
+    : { ...map, chapters: mapCards([activeCard]) };
+
+  return {
+    storyMap,
+    activeCard,
+    serverDraft,
+    contract: serverContract ?? fallbackContract(chapter, activeCard, storyMap),
+    alignment: report,
+    versions: planVersions ?? [],
+    runs,
+  };
 }
 
 export interface WritingWorkspaceMainBodyProps {
@@ -244,7 +292,7 @@ export default function WritingWorkspacePage(): JSX.Element {
   const fullDetailInFlightRef = useRef<string | null>(null);
 
   const [storyMap, setStoryMap] = useState<StoryMap>(EMPTY_MAP);
-  const [cards, setCards] = useState<ChapterCard[]>([]);
+  const [activeCard, setActiveCard] = useState<ChapterCard | null>(null);
   const [contract, setContract] = useState<ChapterContract | null>(null);
   const [alignment, setAlignment] = useState<AlignmentReport | null>(null);
   const [versions, setVersions] = useState<ChapterPlanVersion[]>([]);
@@ -308,16 +356,21 @@ export default function WritingWorkspacePage(): JSX.Element {
     setAutosaveConflict(false);
     setPendingBackup(null);
     try {
-      const [map, chapterCards, serverDraft, serverContract, report, planVersions, runs] = await Promise.all([
-        api.storyMap(project.project_id),
-        api.listChapterCards(project.project_id, 1, 9999),
-        optional(api.getChapterDraft(project.project_id, chapter)),
-        optional(api.getChapterContract(project.project_id, chapter)),
-        optional(api.getChapterAlignment(project.project_id, chapter)),
-        optional(api.getChapterPlanVersions(project.project_id, chapter)),
-        api.listPipelineRuns(project.project_id, CHAPTER_RUNS_LIMIT, chapter),
-      ]);
-      if (loadRequestIdRef.current !== requestId) return false;
+      const data = await loadChapterWorkspaceData(
+        project.project_id,
+        chapter,
+        () => loadRequestIdRef.current !== requestId,
+      );
+      if (!data) return false;
+      const {
+        storyMap: mapWithChapters,
+        activeCard: resolvedCard,
+        serverDraft,
+        contract: resolvedContract,
+        alignment: report,
+        versions: planVersions,
+        runs,
+      } = data;
       knownRunIdsRef.current = new Set(runs.map((run) => run.run_id));
 
       const activeRun = runs.find((run) => (
@@ -367,8 +420,6 @@ export default function WritingWorkspacePage(): JSX.Element {
         setCandidatesHistorical(false);
       }
 
-      const mapWithChapters = map.chapters.length > 0 ? map : { ...map, chapters: mapCards(chapterCards) };
-      const card = chapterCards.find((item) => item.chapter === chapter);
       const serverText = recoveredDraft?.draft_text ?? '';
       const localBackup = readDraftBackup(project.project_id, chapter);
       if (localBackup && localBackup.text.trim().length > 0 && localBackup.text !== serverText) {
@@ -381,15 +432,15 @@ export default function WritingWorkspacePage(): JSX.Element {
       }
       currentDraftRef.current = recoveredDraft;
       setStoryMap(mapWithChapters);
-      setCards(chapterCards);
+      setActiveCard(resolvedCard);
       setDraft(recoveredDraft);
       revisionIdRef.current = recoveredDraft?.revision_id ?? null;
       lastSyncedTextRef.current = serverText;
       latestTextRef.current = serverText;
       setText(serverText);
-      setContract(serverContract ?? fallbackContract(chapter, card, mapWithChapters));
+      setContract(resolvedContract);
       setAlignment(report);
-      setVersions(planVersions ?? []);
+      setVersions(planVersions);
       setDirty(false);
       setAutosaveState(recoveredDraft?.revision_id ? 'saved' : 'idle');
       setLoadError(null);
@@ -999,7 +1050,7 @@ export default function WritingWorkspacePage(): JSX.Element {
     }
   }, [project.project_id, runDetail]);
 
-  const card = cards.find((item) => item.chapter === chapter);
+  const card = activeCard?.chapter === chapter ? activeCard : null;
   const title = contract?.title || card?.title || `第 ${chapter} 章`;
   const candidateReadOnlyReason = generating
     ? '新候选生成中；上一轮候选仅供对照，完成前不可采用。'
@@ -1076,8 +1127,11 @@ export default function WritingWorkspacePage(): JSX.Element {
                 options={[
                   { id: 'ch-md', label: `导出第 ${chapter} 章 (.md)`, detail: '当前章节 Markdown', params: { format: 'md', scope: 'chapter', chapter_no: chapter } },
                   { id: 'ch-txt', label: `导出第 ${chapter} 章 (.txt)`, detail: '当前章节纯文本', params: { format: 'txt', scope: 'chapter', chapter_no: chapter } },
+                  { id: 'ch-docx', label: `导出第 ${chapter} 章 (.docx)`, detail: '当前章节 Word 文档', params: { format: 'docx', scope: 'chapter', chapter_no: chapter } },
                   { id: 'book-md', label: '导出全书 + 世界观 (.md)', detail: '全部章节 + Story Bible', params: { format: 'md', scope: 'book', include_bible: true } },
                   { id: 'book-txt', label: '导出全书纯文本 (.txt)', detail: '全部章节纯文本', params: { format: 'txt', scope: 'book' } },
+                  { id: 'book-docx', label: '导出全书 + 世界观 (.docx)', detail: 'Word 文档（含分卷与附录）', params: { format: 'docx', scope: 'book', include_bible: true } },
+                  { id: 'book-epub', label: '导出全书电子书 (.epub)', detail: '电子书（含目录与世界观）', params: { format: 'epub', scope: 'book', include_bible: true } },
                   { id: 'bible-md', label: '导出世界观 (.md)', detail: '仅导出 Story Bible', params: { format: 'md', scope: 'bible' } },
                 ]}
               />
