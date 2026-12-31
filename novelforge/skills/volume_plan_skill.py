@@ -14,7 +14,6 @@
 
 from __future__ import annotations
 
-import json
 import re
 
 from ..control_plane.llm.tiers import ModelTier
@@ -26,6 +25,7 @@ from ..control_plane.skill_contract import (
     SkillTrigger,
 )
 from ..craft.hooks import hook_menu
+from ..llm_json import extract_llm_json_array_tolerant
 from ..planning.contract_fields import (
     BEAT_TYPES,
     normalize_polarity,
@@ -391,31 +391,11 @@ def _parse_plans(
 
 def _decode_plan_items(text: str) -> list | None:
     """Decode the raw array while retaining the legacy truncated-JSON rescue."""
-    raw = ""
-    m = re.search(r"```plans\s*(.*?)\s*```", text, re.DOTALL)
-    if m:
-        raw = m.group(1)
-    else:
-        m2 = re.search(r"```plans\s*(.*)", text, re.DOTALL)
-        if m2:
-            raw = m2.group(1)
-        else:
-            m3 = re.search(r"\[.*\]", text, re.DOTALL)
-            raw = m3.group(0) if m3 else ""
-    raw = raw.strip()
-    if not raw:
-        return None
-
-    parsed = None
-    for suffix in ("", "]", "}]", '"}]'):
-        try:
-            parsed = json.loads(raw + suffix)
-            break
-        except json.JSONDecodeError:
-            continue
-    if not isinstance(parsed, list):
-        return None
-    return parsed
+    return extract_llm_json_array_tolerant(
+        text,
+        fence_tags=("plans",),
+        suffixes=("", "]", "}]", '"}]'),
+    )
 
 
 _VISIBLE_PLAN_FIELDS = (

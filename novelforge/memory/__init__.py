@@ -1,4 +1,4 @@
-"""NovelForge memory 包（Recall / PipelineManager / L2 聚合 / L3 事件 / 向量召回）。"""
+"""NovelForge memory 包（Recall / L2 聚合 / L3 事件 / 向量召回）。"""
 
 from .embedding import (
     Embedder,

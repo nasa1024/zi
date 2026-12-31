@@ -12,6 +12,8 @@ import type {
   AgentStartRequest,
   ApproveRequest,
   ApproveResponse,
+  BatchApproveRequest,
+  BatchApproveResponse,
   BibleRenderResponse,
   ChapterCard,
   ChapterContract,
@@ -57,6 +59,8 @@ import type {
   ReferenceTurningPoint,
   WritingProfileVersion,
   RejectRequest,
+  RevertRequest,
+  RevertResponse,
   ReviewQueueItem,
   SearchFactsResponse,
   SettingSuggestRequest,
@@ -1371,7 +1375,33 @@ export const api = {
     );
   },
 
+  batchApprove(id: string, req: BatchApproveRequest): Promise<BatchApproveResponse> {
+    return request<BatchApproveResponse>(
+      'POST',
+      `/v1/${encodeURIComponent(id)}/reviews/batch_approve`,
+      req,
+    );
+  },
+
+  revertFact(id: string, factId: string, req: RevertRequest): Promise<RevertResponse> {
+    return request<RevertResponse>(
+      'POST',
+      `/v1/${encodeURIComponent(id)}/facts/${encodeURIComponent(factId)}/revert`,
+      req,
+    );
+  },
+
   // ── Cold-Start Manuscript Import ──────────────────────────────────────────
+
+  coldStartPreview(
+    req: Omit<ColdStartImportRequest, 'dry_run'>,
+  ): Promise<ColdStartSplitPreview> {
+    return request<ColdStartSplitPreview>(
+      'POST',
+      '/v1/cold_start/preview',
+      req,
+    );
+  },
 
   coldStartImportPreview(
     id: string,
@@ -1474,8 +1504,14 @@ export const api = {
       res.headers.get('Content-Disposition'),
       fallbackName,
     );
+    const fallbackContentTypes: Record<ExportProjectParams['format'], string> = {
+      md: 'text/markdown; charset=utf-8',
+      txt: 'text/plain; charset=utf-8',
+      docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+      epub: 'application/epub+zip',
+    };
     const contentType = res.headers.get('Content-Type')
-      ?? (params.format === 'md' ? 'text/markdown; charset=utf-8' : 'text/plain; charset=utf-8');
+      ?? fallbackContentTypes[params.format];
     return { blob, filename, contentType };
   },
 

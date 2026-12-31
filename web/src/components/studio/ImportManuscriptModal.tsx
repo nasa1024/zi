@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import type { ChangeEvent, FormEvent, JSX } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { api } from '../../api/client';
+import { api, decodeReferenceText, referenceEncodingIssue } from '../../api/client';
 import type {
   ColdStartJobInfo,
   ColdStartSplitPreview,
@@ -13,9 +13,85 @@ import AccessibleModal, {
   AccessibleModalDescription,
   AccessibleModalTitle,
 } from '../ui/AccessibleModal';
+import ProgressMeter from '../ui/ProgressMeter';
 
 export const LARGE_MANUSCRIPT_CHAR_THRESHOLD = 500_000;
 export const IMPORT_POLL_INTERVAL_MS = 1200;
+export const IMPORT_POLL_MAX_RETRIES = 5;
+export const IMPORT_POLL_MAX_BACKOFF_MS = 10_000;
+
+export interface ImportManuscriptProgressCardProps {
+  job: ColdStartJobInfo;
+  progressPercent: number;
+  pollError?: string | null;
+  pollPaused?: boolean;
+  onRetryPolling?: () => void;
+}
+
+export function ImportManuscriptProgressCard({
+  job,
+  progressPercent,
+  pollError = null,
+  pollPaused = false,
+  onRetryPolling,
+}: ImportManuscriptProgressCardProps): JSX.Element {
+  return (
+    <div className="nf-import-progress-card">
+      <div className="nf-import-progress-top">
+        <span className={`nf-import-status-badge status-${job.status}`}>
+          {job.status === 'running'
+            ? '导入与抽取进行中…'
+            : job.status === 'completed'
+              ? '导入完成'
+              : '导入出错'}
+        </span>
+        <b>{job.chapters_done} / {job.chapters_total} 章（{progressPercent}%）</b>
+      </div>
+      <ProgressMeter
+        kind="progressbar"
+        className="nf-import-progress-bar"
+        fillAs="div"
+        value={progressPercent}
+        min={0}
+        max={100}
+        ariaLabel="稿件导入进度"
+        valueText={`${job.chapters_done} / ${job.chapters_total} 章（${progressPercent}%）`}
+      />
+
+      <dl className="nf-import-stats">
+        <div><dt>抽取提案</dt><dd>{job.proposals_extracted}</dd></div>
+        <div><dt>入库候选</dt><dd>{job.candidates_created}</dd></div>
+        <div><dt>自动晋升</dt><dd>{job.auto_promoted}</dd></div>
+        <div><dt>待人工审核</dt><dd>{job.queued_review}</dd></div>
+      </dl>
+
+      {pollError && !pollPaused && (
+        <div className="nf-import-alert warning" role="status">
+          {pollError}
+        </div>
+      )}
+
+      {pollError && pollPaused && (
+        <div className="nf-import-alert error nf-import-alert-inline" role="alert">
+          <span>{pollError}</span>
+          <button
+            type="button"
+            className="nf-import-btn ghost"
+            onClick={onRetryPolling}
+          >
+            重试获取进度
+          </button>
+        </div>
+      )}
+
+      {job.error && (
+        <div className="nf-import-alert error" role="alert">
+          任务错误：{userFacingError(new Error(job.error), '导入任务执行失败，请稍后重试。')}
+        </div>
+      )}
+    </div>
+  );
+}
 
 export interface ManuscriptValidationResult {
   valid: boolean;
@@ -37,10 +113,24 @@ export function validateManuscriptText(text: string): ManuscriptValidationResult
       warning: null,
     };
   }
+  const encodingIssue = referenceEncodingIssue(text);
+  if (encodingIssue) {
+    return {
+      valid: false,
+      error: encodingIssue,
+      warning: null,
+    };
+  }
   const warning = trimmed.length > LARGE_MANUSCRIPT_CHAR_THRESHOLD
     ? `当前稿件共 ${trimmed.length.toLocaleString('zh-CN')} 字，超过 ${(LARGE_MANUSCRIPT_CHAR_THRESHOLD / 10_000).toFixed(0)} 万字阈值。上传与切章可能需要较长时间，建议确认后继续或分批导入。`
     : null;
   return { valid: true, error: null, warning };
+}
+
+export interface PollErrorContext {
+  attempt: number;
+  maxRetries: number;
+  exhausted: boolean;
 }
 
 export interface PollColdStartJobOptions {
@@ -48,13 +138,17 @@ export interface PollColdStartJobOptions {
   jobId: string;
   fetchJob: (projectId: string, jobId: string) => Promise<ColdStartJobInfo>;
   onUpdate: (job: ColdStartJobInfo) => void;
-  onError: (error: unknown) => void;
+  onError: (error: unknown, context: PollErrorContext) => void;
   intervalMs?: number;
+  maxRetries?: number;
+  maxBackoffMs?: number;
 }
 
 /**
  * Starts polling a running cold-start job and returns a cleanup function.
- * Stops automatically once status leaves 'running'.
+ * Retries transient fetch failures with bounded exponential backoff up to
+ * maxRetries consecutive attempts before pausing, and stops automatically
+ * once status leaves 'running'.
  */
 export function startColdStartJobPolling({
   projectId,
@@ -63,26 +157,41 @@ export function startColdStartJobPolling({
   onUpdate,
   onError,
   intervalMs = IMPORT_POLL_INTERVAL_MS,
+  maxRetries = IMPORT_POLL_MAX_RETRIES,
+  maxBackoffMs = IMPORT_POLL_MAX_BACKOFF_MS,
 }: PollColdStartJobOptions): () => void {
   let active = true;
   let timerId: ReturnType<typeof setTimeout> | null = null;
+  let consecutiveErrors = 0;
+
+  const scheduleNext = (delayMs: number) => {
+    if (!active) return;
+    timerId = setTimeout(() => { void tick(); }, delayMs);
+  };
 
   const tick = async () => {
     if (!active) return;
     try {
       const latest = await fetchJob(projectId, jobId);
       if (!active) return;
+      consecutiveErrors = 0;
       onUpdate(latest);
       if (latest.status === 'running') {
-        timerId = setTimeout(() => { void tick(); }, intervalMs);
+        scheduleNext(intervalMs);
       }
     } catch (err) {
       if (!active) return;
-      onError(err);
+      consecutiveErrors += 1;
+      const exhausted = consecutiveErrors >= maxRetries;
+      onError(err, { attempt: consecutiveErrors, maxRetries, exhausted });
+      if (!exhausted) {
+        const backoffMs = Math.min(intervalMs * (2 ** consecutiveErrors), maxBackoffMs);
+        scheduleNext(backoffMs);
+      }
     }
   };
 
-  timerId = setTimeout(() => { void tick(); }, intervalMs);
+  scheduleNext(intervalMs);
 
   return () => {
     active = false;
@@ -141,6 +250,9 @@ export default function ImportManuscriptModal({
 
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [pollError, setPollError] = useState<string | null>(null);
+  const [pollPaused, setPollPaused] = useState(false);
+  const [pollRetryNonce, setPollRetryNonce] = useState(0);
 
   // Sync modal state when opened or when resuming an existing job.
   useEffect(() => {
@@ -151,6 +263,8 @@ export default function ImportManuscriptModal({
       setProjectName(resumeTarget.projectName);
       setJob(resumeTarget.job);
       setError(null);
+      setPollError(null);
+      setPollPaused(false);
       setLoading(false);
     } else {
       setStep('input');
@@ -165,6 +279,8 @@ export default function ImportManuscriptModal({
       setPreview(null);
       setJob(null);
       setError(null);
+      setPollError(null);
+      setPollPaused(false);
       setLoading(false);
     }
   }, [open, resumeTarget]);
@@ -181,20 +297,38 @@ export default function ImportManuscriptModal({
       jobId: activeJobId,
       fetchJob: (pid, jid) => api.getColdStartJob(pid, jid),
       onUpdate: (latest) => {
+        setPollError(null);
+        setPollPaused(false);
+        setError(null);
         setJob(latest);
         if (latest.status === 'completed') {
           onImportCompleted?.(projectId);
         }
       },
-      onError: (err) => {
-        setError(userFacingError(err, '轮询导入进度失败，请稍后重试。'));
+      onError: (err, ctx) => {
+        const friendly = userFacingError(err, '轮询导入进度失败，请稍后重试。');
+        if (ctx.exhausted) {
+          setPollPaused(true);
+          setPollError(friendly);
+        } else {
+          setPollPaused(false);
+          setPollError(`${friendly}（正在自动重试 ${ctx.attempt}/${ctx.maxRetries}…）`);
+        }
       },
     });
-  }, [open, step, projectId, activeJobId, activeJobStatus, onImportCompleted]);
+  }, [open, step, projectId, activeJobId, activeJobStatus, pollRetryNonce, onImportCompleted]);
 
   const validation = validateManuscriptText(manuscriptText);
+  const encodingIssue = referenceEncodingIssue(manuscriptText);
   const isEnglish = contentLanguage.startsWith('en');
   const genreOptions = isEnglish ? GENRES_BY_LANGUAGE['en-US'] : GENRES_BY_LANGUAGE['zh-CN'];
+
+  const handleRetryPolling = () => {
+    setPollError(null);
+    setPollPaused(false);
+    setError(null);
+    setPollRetryNonce((n) => n + 1);
+  };
 
   const handleLanguageChange = (nextLang: ContentLanguage) => {
     setContentLanguage(nextLang);
@@ -211,14 +345,18 @@ export default function ImportManuscriptModal({
     if (!file) return;
     setError(null);
     try {
-      const content = await file.text();
+      const content = decodeReferenceText(await file.arrayBuffer());
+      const fileEncodingIssue = referenceEncodingIssue(content);
       setManuscriptText(content);
       setUploadedFileName(file.name);
       if (!bookName.trim()) {
         setBookName(deriveTitleFromFilename(file.name));
       }
+      if (fileEncodingIssue) {
+        setError(fileEncodingIssue);
+      }
     } catch {
-      setError('读取本地文件失败，请确认文件为 UTF-8 编码的 .txt 或 .md 文本。');
+      setError('读取本地文件失败，请确认文件为纯文本 .txt 或 .md 文件。');
     } finally {
       event.target.value = '';
     }
@@ -233,6 +371,28 @@ export default function ImportManuscriptModal({
       return;
     }
 
+    setLoading(true);
+    try {
+      const splitResult = await api.coldStartPreview({
+        full_text: manuscriptText,
+        auto_promote_low_risk: autoPromoteLowRisk,
+      });
+      setPreview(splitResult);
+      setStep('preview');
+    } catch (err) {
+      setError(userFacingError(err, '切章预览失败，请检查稿件格式后重试。'));
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleStartImport = async () => {
+    setError(null);
+    const check = validateManuscriptText(manuscriptText);
+    if (!check.valid) {
+      setError(check.error);
+      return;
+    }
     setLoading(true);
     try {
       let targetProjectId = projectId;
@@ -255,33 +415,17 @@ export default function ImportManuscriptModal({
         onProjectCreated?.(created);
       }
 
-      const splitResult = await api.coldStartImportPreview(targetProjectId, {
+      const startedJob = await api.coldStartImport(targetProjectId, {
         full_text: manuscriptText,
         auto_promote_low_risk: autoPromoteLowRisk,
       });
-      setPreview(splitResult);
       setProjectName(targetProjectName || bookName.trim());
-      setStep('preview');
-    } catch (err) {
-      setError(userFacingError(err, '切章预览失败，请检查稿件格式后重试。'));
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const handleStartImport = async () => {
-    if (!projectId) return;
-    setError(null);
-    setLoading(true);
-    try {
-      const startedJob = await api.coldStartImport(projectId, {
-        full_text: manuscriptText,
-        auto_promote_low_risk: autoPromoteLowRisk,
-      });
+      setPollError(null);
+      setPollPaused(false);
       setJob(startedJob);
       setStep('progress');
       if (startedJob.status === 'completed') {
-        onImportCompleted?.(projectId);
+        onImportCompleted?.(targetProjectId);
       }
     } catch (err) {
       setError(userFacingError(err, '启动导入任务失败，请稍后重试。'));
@@ -430,7 +574,7 @@ export default function ImportManuscriptModal({
             <button type="button" className="nf-import-btn ghost" onClick={onClose} disabled={loading}>
               取消
             </button>
-            <button type="submit" className="nf-import-btn primary" disabled={loading}>
+            <button type="submit" className="nf-import-btn primary" disabled={loading || Boolean(encodingIssue)}>
               {loading ? '正在解析章节…' : '下一步：预览切章 →'}
             </button>
           </footer>
@@ -503,40 +647,13 @@ export default function ImportManuscriptModal({
 
       {step === 'progress' && job && (
         <div className="nf-import-body">
-          <div className="nf-import-progress-card">
-            <div className="nf-import-progress-top">
-              <span className={`nf-import-status-badge status-${job.status}`}>
-                {job.status === 'running'
-                  ? '导入与抽取进行中…'
-                  : job.status === 'completed'
-                    ? '导入完成'
-                    : '导入出错'}
-              </span>
-              <b>{job.chapters_done} / {job.chapters_total} 章（{progressPercent}%）</b>
-            </div>
-            <div
-              className="nf-import-progress-bar"
-              role="progressbar"
-              aria-valuenow={progressPercent}
-              aria-valuemin={0}
-              aria-valuemax={100}
-            >
-              <div style={{ width: `${progressPercent}%` }} />
-            </div>
-
-            <dl className="nf-import-stats">
-              <div><dt>抽取提案</dt><dd>{job.proposals_extracted}</dd></div>
-              <div><dt>入库候选</dt><dd>{job.candidates_created}</dd></div>
-              <div><dt>自动晋升</dt><dd>{job.auto_promoted}</dd></div>
-              <div><dt>待人工审核</dt><dd>{job.queued_review}</dd></div>
-            </dl>
-
-            {job.error && (
-              <div className="nf-import-alert error" role="alert">
-                任务错误：{job.error}
-              </div>
-            )}
-          </div>
+          <ImportManuscriptProgressCard
+            job={job}
+            progressPercent={progressPercent}
+            pollError={pollError}
+            pollPaused={pollPaused}
+            onRetryPolling={handleRetryPolling}
+          />
 
           <footer className="nf-import-footer">
             <button type="button" className="nf-import-btn ghost" onClick={onClose}>

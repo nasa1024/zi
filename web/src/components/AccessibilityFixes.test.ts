@@ -1,14 +1,31 @@
-import { createElement } from 'react';
+import { createElement, createRef } from 'react';
 import type { JSX } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { MemoryRouter, Outlet, Route, Routes } from 'react-router-dom';
+import {
+  MemoryRouter,
+  Outlet,
+  Route,
+  RouterProvider,
+  Routes,
+  createMemoryRouter,
+} from 'react-router-dom';
 import { describe, expect, it, vi } from 'vitest';
-import SettingsWorkspacePage from '../pages/workspace/SettingsWorkspacePage';
+import StudioPage from '../pages/StudioPage';
+import { ReviewWorkspaceBody } from '../pages/workspace/ReviewWorkspacePage';
+import SettingsWorkspacePage, { SettingsExportStatus } from '../pages/workspace/SettingsWorkspacePage';
+import { WorldWorkspaceBody } from '../pages/workspace/WorldWorkspacePage';
+import WritingWorkspacePage, {
+  WritingWorkspaceMainRegion,
+} from '../pages/workspace/WritingWorkspacePage';
+import CandidateProofs from './editor/CandidateProofs';
+import ChapterEditor from './editor/ChapterEditor';
 import Hero from './Hero';
 import { Modes } from './Modes';
 import Nav from './Nav';
+import AlignmentReportPanel from './planning/AlignmentReportPanel';
 import AgentPanel from './studio/AgentPanel';
 import MemoryPanel from './studio/MemoryPanel';
+import ReferenceWorkbench from './studio/ReferenceWorkbench';
 import VolumesPanel, { VolumeCard } from './studio/VolumesPanel';
 import RootErrorFallback from './workspace/RootErrorFallback';
 import StorySpine from './workspace/StorySpine';
@@ -99,6 +116,43 @@ describe('Studio panel accessibility fixes (VolumesPanel, AgentPanel, MemoryPane
     expect(markup).toContain('aria-label="关键结果 1"');
     expect(markup).toContain('aria-label="删除关键结果：拿到筑基丹"');
     expect(markup).toContain('aria-label="新增关键结果"');
+  });
+
+  it('renders KrStatusChip with semantic .status-chip classes, zero inline color styles, and aria-hidden emoji', () => {
+    const markup = renderToStaticMarkup(
+      createElement(VolumeCard, {
+        projectId: 'book-1',
+        vol: {
+          id: 'vol-2',
+          volume_no: 2,
+          title: '第二卷',
+          status: 'writing',
+          objective: '宗门大比',
+          synopsis: '',
+          start_chapter: 21,
+          end_chapter: 40,
+          created_at: '2026-01-01T00:00:00Z',
+          key_results: [
+            { id: 'kr-met', text: '进入决赛', status: 'met', evidence: '第25章' },
+            { id: 'kr-partial', text: '结交盟友', status: 'partial', evidence: '第28章' },
+            { id: 'kr-missed', text: '夺得魁首', status: 'missed', evidence: '' },
+            { id: 'kr-pending', text: '秘境开启', status: 'pending', evidence: '' },
+          ],
+        },
+        onChanged: () => undefined,
+      }),
+    );
+
+    expect(markup).toContain('class="status-chip is-success"');
+    expect(markup).toContain('class="status-chip is-warning"');
+    expect(markup).toContain('class="status-chip is-danger"');
+    expect(markup).toContain('class="status-chip is-neutral"');
+    expect(markup).not.toContain('class="rs-chip"');
+    expect(markup).not.toMatch(/class="status-chip[^"]*"[^>]*style=/);
+    expect(markup).toContain('<span aria-hidden="true">✅</span>');
+    expect(markup).toContain('<span aria-hidden="true">🟡</span>');
+    expect(markup).toContain('<span aria-hidden="true">🔴</span>');
+    expect(markup).toContain('<span aria-hidden="true">⏳</span>');
   });
 
   it('adds aria-label, aria-expanded, aria-controls, and LoadingStatus in VolumesPanel', () => {
@@ -193,5 +247,191 @@ describe('Landmark preservation on error fallbacks (RootErrorFallback, Workspace
     expect(shellMarkup).toContain('<main id="main-content" tabindex="-1" class="workspace-route-state">');
     expect(shellMarkup).not.toMatch(/<main[^>]*role="alert"/);
     expect(shellMarkup).toContain('<div class="workspace-route-alert" role="alert">');
+  });
+
+  it('keeps <main id="main-content" tabindex="-1"> across loading, error, and loaded states in WritingWorkspacePage without nesting', () => {
+    const dataRouter = createMemoryRouter(
+      [
+        {
+          element: createElement(Outlet, {
+            context: {
+              project: {
+                project_id: 'book-1',
+                name: '测试书',
+                genre: 'xuanhuan',
+                db_path: '/tmp/book-1.db',
+                created_at: '2026-01-01T00:00:00Z',
+                chapter_count: 2,
+                canon_fact_count: 3,
+                archived: false,
+                content_language: 'zh-CN',
+              },
+              refetchProjects: () => undefined,
+            },
+          }),
+          children: [
+            {
+              path: '/studio/:projectId/write/:chapter',
+              element: createElement(WritingWorkspacePage),
+            },
+          ],
+        },
+      ],
+      { initialEntries: ['/studio/book-1/write/1'] },
+    );
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    let pageMarkup: string;
+    try {
+      pageMarkup = renderToStaticMarkup(createElement(RouterProvider, { router: dataRouter }));
+    } finally {
+      consoleError.mockRestore();
+    }
+    expect(pageMarkup).toContain('<main id="main-content" tabindex="-1" class="writing-center">');
+    expect(pageMarkup.match(/<main\b/g)).toHaveLength(1);
+
+    const editorElement = createElement(ChapterEditor, {
+      chapter: 1,
+      title: '开篇',
+      text: '正文内容',
+      textareaRef: createRef<HTMLTextAreaElement>(),
+      dirty: false,
+      canSave: true,
+      saving: false,
+      saveMessage: '已保存',
+      generating: false,
+      generationStages: [],
+      contentLanguage: 'zh-CN',
+      onChange: () => undefined,
+      onSave: () => undefined,
+      onGenerate: () => undefined,
+    });
+    const candidatesElement = createElement(CandidateProofs, {
+      detail: null,
+      contentLanguage: 'zh-CN',
+      selecting: null,
+      onSelect: () => undefined,
+    });
+
+    const loadingMarkup = renderInRouter(
+      createElement(WritingWorkspaceMainRegion, {
+        chapter: 1,
+        loading: true,
+        hasLoaded: false,
+        loadError: null,
+        actionError: null,
+        onRetry: () => undefined,
+        editor: editorElement,
+        candidates: candidatesElement,
+      }),
+    );
+    expect(loadingMarkup).toContain('<main id="main-content" tabindex="-1" class="writing-center">');
+    expect(loadingMarkup).toContain('class="workspace-loading" role="status" aria-live="polite" aria-atomic="true"');
+    expect(loadingMarkup.match(/<main\b/g)).toHaveLength(1);
+
+    const errorMarkup = renderInRouter(
+      createElement(WritingWorkspaceMainRegion, {
+        chapter: 1,
+        loading: false,
+        hasLoaded: false,
+        loadError: '加载失败',
+        actionError: null,
+        onRetry: () => undefined,
+        editor: editorElement,
+        candidates: candidatesElement,
+      }),
+    );
+    expect(errorMarkup).toContain('<main id="main-content" tabindex="-1" class="writing-center">');
+    expect(errorMarkup).toContain('role="alert"');
+    expect(errorMarkup.match(/<main\b/g)).toHaveLength(1);
+
+    const loadedMarkup = renderInRouter(
+      createElement(WritingWorkspaceMainRegion, {
+        chapter: 1,
+        loading: false,
+        hasLoaded: true,
+        loadError: null,
+        actionError: null,
+        onRetry: () => undefined,
+        editor: editorElement,
+        candidates: candidatesElement,
+      }),
+    );
+    expect(loadedMarkup).toContain('<main id="main-content" tabindex="-1" class="writing-center">');
+    expect(loadedMarkup).toContain('<section class="manuscript-desk">');
+    expect(loadedMarkup.match(/<main\b/g)).toHaveLength(1);
+  });
+});
+
+describe('Polite live-region status and loading announcements (SC 4.1.3)', () => {
+  it('announces status and loading regions politely across all seven previously unannounced sites', () => {
+    const settingsExportMarkup = renderToStaticMarkup(
+      createElement(SettingsExportStatus, {
+        exportError: null,
+        exportMessage: '已导出 全书.md',
+      }),
+    );
+    expect(settingsExportMarkup).toContain('role="status"');
+    expect(settingsExportMarkup).toContain('aria-live="polite"');
+    expect(settingsExportMarkup).toContain('aria-atomic="true"');
+    expect(settingsExportMarkup).toContain('已导出 全书.md');
+
+    const referenceLoadingMarkup = renderInRouter(
+      createElement(ReferenceWorkbench, {
+        projectId: 'book-1',
+        onChanged: () => undefined,
+      }),
+      '/studio/book-1/plan',
+    );
+    expect(referenceLoadingMarkup).toContain('class="nf-loading" role="status" aria-live="polite" aria-atomic="true"');
+    expect(referenceLoadingMarkup).toContain('正在读取参考书记录…');
+
+    const alignmentLoadingMarkup = renderToStaticMarkup(
+      createElement(AlignmentReportPanel, {
+        report: null,
+        loading: true,
+        onRevise: () => undefined,
+        onReplan: () => undefined,
+        onKeep: () => undefined,
+      }),
+    );
+    expect(alignmentLoadingMarkup).toContain('class="inspector-loading" role="status" aria-live="polite" aria-atomic="true"');
+    expect(alignmentLoadingMarkup).toContain('正在核对计划与实际…');
+
+    const studioLoadingMarkup = renderInRouter(createElement(StudioPage), '/studio');
+    expect(studioLoadingMarkup).toContain('class="workspace-loading" role="status" aria-live="polite" aria-atomic="true"');
+    expect(studioLoadingMarkup).toContain('正在清点书架…');
+
+    const reviewLoadingMarkup = renderInRouter(
+      createElement(ReviewWorkspaceBody, {
+        loading: true,
+        hasLoaded: false,
+        loadError: null,
+        actionError: null,
+        items: [],
+        busy: null,
+        onRetry: () => undefined,
+        onDecide: () => undefined,
+      }),
+      '/studio/book-1/review',
+    );
+    expect(reviewLoadingMarkup).toContain('class="workspace-loading" role="status" aria-live="polite" aria-atomic="true"');
+    expect(reviewLoadingMarkup).toContain('正在搬运待审校样…');
+
+    const worldLoadingMarkup = renderInRouter(
+      createElement(WorldWorkspaceBody, {
+        asOf: 1,
+        loading: true,
+        hasLoaded: false,
+        loadError: null,
+        actionError: null,
+        bible: null,
+        state: null,
+        search: null,
+        onRetry: () => undefined,
+      }),
+      '/studio/book-1/world',
+    );
+    expect(worldLoadingMarkup).toContain('class="workspace-loading" role="status" aria-live="polite" aria-atomic="true"');
+    expect(worldLoadingMarkup).toContain('正在读取该章状态…');
   });
 });

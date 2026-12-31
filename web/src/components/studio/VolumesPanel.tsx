@@ -19,22 +19,22 @@ function errMessage(err: unknown, fallback: string): string {
   return userFacingError(err, fallback);
 }
 
-const KR_STATUS_META: Record<string, { icon: string; color: string }> = {
-  met: { icon: '✅', color: '#4ade80' },
-  partial: { icon: '🟡', color: '#fbbf24' },
-  missed: { icon: '🔴', color: '#f87171' },
-  pending: { icon: '⏳', color: 'rgba(255,255,255,0.5)' },
+const KR_STATUS_META: Record<string, { icon: string; modifier: string }> = {
+  met: { icon: '✅', modifier: 'is-success' },
+  partial: { icon: '🟡', modifier: 'is-warning' },
+  missed: { icon: '🔴', modifier: 'is-danger' },
+  pending: { icon: '⏳', modifier: 'is-neutral' },
 };
 
 function KrStatusChip({ kr }: { kr: KeyResult }): JSX.Element {
   const meta = KR_STATUS_META[kr.status] ?? KR_STATUS_META.pending;
   return (
     <span
-      className="rs-chip"
-      style={{ color: meta.color }}
+      className={`status-chip ${meta.modifier}`}
       title={kr.evidence ? `证据：${kr.evidence}` : '暂无剧情证据'}
     >
-      {meta.icon} {keyResultStatusLabel(kr.status)}
+      <span aria-hidden="true">{meta.icon}</span>
+      {keyResultStatusLabel(kr.status)}
     </span>
   );
 }

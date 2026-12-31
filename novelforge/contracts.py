@@ -118,7 +118,7 @@ class FactCandidate:
 
 @dataclass
 class RunContext:
-    """运行期上下文，由 PipelineManager 构造后传入 apply_gate_routes。"""
+    """运行期上下文，传入 apply_gate_routes。"""
 
     conn: sqlite3.Connection
     policy_mode: str  # human_gate / auto_promote

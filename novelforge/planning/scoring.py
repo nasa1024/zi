@@ -10,6 +10,7 @@ from typing import Any, Literal
 from ..ids import new_id
 from .actuals import find_evidence_span, text_match_score
 from .context import PlanContext
+from .helpers import coerce_string_list, plan_context_to_dict
 from .models import (
     AlignmentFinding,
     ChapterActuals,
@@ -27,33 +28,6 @@ _ALIGNMENT_WEIGHTS = {
     "arc": 0.15,
     "reveal": 0.15,
 }
-
-
-def _context_dict(context: PlanContext | dict[str, Any] | None) -> dict[str, Any]:
-    if context is None:
-        return {}
-    if isinstance(context, PlanContext):
-        return context.to_dict()
-    return context
-
-
-def _strings(value: Any) -> list[str]:
-    if value is None:
-        return []
-    if isinstance(value, str):
-        value = [value]
-    if isinstance(value, dict):
-        value = list(value.values())
-    if not isinstance(value, (list, tuple, set)):
-        value = [value]
-    output: list[str] = []
-    for item in value:
-        if isinstance(item, dict):
-            item = item.get("text") or item.get("title") or item.get("summary") or item.get("id")
-        text = str(item or "").strip()
-        if text:
-            output.append(text)
-    return output
 
 
 def _mean(values: Iterable[float], *, default: float = 1.0) -> float:
@@ -80,7 +54,7 @@ def _target_score(draft_text: str, target: str) -> tuple[float, EvidenceSpan | N
 
 def _milestone_keywords(milestone: dict[str, Any]) -> list[str]:
     target_state = milestone.get("target_state") or {}
-    return _strings(target_state.get("keywords"))
+    return coerce_string_list(target_state.get("keywords"))
 
 
 def _forbidden_targets(context: dict[str, Any], contract: dict[str, Any]) -> list[tuple[str, str]]:
@@ -90,7 +64,7 @@ def _forbidden_targets(context: dict[str, Any], contract: dict[str, Any]) -> lis
         ("must_not_resolve", "MUST_NOT_RESOLVE"),
         ("forbidden_state_changes", "FORBIDDEN_STATE_CHANGE"),
     ):
-        targets.extend((code, item) for item in _strings(contract.get(field)))
+        targets.extend((code, item) for item in coerce_string_list(contract.get(field)))
     for milestone in context.get("forbidden_reveals") or []:
         targets.extend(("PREMATURE_PLAN_REVEAL", item) for item in _milestone_keywords(milestone))
     return list(dict.fromkeys(targets))
@@ -102,8 +76,10 @@ def _goal_targets(contract: dict[str, Any]) -> list[tuple[str, float]]:
     if goal:
         targets.append((goal, 2.0))
     for field in ("must_advance", "must_resolve", "success_criteria"):
-        targets.extend((item, 1.0) for item in _strings(contract.get(field)))
-    targets.extend((item, 0.75) for item in _strings(contract.get("must_include_entities")))
+        targets.extend((item, 1.0) for item in coerce_string_list(contract.get(field)))
+    targets.extend(
+        (item, 0.75) for item in coerce_string_list(contract.get("must_include_entities"))
+    )
     return targets
 
 
@@ -119,7 +95,7 @@ def _arc_targets(
     context: dict[str, Any],
     contract: dict[str, Any],
 ) -> list[tuple[str, str]]:
-    requested = set(_strings(contract.get("arc_targets")))
+    requested = set(coerce_string_list(contract.get("arc_targets")))
     if not requested:
         return []
     targets: list[tuple[str, str]] = []
@@ -147,7 +123,7 @@ def evaluate_candidate_against_plan(
     Hard plan blocks require exact evidence.  Completion scores may use
     conservative sentence-level term matching and retain the matching spans.
     """
-    context = _context_dict(plan_context)
+    context = plan_context_to_dict(plan_context)
     contract = chapter_contract or context.get("current_contract") or {}
 
     plan_blocks: list[dict[str, Any]] = []
@@ -220,7 +196,7 @@ def _volume_targets(context: dict[str, Any], contract: dict[str, Any]) -> list[s
     if objective:
         targets.append(objective)
 
-    requested = set(_strings(contract.get("volume_kr_targets")))
+    requested = set(coerce_string_list(contract.get("volume_kr_targets")))
     key_results = volume.get("key_results") or []
     for item in key_results:
         if isinstance(item, dict):
@@ -317,7 +293,7 @@ def score_plan_alignment(
     actuals_id: str | None = None,
 ) -> PlanAlignmentReport:
     """Score plan versus actuals using the documented 30/25/15/15/15 weights."""
-    context = _context_dict(plan_context)
+    context = plan_context_to_dict(plan_context)
     contract = context.get("current_contract") or {}
     findings: list[AlignmentFinding] = []
 

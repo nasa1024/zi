@@ -11,6 +11,7 @@ import ImportManuscriptModal from '../components/studio/ImportManuscriptModal';
 import type { ImportResumeTarget } from '../components/studio/ImportManuscriptModal';
 import ExportMenu from '../components/ui/ExportMenu';
 import SkipLink from '../components/ui/SkipLink';
+import { LoadingStatus } from '../components/ui/StatusBanner';
 import { useDocumentTitle } from '../hooks/useDocumentTitle';
 import {
   contentLanguageLabel,
@@ -532,7 +533,7 @@ export default function StudioPage(): JSX.Element {
         </header>
 
         {loading ? (
-          <div className="workspace-loading"><span className="nf-spin" /> 正在清点书架…</div>
+          <LoadingStatus className="workspace-loading">正在清点书架…</LoadingStatus>
         ) : error ? (
           <section className="studio-picker-empty shelf-load-error" role="alert">
             <span>书架暂不可用</span>
@@ -747,7 +748,7 @@ export default function StudioPage(): JSX.Element {
                               <strong>
                                 {activeJob.status === 'running'
                                   ? `正在导入：${activeJob.chapters_done}/${activeJob.chapters_total} 章`
-                                  : `导入失败：${activeJob.error || '请查看详情'}`}
+                                  : `导入失败：${activeJob.error ? userFacingError(new Error(activeJob.error), '请查看详情') : '请查看详情'}`}
                               </strong>
                               <small>已抽取 {activeJob.proposals_extracted} 条提案</small>
                             </div>

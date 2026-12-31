@@ -18,6 +18,7 @@ import sqlite3
 from collections.abc import Mapping
 from typing import Any
 
+from ..llm_json import extract_llm_json
 from ..text_metrics import chapter_window, language_matches
 from ..writing_profiles import normalize_explicit_writing_profile, resolve_writing_profile
 
@@ -279,20 +280,7 @@ def _llm_normalize(
 
 def _parse_atoms(text: str) -> list[dict]:
     """从 LLM 文本里抠出 JSON 数组。失败返回 []。"""
-    if not text:
-        return []
-    # ```json ... ``` 优先
-    fence = re.search(r"```(?:json)?\s*(\[.*?\])\s*```", text, re.S)
-    raw = fence.group(1) if fence else None
-    if raw is None:
-        i, j = text.find("["), text.rfind("]")
-        raw = text[i : j + 1] if (i != -1 and j > i) else None
-    if raw is None:
-        return []
-    try:
-        data = json.loads(raw)
-    except Exception:
-        return []
+    data = extract_llm_json(text, list)
     return [a for a in data if isinstance(a, dict)] if isinstance(data, list) else []
 
 

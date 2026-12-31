@@ -179,3 +179,69 @@ class TestColdStart:
             },
         )
         assert r.status_code == 422
+
+    def test_cold_start_preview_stateless_without_projects(self, client, tmp_data, monkeypatch):
+        """POST /v1/cold_start/preview 无需项目即可切章预览，且不创建任何项目。"""
+        import novelforge.app.deps as deps_mod
+
+        monkeypatch.setattr(deps_mod, "_DATA_ROOT", tmp_data)
+        monkeypatch.setattr(deps_mod, "_REGISTRY_FILE", tmp_data / "projects.json")
+        deps_mod._registry = None
+
+        manuscript = "第一章 初入山门\n陆天踏入青云宗。\n\n第二章 试炼\n他通过了外门考核。"
+        r = client.post("/v1/cold_start/preview", json={"full_text": manuscript})
+        assert r.status_code == 200
+        body = r.json()
+        assert body["chapters_total"] == 2
+        assert len(body["chapters"]) == 2
+        assert body["chapters"][0]["chapter_no"] == 1
+        assert "初入山门" in body["chapters"][0]["title"]
+        assert body["chapters"][0]["chars"] > 0
+        assert body["chapters"][1]["chapter_no"] == 2
+
+        # Registry must remain empty
+        projects = client.get("/v1/projects")
+        assert projects.status_code == 200
+        assert projects.json() == []
+
+    def test_cold_start_preview_with_chapters_list(self, client, tmp_data):
+        r = client.post(
+            "/v1/cold_start/preview",
+            json={
+                "chapters": [
+                    {"chapter_no": 1, "text": "第一章正文内容。"},
+                    {"chapter_no": 2, "text": "第二章正文内容。"},
+                ]
+            },
+        )
+        assert r.status_code == 200
+        body = r.json()
+        assert body["chapters_total"] == 2
+        assert body["chapters"][0]["title"] == "第 1 章"
+        assert body["chapters"][1]["title"] == "第 2 章"
+
+    @pytest.mark.parametrize(
+        "payload",
+        [
+            {"full_text": ""},
+            {"full_text": "   \n\t  "},
+            {},
+        ],
+    )
+    def test_cold_start_preview_empty_text_returns_422(self, client, tmp_data, payload):
+        r = client.post("/v1/cold_start/preview", json=payload)
+        assert r.status_code == 422
+
+    def test_cold_start_import_dry_run_preserved(self, client, project):
+        """保留 POST /v1/{project_id}/cold_start/import dry_run=True 行为。"""
+        r = client.post(
+            f"/v1/{project}/cold_start/import",
+            json={
+                "full_text": "第一章 开端\n正文一。\n第二章 发展\n正文二。",
+                "dry_run": True,
+            },
+        )
+        assert r.status_code == 202
+        body = r.json()
+        assert body["chapters_total"] == 2
+        assert len(body["chapters"]) == 2

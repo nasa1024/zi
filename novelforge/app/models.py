@@ -6,19 +6,6 @@ from typing import Literal
 
 from pydantic import BaseModel, Field, field_validator, model_validator
 
-# ── 通用 ──────────────────────────────────────────────────────────────────────
-
-
-class ErrorBody(BaseModel):
-    code: str
-    message: str
-    details: dict = Field(default_factory=dict)
-
-
-class ErrorResponse(BaseModel):
-    error: ErrorBody
-
-
 # ── Projects ──────────────────────────────────────────────────────────────────
 
 # Compatibility whitelist used by PlotSetting validation.  The user-facing

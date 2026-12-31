@@ -4,6 +4,7 @@ import { api } from '../../api/client';
 import type { PassageAction, SSEStageEvent } from '../../api/types';
 import { countContentUnits } from '../../utils/contentCount';
 import { agentStageLabel, contentLanguageLabel, userFacingError } from '../../utils/uiText';
+import ProgressMeter from '../ui/ProgressMeter';
 import {
   computeInlineDiff,
   extractSelectionContext,
@@ -495,7 +496,7 @@ export default function ChapterEditor({
   const backupCount = pendingBackup ? countContentUnits(pendingBackup.text, contentLanguage) : null;
 
   return (
-    <main id="main-content" tabIndex={-1} className="manuscript-desk">
+    <section className="manuscript-desk">
       <header className="manuscript-head">
         <div className="manuscript-number" aria-hidden="true">{String(chapter).padStart(2, '0')}</div>
         <div className="manuscript-title">
@@ -591,16 +592,16 @@ export default function ChapterEditor({
               )}
             </div>
           </div>
-          <div
+          <ProgressMeter
+            kind="progressbar"
             className="writing-generation-progress"
-            role="progressbar"
-            aria-valuemin={0}
-            aria-valuemax={100}
-            aria-valuenow={Math.round(progress)}
-            aria-valuetext={`${Math.round(progress)}%，${activeStageLabel}`}
-          >
-            <span style={{ width: `${progress}%` }} />
-          </div>
+            fillAs="span"
+            value={Math.round(progress)}
+            min={0}
+            max={100}
+            ariaLabel="章节生成进度"
+            valueText={`${Math.round(progress)}%，${activeStageLabel}`}
+          />
           <ol className="writing-generation-stages">
             {stageRows.map((stage, index) => {
               const normalizedStatus = stage.status.trim().toLowerCase();
@@ -906,6 +907,6 @@ export default function ChapterEditor({
           <span>{count.value.toLocaleString(numberLocale)} {count.unit === 'words' ? '词' : '字'}</span>
         </div>
       </div>
-    </main>
+    </section>
   );
 }
