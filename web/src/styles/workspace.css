@@ -541,6 +541,20 @@
   background: var(--cream-2);
   animation: desk-open 0.45s cubic-bezier(.2,.75,.2,1) both;
 }
+.writing-workspace.is-focus-mode {
+  grid-template-columns: minmax(0, 1fr);
+}
+.workspace-shell.is-focus-mode > .writing-workspace.is-focus-mode {
+  height: calc(100vh - var(--desk-topbar) - var(--desk-bottom-nav, 0px));
+}
+.writing-workspace.is-focus-mode .story-spine,
+.writing-workspace.is-focus-mode .chapter-inspector {
+  display: none;
+}
+.writing-workspace.is-focus-mode .writing-center {
+  width: 100%;
+  padding-inline: clamp(20px, 5vw, 64px);
+}
 @keyframes desk-open { from { opacity: 0; transform: translateY(12px); } }
 
 .story-spine {

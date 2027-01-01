@@ -67,6 +67,9 @@ interface ChapterEditorProps {
   onRevisePassageStream?: typeof api.revisePassageStream;
   /** Optional profile target. Keep the stat visible without inventing a target when absent. */
   targetWords?: number | null;
+  /** Distraction-free focus mode state and toggle callback. */
+  focusMode?: boolean;
+  onToggleFocusMode?: () => void;
   /** Optional hand-off to the next chapter after a draft is accepted. */
   onContinue?: () => void;
   canContinue?: boolean;
@@ -187,6 +190,8 @@ export default function ChapterEditor({
   onPassageOpenChange,
   onRevisePassageStream,
   targetWords,
+  focusMode = false,
+  onToggleFocusMode,
   onContinue,
   canContinue = true,
   canEdit = true,
@@ -541,6 +546,14 @@ export default function ChapterEditor({
       : '候选切换中，稿纸暂时只读';
 
   const backupCount = pendingBackup ? countContentUnits(pendingBackup.text, contentLanguage) : null;
+  const resolvedTargetWords = typeof targetWords === 'number' && Number.isFinite(targetWords) && targetWords > 0
+    ? Math.round(targetWords)
+    : null;
+  const wordGoalPercent = resolvedTargetWords != null
+    ? Math.round(clampPercent((count.value / resolvedTargetWords) * 100))
+    : null;
+  const wordGoalReached = resolvedTargetWords != null && count.value >= resolvedTargetWords;
+  const countUnitSuffix = count.unit === 'words' ? '词' : '字';
 
   return (
     <section className="manuscript-desk">
@@ -602,14 +615,45 @@ export default function ChapterEditor({
       <div className="manuscript-meta writing-redesign-meta">
         <div className="writing-stat">
           <span>目标{countLabel}</span>
-          <strong>{targetWords == null ? '—' : targetWords.toLocaleString(numberLocale)}</strong>
+          <strong>{resolvedTargetWords == null ? '—' : resolvedTargetWords.toLocaleString(numberLocale)}</strong>
         </div>
         <div className="writing-stat">
           <span>已写{countLabel}</span>
           <strong>{count.value.toLocaleString(numberLocale)}</strong>
         </div>
+        {resolvedTargetWords != null && wordGoalPercent != null && (
+          <div className={`writing-word-goal${wordGoalReached ? ' is-reached' : ''}`}>
+            <div className="writing-word-goal-head">
+              <span>目标进度</span>
+              <strong>{wordGoalPercent}%</strong>
+            </div>
+            <ProgressMeter
+              kind="progressbar"
+              className="writing-word-goal-meter"
+              fillAs="span"
+              value={Math.min(count.value, resolvedTargetWords)}
+              min={0}
+              max={resolvedTargetWords}
+              ariaLabel={`本章${countLabel}进度`}
+              valueText={`${count.value.toLocaleString(numberLocale)} / ${resolvedTargetWords.toLocaleString(numberLocale)} ${countUnitSuffix}（${wordGoalPercent}%）`}
+            />
+          </div>
+        )}
         <span className="writing-save-message" role="status" aria-live="polite">{saveMessage}</span>
-        <span className="writing-shortcut">⌘ 或 Ctrl + S 保存</span>
+        <div className="writing-meta-right">
+          {onToggleFocusMode && (
+            <button
+              type="button"
+              className={`writing-focus-toggle${focusMode ? ' is-active' : ''}`}
+              aria-pressed={focusMode}
+              onClick={onToggleFocusMode}
+              title={focusMode ? '退出专注模式（⌘/Ctrl + Shift + \\）' : '进入专注模式（⌘/Ctrl + Shift + \\）'}
+            >
+              {focusMode ? '退出专注' : '专注模式'}
+            </button>
+          )}
+          <span className="writing-shortcut">⌘/Ctrl + S 保存 · ⌘/Ctrl + Shift + \ 专注</span>
+        </div>
       </div>
 
       <div className="writing-context-strip" aria-label="本章写作上下文">

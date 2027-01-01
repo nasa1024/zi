@@ -29,6 +29,107 @@ describe('ChapterEditor', () => {
     }));
 
     expect(markup).toContain('<span>目标字数</span><strong>—</strong>');
+    expect(markup).not.toContain('writing-word-goal-meter');
+  });
+
+  it('renders formatted targetWords, live ProgressMeter attributes, and clamps progress at 100%', () => {
+    const inProgressMarkup = renderToStaticMarkup(createElement(ChapterEditor, {
+      chapter: 4,
+      title: '月台尽头',
+      text: '一二三四五六七八九十',
+      textareaRef: createRef<HTMLTextAreaElement>(),
+      dirty: false,
+      canSave: true,
+      saving: false,
+      saveMessage: '正文已与服务端同步',
+      generating: false,
+      generationStages: [],
+      contentLanguage: 'zh-CN',
+      targetWords: 3000,
+      onChange: () => undefined,
+      onSave: () => undefined,
+      onGenerate: () => undefined,
+    }));
+
+    expect(inProgressMarkup).toContain('<span>目标字数</span><strong>3,000</strong>');
+    expect(inProgressMarkup).toContain('role="progressbar"');
+    expect(inProgressMarkup).toContain('aria-valuenow="10"');
+    expect(inProgressMarkup).toContain('aria-valuemin="0"');
+    expect(inProgressMarkup).toContain('aria-valuemax="3000"');
+    expect(inProgressMarkup).toContain('aria-label="本章字数进度"');
+    expect(inProgressMarkup).toContain('aria-valuetext="10 / 3,000 字（0%）"');
+
+    const overTargetMarkup = renderToStaticMarkup(createElement(ChapterEditor, {
+      chapter: 4,
+      title: '月台尽头',
+      text: '一二三四五六七八九十十一十二',
+      textareaRef: createRef<HTMLTextAreaElement>(),
+      dirty: false,
+      canSave: true,
+      saving: false,
+      saveMessage: '正文已与服务端同步',
+      generating: false,
+      generationStages: [],
+      contentLanguage: 'zh-CN',
+      targetWords: 10,
+      onChange: () => undefined,
+      onSave: () => undefined,
+      onGenerate: () => undefined,
+    }));
+
+    expect(overTargetMarkup).toContain('writing-word-goal is-reached');
+    expect(overTargetMarkup).toContain('aria-valuenow="10"');
+    expect(overTargetMarkup).toContain('aria-valuemax="10"');
+    expect(overTargetMarkup).toContain('width:100%');
+    expect(overTargetMarkup).toContain('100%');
+  });
+
+  it('renders focus mode toggle button with aria-pressed and updated shortcut hint', () => {
+    const inactiveMarkup = renderToStaticMarkup(createElement(ChapterEditor, {
+      chapter: 4,
+      title: '月台尽头',
+      text: '已有正文',
+      textareaRef: createRef<HTMLTextAreaElement>(),
+      dirty: false,
+      canSave: true,
+      saving: false,
+      saveMessage: '正文已与服务端同步',
+      generating: false,
+      generationStages: [],
+      contentLanguage: 'zh-CN',
+      focusMode: false,
+      onToggleFocusMode: () => undefined,
+      onChange: () => undefined,
+      onSave: () => undefined,
+      onGenerate: () => undefined,
+    }));
+
+    expect(inactiveMarkup).toContain('aria-pressed="false"');
+    expect(inactiveMarkup).toContain('>专注模式</button>');
+    expect(inactiveMarkup).toContain('⌘/Ctrl + Shift + \\ 专注');
+
+    const activeMarkup = renderToStaticMarkup(createElement(ChapterEditor, {
+      chapter: 4,
+      title: '月台尽头',
+      text: '已有正文',
+      textareaRef: createRef<HTMLTextAreaElement>(),
+      dirty: false,
+      canSave: true,
+      saving: false,
+      saveMessage: '正文已与服务端同步',
+      generating: false,
+      generationStages: [],
+      contentLanguage: 'zh-CN',
+      focusMode: true,
+      onToggleFocusMode: () => undefined,
+      onChange: () => undefined,
+      onSave: () => undefined,
+      onGenerate: () => undefined,
+    }));
+
+    expect(activeMarkup).toContain('aria-pressed="true"');
+    expect(activeMarkup).toContain('writing-focus-toggle is-active');
+    expect(activeMarkup).toContain('>退出专注</button>');
   });
 
   it('renders an unlocked blank chapter with editable placeholder and no AI lock copy', () => {

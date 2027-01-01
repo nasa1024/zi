@@ -18,6 +18,7 @@ import type {
   ChapterPlanVersion,
   PipelineRunDetail,
   PipelineRunRecord,
+  ProjectWritingProfileResponse,
   SSEStageEvent,
   StoryMap,
   StoryMapChapter,
@@ -59,6 +60,37 @@ const AUTOSAVE_DEBOUNCE_MS = 2000;
 const CHAPTER_RUNS_LIMIT = 10;
 const DRAFT_REVISIONS_PAGE_SIZE = 20;
 const CANDIDATE_EXCERPT_CHARS = 220;
+
+function parseChapterWordRange(raw: unknown): [number, number] | null {
+  if (!Array.isArray(raw) || raw.length < 2) return null;
+  const min = Number(raw[0]);
+  const max = Number(raw[1]);
+  if (!Number.isFinite(min) || !Number.isFinite(max) || min <= 0 || max < min) {
+    return null;
+  }
+  return [min, max];
+}
+
+export function resolveTargetWords(
+  profile: ProjectWritingProfileResponse | null | undefined,
+): number | null {
+  if (!profile) return null;
+  const overrideRange = parseChapterWordRange(profile.writing_profile_overrides?.chapter_word_range);
+  const catalogRange = parseChapterWordRange(profile.profile?.quality_rules?.chapter_word_range);
+  const range = overrideRange ?? catalogRange;
+  if (!range) return null;
+  const midpoint = Math.floor((range[0] + range[1]) / 2);
+  return midpoint > 0 ? midpoint : null;
+}
+
+export function isFocusModeShortcut(
+  event: Pick<KeyboardEvent, 'ctrlKey' | 'metaKey' | 'shiftKey' | 'altKey' | 'key' | 'code'>,
+): boolean {
+  if (!(event.metaKey || event.ctrlKey) || !event.shiftKey || event.altKey) {
+    return false;
+  }
+  return event.code === 'Backslash' || event.key === '\\' || event.key === '|';
+}
 
 function isRunDetailHistorical(
   currentDraft: ChapterDraft | null,
@@ -286,7 +318,7 @@ export function WritingWorkspaceMainRegion(props: WritingWorkspaceMainBodyProps)
 }
 
 export default function WritingWorkspacePage(): JSX.Element {
-  const { project } = useWorkspaceOutlet();
+  const { project, focusMode, toggleFocusMode } = useWorkspaceOutlet();
   const { chapter: chapterParam = '1' } = useParams();
   const navigate = useNavigate();
   const location = useLocation();
@@ -337,6 +369,7 @@ export default function WritingWorkspacePage(): JSX.Element {
   const [inspectorTab, setInspectorTab] = useState<'contract' | 'alignment'>('contract');
   const [replanOpen, setReplanOpen] = useState(false);
   const [passageOpen, setPassageOpen] = useState(false);
+  const [targetWords, setTargetWords] = useState<number | null>(null);
   const stayButtonRef = useRef<HTMLButtonElement | null>(null);
   const autosaveTimerRef = useRef<number | null>(null);
   const lastSyncedTextRef = useRef('');
@@ -510,6 +543,37 @@ export default function WritingWorkspacePage(): JSX.Element {
     setSaveMessage(INITIAL_WRITING_SAVE_MESSAGE);
     void load();
   }, [load]);
+
+  useEffect(() => {
+    let cancelled = false;
+    setTargetWords(null);
+    void api.getWritingProfile(project.project_id)
+      .then((profile) => {
+        if (!cancelled) {
+          setTargetWords(resolveTargetWords(profile));
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setTargetWords(null);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [project.project_id]);
+
+  useEffect(() => {
+    const handleKeyDown = (event: KeyboardEvent): void => {
+      if (!isFocusModeShortcut(event)) return;
+      event.preventDefault();
+      toggleFocusMode();
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => {
+      window.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [toggleFocusMode]);
 
   useEffect(() => {
     if (
@@ -1272,7 +1336,7 @@ export default function WritingWorkspacePage(): JSX.Element {
   );
 
   return (
-    <div className="writing-workspace">
+    <div className={`writing-workspace${focusMode ? ' is-focus-mode' : ''}`}>
       <StorySpine
         projectId={project.project_id}
         chapters={storyMap.chapters}
@@ -1314,6 +1378,9 @@ export default function WritingWorkspacePage(): JSX.Element {
             onCancelGeneration={cancelGeneration}
             passageOpen={passageOpen}
             onPassageOpenChange={setPassageOpen}
+            targetWords={targetWords}
+            focusMode={focusMode}
+            onToggleFocusMode={toggleFocusMode}
             canContinue={canContinue}
             canEdit={canEdit}
             onContinue={() => navigate(`/studio/${encodeURIComponent(project.project_id)}/write/${chapter + 1}${workspaceSearch}`)}

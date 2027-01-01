@@ -1,7 +1,21 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ApiError, api } from '../../api/client';
-import type { ChapterCard, ChapterContract, StoryMap } from '../../api/types';
-import { loadChapterWorkspaceData } from './WritingWorkspacePage';
+import type {
+  ChapterCard,
+  ChapterContract,
+  ProjectWritingProfileResponse,
+  StoryMap,
+} from '../../api/types';
+import {
+  FOCUS_MODE_STORAGE_KEY,
+  readFocusModePreference,
+  writeFocusModePreference,
+} from '../../components/workspace/WorkspaceShell';
+import {
+  isFocusModeShortcut,
+  loadChapterWorkspaceData,
+  resolveTargetWords,
+} from './WritingWorkspacePage';
 
 const STORY_MAP: StoryMap = {
   plan: {
@@ -279,5 +293,88 @@ describe('loadChapterWorkspaceData', () => {
     const degraded = await loadChapterWorkspaceData('proj-1', 4);
     expect(degraded?.draftRevisions).toEqual([]);
     expect(degraded?.draftRevisionsTotal).toBe(0);
+  });
+});
+
+function makeWritingProfile(
+  overrides: Record<string, unknown>,
+  catalogRange?: number[],
+): ProjectWritingProfileResponse {
+  return {
+    project_id: 'proj-1',
+    content_language: 'zh-CN',
+    target_market: 'cn_web',
+    publication_format: 'web_serial',
+    story_tags: [],
+    content_warnings: [],
+    writing_profile_id: 'cn_web_novel_v1',
+    writing_profile_version: 1,
+    writing_profile_overrides: overrides,
+    profile: {
+      id: 'cn_web_novel_v1',
+      version: '1.0.0',
+      name: '中文网文',
+      language: 'zh-CN',
+      market: 'cn_web',
+      format: 'web_serial',
+      prompt_rules: {},
+      quality_rules: catalogRange ? { chapter_word_range: catalogRange } : {},
+    },
+    history: [],
+  };
+}
+
+describe('resolveTargetWords', () => {
+  it('computes midpoint from profile quality_rules.chapter_word_range', () => {
+    expect(resolveTargetWords(makeWritingProfile({}, [1000, 5000]))).toBe(3000);
+    expect(resolveTargetWords(makeWritingProfile({}, [1500, 2500]))).toBe(2000);
+    expect(resolveTargetWords(makeWritingProfile({}, [2000, 3500]))).toBe(2750);
+  });
+
+  it('prefers writing_profile_overrides.chapter_word_range over catalog defaults', () => {
+    expect(resolveTargetWords(makeWritingProfile({ chapter_word_range: [2400, 3600] }, [1000, 5000]))).toBe(3000);
+    expect(resolveTargetWords(makeWritingProfile({ chapter_word_range: [1800, 2200] }, [1000, 5000]))).toBe(2000);
+  });
+
+  it('falls back to catalog range when override is invalid and returns null when both are invalid or missing', () => {
+    expect(resolveTargetWords(makeWritingProfile({ chapter_word_range: [0, 0] }, [1500, 2500]))).toBe(2000);
+    expect(resolveTargetWords(makeWritingProfile({ chapter_word_range: [3000, 1000] }, [1500, 2500]))).toBe(2000);
+    expect(resolveTargetWords(makeWritingProfile({ chapter_word_range: ['bad', 2000] }, []))).toBeNull();
+    expect(resolveTargetWords(makeWritingProfile({}, [-100, 500]))).toBeNull();
+    expect(resolveTargetWords(null)).toBeNull();
+  });
+});
+
+describe('focus mode shortcut and localStorage fallback', () => {
+  it('matches Cmd/Ctrl + Shift + \\ without Alt', () => {
+    expect(isFocusModeShortcut({ ctrlKey: true, metaKey: false, shiftKey: true, altKey: false, key: '|', code: 'Backslash' })).toBe(true);
+    expect(isFocusModeShortcut({ ctrlKey: false, metaKey: true, shiftKey: true, altKey: false, key: '\\', code: 'Backslash' })).toBe(true);
+    expect(isFocusModeShortcut({ ctrlKey: true, metaKey: false, shiftKey: false, altKey: false, key: '\\', code: 'Backslash' })).toBe(false);
+    expect(isFocusModeShortcut({ ctrlKey: true, metaKey: false, shiftKey: true, altKey: true, key: '|', code: 'Backslash' })).toBe(false);
+    expect(isFocusModeShortcut({ ctrlKey: false, metaKey: false, shiftKey: true, altKey: false, key: '|', code: 'Backslash' })).toBe(false);
+  });
+
+  it('reads and writes focus mode preference safely and falls back when storage throws', () => {
+    const store = new Map<string, string>();
+    const memoryStorage = {
+      getItem: (key: string) => store.get(key) ?? null,
+      setItem: (key: string, value: string) => { store.set(key, value); },
+    };
+
+    expect(readFocusModePreference(memoryStorage)).toBe(false);
+    expect(writeFocusModePreference(true, memoryStorage)).toBe(true);
+    expect(store.get(FOCUS_MODE_STORAGE_KEY)).toBe('true');
+    expect(readFocusModePreference(memoryStorage)).toBe(true);
+    expect(writeFocusModePreference(false, memoryStorage)).toBe(true);
+    expect(readFocusModePreference(memoryStorage)).toBe(false);
+
+    const throwingStorage = {
+      getItem: () => { throw new Error('SecurityError'); },
+      setItem: () => { throw new Error('QuotaExceededError'); },
+    };
+    expect(readFocusModePreference(throwingStorage)).toBe(false);
+    expect(writeFocusModePreference(true, throwingStorage)).toBe(false);
+    expect(readFocusModePreference(null)).toBe(false);
+    expect(writeFocusModePreference(true, null)).toBe(false);
   });
 });
