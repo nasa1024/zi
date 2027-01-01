@@ -14,16 +14,16 @@ from __future__ import annotations
 
 import re
 import sqlite3
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 from urllib.parse import quote
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, HTTPException, Query
 from fastapi.responses import Response
 
 from ...db.connection import project_content_language
 from ...db.l0 import resolve_draft_path
 from ...memory.bible_render import render_bible
-from ..deps import ProjectRegistry, get_registry
+from ..deps import RegistryDep
 from .export_docx import build_docx
 from .export_epub import build_epub
 
@@ -276,11 +276,11 @@ def _load_latest_chapters(
 @router.get("/{project_id}/export")
 def export_project(
     project_id: str,
-    format: Literal["md", "txt", "docx", "epub"] = Query(default="md"),
-    scope: Literal["book", "chapter", "bible"] = Query(default="book"),
-    chapter_no: int | None = Query(default=None, ge=1),
-    include_bible: bool = Query(default=False),
-    registry: ProjectRegistry = Depends(get_registry),
+    registry: RegistryDep,
+    format: Annotated[Literal["md", "txt", "docx", "epub"], Query()] = "md",
+    scope: Annotated[Literal["book", "chapter", "bible"], Query()] = "book",
+    chapter_no: Annotated[int | None, Query(ge=1)] = None,
+    include_bible: Annotated[bool, Query()] = False,
 ):
     """导出全书、单章或 Story Bible 为 Markdown、纯文本、DOCX 或 EPUB 附件。"""
     meta = registry.get(project_id)

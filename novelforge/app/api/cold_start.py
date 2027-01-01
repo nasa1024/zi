@@ -10,10 +10,10 @@ from __future__ import annotations
 import hashlib
 import json
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, HTTPException
 
 from ...control_plane.llm.runtime import resolve_provider_env
-from ..deps import ProjectRegistry, get_registry
+from ..deps import RegistryDep
 from ..models import (
     ColdStartImportRequest,
     ColdStartJobInfo,
@@ -68,7 +68,7 @@ def cold_start_preview(req: ColdStartImportRequest):
 def cold_start_import(
     project_id: str,
     req: ColdStartImportRequest,
-    registry: ProjectRegistry = Depends(get_registry),
+    registry: RegistryDep,
 ):
     """整本存量正文导入：自动切章 → 并发反向抽取 → 去噪聚类 → 分层晋升。
 
@@ -101,7 +101,7 @@ def cold_start_import(
 @router.get("/{project_id}/cold_start/jobs", response_model=list[ColdStartJobInfo])
 def cold_start_jobs(
     project_id: str,
-    registry: ProjectRegistry = Depends(get_registry),
+    registry: RegistryDep,
 ):
     from ...coldstart import get_cold_start_manager
 
@@ -115,7 +115,7 @@ def cold_start_jobs(
 def cold_start_job_status(
     project_id: str,
     job_id: str,
-    registry: ProjectRegistry = Depends(get_registry),
+    registry: RegistryDep,
 ):
     from ...coldstart import get_cold_start_manager
 
@@ -130,7 +130,7 @@ def cold_start_job_status(
 def cold_start(
     project_id: str,
     req: ColdStartRequest,
-    registry: ProjectRegistry = Depends(get_registry),
+    registry: RegistryDep,
 ):
     """从已有正文中反向抽取世界状态 facts → staging（永不自动 canon）。"""
     if registry.get(project_id) is None:
