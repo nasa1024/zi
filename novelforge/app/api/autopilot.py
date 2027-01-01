@@ -5,11 +5,11 @@ from __future__ import annotations
 import json
 from dataclasses import dataclass
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, HTTPException
 
 from ...control_plane.llm.runtime import resolve_provider_env
 from ..autopilot_manager import AutopilotSession, get_autopilot_manager
-from ..deps import ProjectRegistry, get_registry
+from ..deps import RegistryDep
 from ..models import (
     AutopilotDegradeRequest,
     AutopilotSessionInfo,
@@ -81,7 +81,7 @@ class _StartReq:
 def autopilot_start(
     project_id: str,
     req: AutopilotStartRequest,
-    registry: ProjectRegistry = Depends(get_registry),
+    registry: RegistryDep,
 ):
     if registry.get(project_id) is None:
         raise HTTPException(404, f"项目不存在: {project_id}")
@@ -119,7 +119,7 @@ def autopilot_start(
 @router.get("/{project_id}/autopilot/status", response_model=list[AutopilotSessionInfo])
 def autopilot_status(
     project_id: str,
-    registry: ProjectRegistry = Depends(get_registry),
+    registry: RegistryDep,
 ):
     if registry.get(project_id) is None:
         raise HTTPException(404, f"项目不存在: {project_id}")
@@ -138,7 +138,7 @@ def autopilot_status(
 def autopilot_get_session(
     project_id: str,
     session_id: str,
-    registry: ProjectRegistry = Depends(get_registry),
+    registry: RegistryDep,
 ):
     mgr = get_autopilot_manager()
     s = mgr.get(session_id)
@@ -166,7 +166,7 @@ def autopilot_get_session(
 async def autopilot_events(
     project_id: str,
     session_id: str,
-    registry: ProjectRegistry = Depends(get_registry),
+    registry: RegistryDep,
 ):
     """挂机会话进度 SSE：先发当前快照，随后实时推送章内 stage / 每章完成 / 终态。
 
@@ -276,7 +276,7 @@ _PING = object()  # 队列超时哨兵（与事件/None 区分）
 def autopilot_resume(
     project_id: str,
     session_id: str,
-    registry: ProjectRegistry = Depends(get_registry),
+    registry: RegistryDep,
 ):
     """从断点恢复被中断的会话：以「已完成最大章 +1」与 current_chapter 的较大者为新起点，
     沿用原启动参数开新会话（resumed_from 链回旧会话）。已完成的章不会重写。"""
@@ -336,7 +336,7 @@ def autopilot_degrade(
     project_id: str,
     session_id: str,
     req: AutopilotDegradeRequest,
-    registry: ProjectRegistry = Depends(get_registry),
+    registry: RegistryDep,
 ):
     mgr = get_autopilot_manager()
     s = mgr.get(session_id)
@@ -357,7 +357,7 @@ def autopilot_degrade(
 def autopilot_cancel(
     project_id: str,
     session_id: str,
-    registry: ProjectRegistry = Depends(get_registry),
+    registry: RegistryDep,
 ):
     """协作式取消正在运行的 autopilot 会话（E7）。"""
     mgr = get_autopilot_manager()
@@ -376,7 +376,7 @@ def autopilot_cancel(
 @router.post("/{project_id}/autopilot/cleanup")
 def autopilot_cleanup(
     project_id: str,
-    registry: ProjectRegistry = Depends(get_registry),
+    registry: RegistryDep,
 ):
     """清理超过 TTL 的僵尸会话（E8）。返回已清理的 session_id 列表。"""
     if registry.get(project_id) is None:
@@ -393,7 +393,7 @@ def autopilot_cleanup(
 def seed_bible(
     project_id: str,
     req: SeedRequest,
-    registry: ProjectRegistry = Depends(get_registry),
+    registry: RegistryDep,
 ):
     """Bible seed：批量录入世界观 facts 进 staging，可选自动批准低风险条目。
 

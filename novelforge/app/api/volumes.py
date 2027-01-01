@@ -20,11 +20,11 @@ import sqlite3
 import uuid
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException, Response
+from fastapi import APIRouter, HTTPException, Response
 
 from ...llm_json import extract_llm_json
 from ...planning.helpers import load_json_or_fallback
-from ..deps import ProjectRegistry, get_registry
+from ..deps import RegistryDep
 from ..models import (
     BranchCreateRequest,
     BranchResponse,
@@ -112,7 +112,7 @@ def _branch_row_to_resp(row) -> BranchResponse:
 def create_volume(
     project_id: str,
     req: VolumeCreateRequest,
-    registry: ProjectRegistry = Depends(get_registry),
+    registry: RegistryDep,
 ) -> VolumeResponse:
     conn = registry.open_conn(project_id)
     try:
@@ -155,7 +155,7 @@ def create_volume(
 @router.get("/{project_id}/volumes")
 def list_volumes(
     project_id: str,
-    registry: ProjectRegistry = Depends(get_registry),
+    registry: RegistryDep,
 ) -> list[VolumeResponse]:
     conn = registry.open_conn(project_id)
     try:
@@ -216,7 +216,7 @@ def _parse_wizard_json(text: str):
 def volume_wizard(
     project_id: str,
     req: VolumeWizardRequest,
-    registry: ProjectRegistry = Depends(get_registry),
+    registry: RegistryDep,
 ) -> VolumeWizardResponse:
     """设定→卷大纲端到端向导：锁定的情节设定 → 建卷（大纲+OKR）→ 预填前几章细纲。"""
     import json as _json
@@ -363,7 +363,7 @@ def volume_wizard(
 def get_volume(
     project_id: str,
     volume_no: int,
-    registry: ProjectRegistry = Depends(get_registry),
+    registry: RegistryDep,
 ) -> VolumeResponse:
     conn = registry.open_conn(project_id)
     try:
@@ -380,7 +380,7 @@ def update_volume(
     project_id: str,
     volume_no: int,
     req: VolumeUpdateRequest,
-    registry: ProjectRegistry = Depends(get_registry),
+    registry: RegistryDep,
 ) -> VolumeResponse:
     conn = registry.open_conn(project_id)
     try:
@@ -430,7 +430,7 @@ def update_volume(
 def settle_volume_kr_endpoint(
     project_id: str,
     volume_no: int,
-    registry: ProjectRegistry = Depends(get_registry),
+    registry: RegistryDep,
 ):
     """P2#13：手动触发本卷 KR 结算（对照卷情节判每条 KR 兑现度并写回）。"""
     from ...craft.volume_kr import settle_volume_kr
@@ -453,7 +453,7 @@ def settle_volume_kr_endpoint(
 def delete_volume(
     project_id: str,
     volume_no: int,
-    registry: ProjectRegistry = Depends(get_registry),
+    registry: RegistryDep,
 ):
     conn = registry.open_conn(project_id)
     try:
@@ -540,7 +540,7 @@ def plan_volume(
     project_id: str,
     volume_no: int,
     req: VolumePlanRequest,
-    registry: ProjectRegistry = Depends(get_registry),
+    registry: RegistryDep,
 ):
     """兼容卷规划入口；生成与落库均转交统一 PlanningService。"""
     from ...control_plane.llm.runtime import build_project_config, max_planning_horizon
@@ -645,9 +645,9 @@ def plan_volume(
 @router.get("/{project_id}/chapter-cards")
 def list_chapter_cards(
     project_id: str,
+    registry: RegistryDep,
     from_chapter: int = 1,
     to_chapter: int = 9999,
-    registry: ProjectRegistry = Depends(get_registry),
 ) -> list[ChapterCardModel]:
     conn = registry.open_conn(project_id)
     try:
@@ -678,7 +678,7 @@ def update_chapter_card(
     project_id: str,
     chapter: int,
     req: ChapterCardUpdateRequest,
-    registry: ProjectRegistry = Depends(get_registry),
+    registry: RegistryDep,
 ) -> ChapterCardModel:
     """人审修改也生成 append-only 计划版本，不直接覆盖审计历史。"""
     from ...planning.models import DecisionOptionDraft
@@ -771,7 +771,7 @@ def update_chapter_card(
 def create_branch(
     project_id: str,
     req: BranchCreateRequest,
-    registry: ProjectRegistry = Depends(get_registry),
+    registry: RegistryDep,
 ) -> BranchResponse:
     conn = registry.open_conn(project_id)
     try:
@@ -802,7 +802,7 @@ def create_branch(
 @router.get("/{project_id}/branches")
 def list_branches(
     project_id: str,
-    registry: ProjectRegistry = Depends(get_registry),
+    registry: RegistryDep,
 ) -> list[BranchResponse]:
     conn = registry.open_conn(project_id)
     try:
@@ -816,7 +816,7 @@ def list_branches(
 def get_branch(
     project_id: str,
     branch_id: str,
-    registry: ProjectRegistry = Depends(get_registry),
+    registry: RegistryDep,
 ) -> BranchResponse:
     conn = registry.open_conn(project_id)
     try:
@@ -833,7 +833,7 @@ def update_branch(
     project_id: str,
     branch_id: str,
     req: BranchUpdateRequest,
-    registry: ProjectRegistry = Depends(get_registry),
+    registry: RegistryDep,
 ) -> BranchResponse:
     conn = registry.open_conn(project_id)
     try:
@@ -864,8 +864,8 @@ def update_branch(
 def branch_world_state(
     project_id: str,
     branch_id: str,
+    registry: RegistryDep,
     as_of_chapter: int = 99999,
-    registry: ProjectRegistry = Depends(get_registry),
 ):
     """分支沙盒投影：沿分支祖先链过滤的 world state 快照。
 
@@ -886,7 +886,7 @@ def branch_world_state(
 def branch_merge_preview(
     project_id: str,
     branch_id: str,
-    registry: ProjectRegistry = Depends(get_registry),
+    registry: RegistryDep,
 ):
     """并线预览：列出分支待并入 facts 与主线的确定性冲突，不写任何数据。"""
     from ...world.branch_merge import preview_branch_merge
@@ -905,7 +905,7 @@ def branch_merge_preview(
 def branch_merge(
     project_id: str,
     branch_id: str,
-    registry: ProjectRegistry = Depends(get_registry),
+    registry: RegistryDep,
 ):
     """把分支 canon facts 降级为主线 staging 提案 + 入审队列（不直接落 canon）。
 
@@ -931,7 +931,7 @@ def branch_merge(
 def delete_branch(
     project_id: str,
     branch_id: str,
-    registry: ProjectRegistry = Depends(get_registry),
+    registry: RegistryDep,
 ):
     conn = registry.open_conn(project_id)
     try:

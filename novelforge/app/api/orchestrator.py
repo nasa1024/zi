@@ -4,9 +4,9 @@ from __future__ import annotations
 
 import json as _json
 from concurrent.futures import ThreadPoolExecutor
-from typing import Any
+from typing import Annotated, Any
 
-from fastapi import APIRouter, Depends, HTTPException, Path, Query
+from fastapi import APIRouter, HTTPException, Path, Query
 from fastapi.responses import StreamingResponse
 
 from ...config import NovelForgeConfig
@@ -16,7 +16,7 @@ from ...control_plane.orchestrator import Orchestrator
 from ...control_plane.skill_registry import SkillRegistry
 from ...ids import new_id
 from ...skills import register_default_skills
-from ..deps import ProjectRegistry, get_registry
+from ..deps import ProjectRegistry, RegistryDep
 from ..models import (
     BatchRunRequest,
     BatchRunResponse,
@@ -97,7 +97,7 @@ def _resolved_chapter_goal(conn, req: PipelineRunRequest) -> str:
 def pipeline_run(
     project_id: str,
     req: PipelineRunRequest,
-    registry: ProjectRegistry = Depends(get_registry),
+    registry: RegistryDep,
 ):
     from ..security import sanitize_user_text
 
@@ -201,7 +201,7 @@ def pipeline_run(
 async def pipeline_run_stream(
     project_id: str,
     req: PipelineRunRequest,
-    registry: ProjectRegistry = Depends(get_registry),
+    registry: RegistryDep,
 ):
     """SSE 流式生成端点：每个 stage 完成后即时推送，最后推送 done 事件（含完整 draft_text）。"""
     import asyncio
@@ -290,8 +290,8 @@ async def pipeline_run_stream(
 async def chapter_passage_stream(
     project_id: str,
     req: PassageReviseRequest,
-    chapter: int = Path(..., ge=1),
-    registry: ProjectRegistry = Depends(get_registry),
+    chapter: Annotated[int, Path(ge=1)],
+    registry: RegistryDep,
 ):
     """Inline passage revision SSE endpoint (rewrite / expand / shorten / continue).
 
@@ -473,7 +473,7 @@ def _batch_error_response(start: int, error: str) -> BatchRunResponse:
 def pipeline_batch(
     project_id: str,
     req: BatchRunRequest,
-    registry: ProjectRegistry = Depends(get_registry),
+    registry: RegistryDep,
 ):
     """多章连写（同步）：长输出模型一次起草 N 章再逐章校验提交；否则逐章顺序写。"""
     from ...control_plane.batch import run_batch
@@ -508,7 +508,7 @@ def pipeline_batch(
 async def pipeline_batch_stream(
     project_id: str,
     req: BatchRunRequest,
-    registry: ProjectRegistry = Depends(get_registry),
+    registry: RegistryDep,
 ):
     """多章连写 SSE：batch_start → [batch_draft] → stage(带 chapter)… → chapter_done …
     → [batch_discarded → batch_regenerate …] → batch_done，随后关流。异常推 error。
@@ -617,8 +617,8 @@ def _draft_batch_info(conn, row) -> dict:
 @router.get("/{project_id}/pipeline/batches", response_model=list[DraftBatchInfo])
 def list_draft_batches(
     project_id: str,
+    registry: RegistryDep,
     limit: int = 20,
-    registry: ProjectRegistry = Depends(get_registry),
 ):
     """最近的多章连写批次（每次长输出调用一行，含重写批次）。"""
     if registry.get(project_id) is None:
@@ -641,8 +641,8 @@ def list_draft_batches(
 def get_draft_batch(
     project_id: str,
     batch_id: str,
+    registry: RegistryDep,
     include_text: bool = False,
-    registry: ProjectRegistry = Depends(get_registry),
 ):
     """单个连写批次：逐章状态（pending/accepted/rejected/discarded）、对应 run 与原因。"""
     if registry.get(project_id) is None:
@@ -682,7 +682,7 @@ def get_draft_batch(
 @router.get("/{project_id}/pipeline/next", response_model=NextChapterSuggestion)
 def pipeline_next(
     project_id: str,
-    registry: ProjectRegistry = Depends(get_registry),
+    registry: RegistryDep,
 ):
     """「下一章」自动建议：算出下一章号 + 最优 chapter_goal。
 
@@ -773,7 +773,7 @@ def _stat_signals(gate_json, dims_json, judge_type, score, default_qcfg) -> tupl
 @router.get("/{project_id}/pipeline/stats", response_model=PipelineStats)
 def pipeline_stats(
     project_id: str,
-    registry: ProjectRegistry = Depends(get_registry),
+    registry: RegistryDep,
 ):
     """M6 质量趋势：逐章序列（每章取最新 completed run）+ 汇总指标。
 
@@ -855,9 +855,9 @@ def pipeline_stats(
 @router.get("/{project_id}/pipeline/runs", response_model=list[PipelineRunRecord])
 def list_pipeline_runs(
     project_id: str,
+    registry: RegistryDep,
     limit: int = 30,
-    chapter: int | None = Query(default=None, ge=1),
-    registry: ProjectRegistry = Depends(get_registry),
+    chapter: Annotated[int | None, Query(ge=1)] = None,
 ):
     """列出生成历史（按时间倒序，最多 limit 条；可选按章号过滤）。"""
     conn = registry.open_conn(project_id)
@@ -907,9 +907,9 @@ def list_pipeline_runs(
 def get_pipeline_run(
     project_id: str,
     run_id: str,
+    registry: RegistryDep,
     include_draft_text: bool = True,
-    candidate_excerpt_chars: int | None = Query(default=None, ge=0),
-    registry: ProjectRegistry = Depends(get_registry),
+    candidate_excerpt_chars: Annotated[int | None, Query(ge=0)] = None,
 ):
     """查看单次生成详情（可选省略草稿正文并按需截断候选正文）。"""
     conn = registry.open_conn(project_id)
@@ -1074,7 +1074,7 @@ def select_candidate(
     project_id: str,
     run_id: str,
     req: SelectCandidateRequest,
-    registry: ProjectRegistry = Depends(get_registry),
+    registry: RegistryDep,
 ):
     """人工确认候选，并以最终正文重跑完整校验与计划对账。"""
     from ...control_plane.budget import BudgetLedger

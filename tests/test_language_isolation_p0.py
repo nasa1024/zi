@@ -160,6 +160,83 @@ def test_english_coldstart_dedup_matches_existing_canon_case_insensitively():
         conn.close()
 
 
+def test_english_coldstart_dedup_preloads_canon_once_and_degrades_on_db_error():
+    from novelforge.coldstart import dedup_proposals
+
+    conn = _db()
+    try:
+        conn.executemany(
+            "INSERT INTO facts(id, fact_type, subject, predicate, object, status,"
+            " valid_from_chapter, current_revision_id)"
+            " VALUES(?,?,?,?,?,?,1,?)",
+            [
+                ("f1", "character_trait", "Mara", "Role", "Guild Warden", "canon", "f1"),
+                ("f2", "location", "Iron   Keep", "Status", "Abandoned", "canon", "f2"),
+                ("f3", "character_trait", "Rowan", "Role", "Scout", "retconned", "f3"),
+            ],
+        )
+        conn.commit()
+
+        queries: list[str] = []
+        conn.set_trace_callback(queries.append)
+
+        # Empty proposals should skip the preload query altogether
+        kept_empty, dropped_empty = dedup_proposals([], conn, language="en-US")
+        assert kept_empty == [] and dropped_empty == 0
+        assert not any("facts" in q.lower() for q in queries)
+
+        proposals = [
+            {
+                "fact_type": "character_trait",
+                "entity": "mara",
+                "new": {"predicate": "role", "object": "guild warden"},
+            },
+            {
+                "fact_type": "location",
+                "entity": "iron keep",
+                "new": {"predicate": "status", "object": "ABANDONED"},
+            },
+            {
+                "fact_type": "character_trait",
+                "entity": "rowan",
+                "new": {"predicate": "role", "object": "scout"},
+            },
+            {
+                "fact_type": "item",
+                "entity": "Lantern",
+                "new": {"predicate": "color", "object": "amber"},
+            },
+        ]
+        kept, dropped = dedup_proposals(proposals, conn, language="en-US")
+        facts_queries = [q for q in queries if "facts" in q.lower()]
+        assert len(facts_queries) == 1
+        assert dropped == 2
+        assert [p["entity"] for p in kept] == ["rowan", "Lantern"]
+    finally:
+        conn.set_trace_callback(None)
+        conn.close()
+
+    # Database error during preload degrades to no canon matches
+    broken_conn = sqlite3.connect(":memory:")
+    try:
+        proposals = [
+            {
+                "fact_type": "item",
+                "entity": "Lantern",
+                "new": {"predicate": "color", "object": "amber"},
+            },
+            {
+                "fact_type": "item",
+                "entity": "lantern",
+                "new": {"predicate": "COLOR", "object": "AMBER"},
+            },
+        ]
+        kept, dropped = dedup_proposals(proposals, broken_conn, language="en-US")
+        assert len(kept) == 1 and dropped == 1
+    finally:
+        broken_conn.close()
+
+
 def test_cold_extract_uses_locked_english_profile_in_system_and_user_prompt():
     from novelforge.control_plane.budget import BudgetLedger
     from novelforge.control_plane.llm.fake_provider import FakeProvider
