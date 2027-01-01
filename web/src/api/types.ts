@@ -182,6 +182,8 @@ export interface ProjectResponse {
   writing_profile_effective_from_chapter?: number | null;
   writing_profile_name?: string | null;
   writing_profile_summary?: WritingProfileSummary | string | null;
+  latest_session?: AgentSessionSummary | null;
+  active_import_job?: ColdStartJobInfo | null;
 }
 
 export interface BibleRenderResponse {
