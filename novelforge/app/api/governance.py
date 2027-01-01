@@ -4,11 +4,11 @@ from __future__ import annotations
 
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, HTTPException
 
 from ...governance.commit import commit_candidate_row
 from ...governance.revert import revert_fact
-from ..deps import ProjectRegistry, get_registry
+from ..deps import RegistryDep
 from ..models import (
     ApproveRequest,
     ApproveResponse,
@@ -31,7 +31,7 @@ router = APIRouter(tags=["governance"])
 def check_continuity(
     project_id: str,
     req: CheckRequest,
-    registry: ProjectRegistry = Depends(get_registry),
+    registry: RegistryDep,
 ):
     conn = registry.open_conn(project_id)
     try:
@@ -80,7 +80,7 @@ def check_continuity(
 def check_craft(
     project_id: str,
     req: CheckRequest,
-    registry: ProjectRegistry = Depends(get_registry),
+    registry: RegistryDep,
 ):
     conn = registry.open_conn(project_id)
     try:
@@ -118,7 +118,7 @@ def check_craft(
 @router.get("/{project_id}/reviews", response_model=list[ReviewQueueItem])
 def list_reviews(
     project_id: str,
-    registry: ProjectRegistry = Depends(get_registry),
+    registry: RegistryDep,
 ):
     conn = registry.open_conn(project_id)
     try:
@@ -150,7 +150,7 @@ def list_reviews(
 @router.get("/{project_id}/staging", response_model=list[ReviewQueueItem])
 def list_staging(
     project_id: str,
-    registry: ProjectRegistry = Depends(get_registry),
+    registry: RegistryDep,
 ):
     """暂存待审：列 fact_candidates 中 status IN ('proposed','pending_review') 的条目。
 
@@ -189,7 +189,7 @@ def approve_review(
     project_id: str,
     candidate_id: str,
     req: ApproveRequest,
-    registry: ProjectRegistry = Depends(get_registry),
+    registry: RegistryDep,
 ):
     conn = registry.open_conn(project_id)
     try:
@@ -227,7 +227,7 @@ def reject_review(
     project_id: str,
     candidate_id: str,
     req: RejectRequest,
-    registry: ProjectRegistry = Depends(get_registry),
+    registry: RegistryDep,
 ):
     conn = registry.open_conn(project_id)
     try:
@@ -268,7 +268,7 @@ def reject_review(
 def batch_approve(
     project_id: str,
     req: BatchApproveRequest,
-    registry: ProjectRegistry = Depends(get_registry),
+    registry: RegistryDep,
 ):
     conn = registry.open_conn(project_id)
     approved: list[ApproveResponse] = []
@@ -316,7 +316,7 @@ def revert(
     project_id: str,
     fact_id: str,
     req: RevertRequest,
-    registry: ProjectRegistry = Depends(get_registry),
+    registry: RegistryDep,
 ):
     conn = registry.open_conn(project_id)
     try:

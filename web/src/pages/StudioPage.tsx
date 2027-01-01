@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { JSX } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { ApiError, api } from '../api/client';
@@ -10,6 +10,7 @@ import type { CreateProjectCreatedOptions } from '../components/studio/CreatePro
 import ImportManuscriptModal from '../components/studio/ImportManuscriptModal';
 import type { ImportResumeTarget } from '../components/studio/ImportManuscriptModal';
 import ExportMenu from '../components/ui/ExportMenu';
+import type { ExportMenuOption } from '../components/ui/ExportMenu';
 import SkipLink from '../components/ui/SkipLink';
 import { LoadingStatus } from '../components/ui/StatusBanner';
 import { useDocumentTitle } from '../hooks/useDocumentTitle';
@@ -70,6 +71,16 @@ interface ShelfBanner {
   actionLabel?: string;
   actionFilter?: ShelfFilter;
 }
+
+export const STUDIO_BOOK_EXPORT_OPTIONS: ExportMenuOption[] = [
+  { id: 'book-md', label: '全书 Markdown (.md)', detail: '按章升序合并正文', params: { format: 'md', scope: 'book' } },
+  { id: 'book-md-bible', label: '全书 + 世界观 (.md)', detail: '附带世界观设定集附录', params: { format: 'md', scope: 'book', include_bible: true } },
+  { id: 'book-txt', label: '全书纯文本 (.txt)', detail: '适合本地阅读与备份', params: { format: 'txt', scope: 'book' } },
+  { id: 'book-docx', label: '全书 Word 文档 (.docx)', detail: '含分卷与世界观设定集附录', params: { format: 'docx', scope: 'book', include_bible: true } },
+  { id: 'book-epub', label: '全书电子书 (.epub)', detail: '含目录与世界观设定集', params: { format: 'epub', scope: 'book', include_bible: true } },
+  { id: 'bible-md', label: '世界观设定集 (.md)', detail: '仅导出已确认设定', params: { format: 'md', scope: 'bible' } },
+  { id: 'bible-txt', label: '世界观纯文本 (.txt)', detail: '纯文本格式世界观', params: { format: 'txt', scope: 'bible' } },
+];
 
 function archivedStatusForProject(project: ProjectResponse): ShelfStatus {
   return {
@@ -132,6 +143,16 @@ function spotlightRank(status: ShelfStatus): number {
 
 function sessionErrorMessage(error: unknown): string {
   return userFacingError(error, '暂时无法确认上次创作进度，请稍后重试。');
+}
+
+function hasEmbeddedSession(project: ProjectResponse): boolean {
+  return Object.prototype.hasOwnProperty.call(project, 'latest_session')
+    && project.latest_session !== undefined;
+}
+
+function hasEmbeddedImportJob(project: ProjectResponse): boolean {
+  return Object.prototype.hasOwnProperty.call(project, 'active_import_job')
+    && project.active_import_job !== undefined;
 }
 
 function statusForProject(project: ProjectResponse, lookup: SessionLookup): ShelfStatus {
@@ -285,6 +306,12 @@ export default function StudioPage(): JSX.Element {
   const [sessionByProject, setSessionByProject] = useState<Record<string, SessionLookup>>({});
   const [sessionsLoading, setSessionsLoading] = useState(false);
   const [sessionRefreshKey, setSessionRefreshKey] = useState(0);
+  const hydratedSessionProjectRef = useRef<Map<string, ProjectResponse>>(new Map());
+  const hydratedImportProjectRef = useRef<Map<string, ProjectResponse>>(new Map());
+  const sessionByProjectRef = useRef<Record<string, SessionLookup>>({});
+  const importJobByProjectRef = useRef<Record<string, ColdStartJobInfo | null>>({});
+  const lastSessionRefreshKeyRef = useRef(0);
+  const modalProjectIdRef = useRef<string | null>(null);
   const [archiveTarget, setArchiveTarget] = useState<{
     project: ProjectResponse;
     isWorking: boolean;
@@ -326,18 +353,154 @@ export default function StudioPage(): JSX.Element {
   }, [location.pathname, location.state, navigate]);
 
   useEffect(() => {
+    sessionByProjectRef.current = sessionByProject;
+  }, [sessionByProject]);
+
+  useEffect(() => {
+    importJobByProjectRef.current = importJobByProject;
+  }, [importJobByProject]);
+
+  const refreshSingleProject = useCallback(async (projectId: string) => {
+    try {
+      const refreshed = await api.getProject(projectId);
+      hydratedSessionProjectRef.current.set(projectId, refreshed);
+      hydratedImportProjectRef.current.set(projectId, refreshed);
+      addProject(refreshed);
+
+      if (hasEmbeddedSession(refreshed)) {
+        setSessionByProject((prev) => ({
+          ...prev,
+          [projectId]: {
+            state: 'known',
+            session: refreshed.latest_session ?? null,
+          } satisfies SessionLookup,
+        }));
+      } else {
+        try {
+          const sessions = await api.listAgentSessions(projectId, 'summary');
+          setSessionByProject((prev) => ({
+            ...prev,
+            [projectId]: {
+              state: 'known',
+              session: latestSession(sessions),
+            } satisfies SessionLookup,
+          }));
+        } catch (sessionError) {
+          if (
+            sessionError instanceof ApiError
+            && [404, 405, 501].includes(sessionError.status)
+          ) {
+            setSessionByProject((prev) => ({
+              ...prev,
+              [projectId]: {
+                state: 'known',
+                session: null,
+              } satisfies SessionLookup,
+            }));
+          } else {
+            setSessionByProject((prev) => ({
+              ...prev,
+              [projectId]: {
+                state: 'unknown',
+                message: sessionErrorMessage(sessionError),
+              } satisfies SessionLookup,
+            }));
+          }
+        }
+      }
+
+      if (hasEmbeddedImportJob(refreshed)) {
+        setImportJobByProject((prev) => ({
+          ...prev,
+          [projectId]: refreshed.active_import_job ?? null,
+        }));
+      } else {
+        try {
+          const jobs = await api.listColdStartJobs(projectId);
+          const relevant = jobs.find((j) => j.status === 'running' || j.status === 'error') ?? null;
+          setImportJobByProject((prev) => ({
+            ...prev,
+            [projectId]: relevant,
+          }));
+        } catch {
+          // Keep existing import job state on transient failure.
+        }
+      }
+    } catch {
+      // Keep existing card state on transient single-project refresh failure.
+    }
+  }, [addProject]);
+
+  useEffect(() => {
     let alive = true;
+    const isManualRetry = sessionRefreshKey !== lastSessionRefreshKeyRef.current;
+    lastSessionRefreshKeyRef.current = sessionRefreshKey;
+
     if (activeProjects.length === 0) {
+      hydratedSessionProjectRef.current.clear();
       setSessionByProject({});
       setSessionsLoading(false);
       return () => { alive = false; };
     }
 
-    setSessionByProject(Object.fromEntries(
-      activeProjects.map((project) => [project.project_id, { state: 'loading' } satisfies SessionLookup]),
-    ));
+    const activeIds = new Set(activeProjects.map((project) => project.project_id));
+    for (const pid of Array.from(hydratedSessionProjectRef.current.keys())) {
+      if (!activeIds.has(pid)) {
+        hydratedSessionProjectRef.current.delete(pid);
+      }
+    }
+
+    const embeddedUpdates: Record<string, SessionLookup> = {};
+    const fallbackProjects: ProjectResponse[] = [];
+
+    for (const project of activeProjects) {
+      const pid = project.project_id;
+      const prevHydrated = hydratedSessionProjectRef.current.get(pid);
+      const prevLookup = sessionByProjectRef.current[pid];
+
+      if (hasEmbeddedSession(project)) {
+        embeddedUpdates[pid] = {
+          state: 'known',
+          session: project.latest_session ?? null,
+        };
+        hydratedSessionProjectRef.current.set(pid, project);
+      } else if (
+        prevHydrated !== project
+        || (isManualRetry && prevLookup?.state !== 'known')
+      ) {
+        fallbackProjects.push(project);
+        hydratedSessionProjectRef.current.set(pid, project);
+      }
+    }
+
+    const fallbackIdSet = new Set(fallbackProjects.map((project) => project.project_id));
+
+    setSessionByProject((prev) => {
+      const next: Record<string, SessionLookup> = {};
+      for (const project of activeProjects) {
+        const pid = project.project_id;
+        if (Object.prototype.hasOwnProperty.call(embeddedUpdates, pid)) {
+          next[pid] = embeddedUpdates[pid];
+        } else if (prev[pid]?.state === 'known') {
+          next[pid] = prev[pid];
+        } else if (fallbackIdSet.has(pid)) {
+          next[pid] = { state: 'loading' };
+        } else if (prev[pid]) {
+          next[pid] = prev[pid];
+        } else {
+          next[pid] = { state: 'loading' };
+        }
+      }
+      return next;
+    });
+
+    if (fallbackProjects.length === 0) {
+      setSessionsLoading(false);
+      return () => { alive = false; };
+    }
+
     setSessionsLoading(true);
-    void Promise.all(activeProjects.map(async (project) => {
+    void Promise.all(fallbackProjects.map(async (project) => {
       try {
         const sessions = await api.listAgentSessions(project.project_id, 'summary');
         return [project.project_id, {
@@ -364,23 +527,73 @@ export default function StudioPage(): JSX.Element {
       }
     })).then((entries) => {
       if (!alive) return;
-      setSessionByProject(Object.fromEntries(entries));
+      setSessionByProject((prev) => {
+        const next = { ...prev };
+        for (const [pid, lookup] of entries) {
+          if (activeIds.has(pid)) {
+            next[pid] = lookup;
+          }
+        }
+        return next;
+      });
     }).finally(() => {
       if (alive) setSessionsLoading(false);
     });
     return () => { alive = false; };
   }, [activeProjects, sessionRefreshKey]);
 
-  // Query active or errored cold-start import jobs per project so authors can
-  // monitor or resume imports after refreshing Studio.
+  // Hydrate active or errored cold-start import jobs from GET /v1/projects when
+  // embedded, falling back to per-project fetches only for older backends.
   useEffect(() => {
     let alive = true;
     if (projects.length === 0) {
+      hydratedImportProjectRef.current.clear();
       setImportJobByProject({});
       return () => { alive = false; };
     }
-    const loadJobs = async () => {
-      const entries = await Promise.all(projects.map(async (project) => {
+
+    const projectIds = new Set(projects.map((project) => project.project_id));
+    for (const pid of Array.from(hydratedImportProjectRef.current.keys())) {
+      if (!projectIds.has(pid)) {
+        hydratedImportProjectRef.current.delete(pid);
+      }
+    }
+
+    const embeddedJobs: Record<string, ColdStartJobInfo | null> = {};
+    const fallbackProjects: ProjectResponse[] = [];
+
+    for (const project of projects) {
+      const pid = project.project_id;
+      if (hydratedImportProjectRef.current.get(pid) === project) {
+        continue;
+      }
+      hydratedImportProjectRef.current.set(pid, project);
+      if (hasEmbeddedImportJob(project)) {
+        embeddedJobs[pid] = project.active_import_job ?? null;
+      } else {
+        fallbackProjects.push(project);
+      }
+    }
+
+    setImportJobByProject((prev) => {
+      const next: Record<string, ColdStartJobInfo | null> = {};
+      for (const project of projects) {
+        const pid = project.project_id;
+        if (Object.prototype.hasOwnProperty.call(embeddedJobs, pid)) {
+          next[pid] = embeddedJobs[pid];
+        } else if (Object.prototype.hasOwnProperty.call(prev, pid)) {
+          next[pid] = prev[pid];
+        }
+      }
+      return next;
+    });
+
+    if (fallbackProjects.length === 0) {
+      return () => { alive = false; };
+    }
+
+    const loadFallbackJobs = async () => {
+      const entries = await Promise.all(fallbackProjects.map(async (project) => {
         try {
           const jobs = await api.listColdStartJobs(project.project_id);
           const relevant = jobs.find((j) => j.status === 'running' || j.status === 'error') ?? null;
@@ -390,25 +603,106 @@ export default function StudioPage(): JSX.Element {
         }
       }));
       if (alive) {
-        setImportJobByProject(Object.fromEntries(entries));
+        setImportJobByProject((prev) => {
+          const next = { ...prev };
+          for (const [pid, job] of entries) {
+            if (projectIds.has(pid)) {
+              next[pid] = job;
+            }
+          }
+          return next;
+        });
       }
     };
-    void loadJobs();
+    void loadFallbackJobs();
     return () => { alive = false; };
-  }, [projects, sessionRefreshKey]);
+  }, [projects]);
 
   const hasRunningImport = useMemo(
     () => Object.values(importJobByProject).some((job) => job?.status === 'running'),
     [importJobByProject],
   );
 
+  // Poll only projects with a running import every 3 seconds, updating their
+  // job state incrementally and refreshing only projects that leave running.
   useEffect(() => {
     if (!hasRunningImport) return undefined;
-    const timer = window.setTimeout(() => {
-      setSessionRefreshKey((value) => value + 1);
+    let alive = true;
+    let timer: number | undefined;
+
+    const pollRunningImports = async () => {
+      const runningEntries = Object.entries(importJobByProjectRef.current).filter(
+        (entry): entry is [string, ColdStartJobInfo] => entry[1]?.status === 'running',
+      );
+      if (runningEntries.length === 0) return;
+
+      const updates: Array<[string, ColdStartJobInfo | null]> = [];
+      const transitionedProjectIds: string[] = [];
+
+      await Promise.all(runningEntries.map(async ([projectId, currentJob]) => {
+        try {
+          let latestJob: ColdStartJobInfo | null;
+          try {
+            latestJob = await api.getColdStartJob(projectId, currentJob.job_id);
+          } catch (jobError) {
+            if (jobError instanceof ApiError && jobError.status === 404) {
+              const jobs = await api.listColdStartJobs(projectId);
+              latestJob = jobs.find((j) => j.status === 'running' || j.status === 'error') ?? null;
+            } else {
+              throw jobError;
+            }
+          }
+
+          if (!latestJob || latestJob.status !== 'running') {
+            updates.push([projectId, latestJob?.status === 'error' ? latestJob : null]);
+            transitionedProjectIds.push(projectId);
+          } else {
+            updates.push([projectId, latestJob]);
+          }
+        } catch {
+          // Transient poll failure: preserve existing running state and retry next tick.
+        }
+      }));
+
+      if (!alive) return;
+
+      if (updates.length > 0) {
+        setImportJobByProject((prev) => {
+          const next = { ...prev };
+          for (const [pid, job] of updates) {
+            next[pid] = job;
+          }
+          return next;
+        });
+      }
+
+      if (transitionedProjectIds.length > 0) {
+        await Promise.all(transitionedProjectIds.map((pid) => refreshSingleProject(pid)));
+      }
+
+      if (!alive) return;
+      const mergedJobs = { ...importJobByProjectRef.current };
+      for (const [pid, job] of updates) {
+        mergedJobs[pid] = job;
+      }
+      if (Object.values(mergedJobs).some((job) => job?.status === 'running')) {
+        timer = window.setTimeout(() => {
+          void pollRunningImports();
+        }, 3000);
+      }
+    };
+
+    timer = window.setTimeout(() => {
+      void pollRunningImports();
     }, 3000);
-    return () => window.clearTimeout(timer);
-  }, [hasRunningImport, importJobByProject]);
+
+    return () => {
+      alive = false;
+      if (timer !== undefined) {
+        window.clearTimeout(timer);
+      }
+    };
+  }, [hasRunningImport, refreshSingleProject]);
 
   const handleCreated = useCallback((project: ProjectResponse, options?: CreateProjectCreatedOptions) => {
     addProject(project);
@@ -448,8 +742,23 @@ export default function StudioPage(): JSX.Element {
     }
   }, [addProject, refetch, restoringId]);
 
+  const handleExportSuccess = useCallback((filename: string) => {
+    setActionError(null);
+    setBanner({
+      message: `已开始下载：${filename}`,
+    });
+  }, []);
+
+  const handleExportError = useCallback((message: string) => {
+    setBanner(null);
+    setActionError(message);
+  }, []);
+
   const activeCards = useMemo(() => activeProjects.map((project, index) => {
-    const lookup = sessionByProject[project.project_id] ?? { state: 'loading' };
+    const lookup: SessionLookup = sessionByProject[project.project_id]
+      ?? (hasEmbeddedSession(project)
+        ? { state: 'known', session: project.latest_session ?? null }
+        : { state: 'loading' });
     return {
       project,
       status: statusForProject(project, lookup),
@@ -518,6 +827,7 @@ export default function StudioPage(): JSX.Element {
                 type="button"
                 className="picker-import-book"
                 onClick={() => {
+                  modalProjectIdRef.current = null;
                   setResumeImportTarget(null);
                   setImportModalOpen(true);
                 }}
@@ -552,6 +862,7 @@ export default function StudioPage(): JSX.Element {
                 type="button"
                 className="secondary"
                 onClick={() => {
+                  modalProjectIdRef.current = null;
                   setResumeImportTarget(null);
                   setImportModalOpen(true);
                 }}
@@ -755,6 +1066,7 @@ export default function StudioPage(): JSX.Element {
                             <button
                               type="button"
                               onClick={() => {
+                                modalProjectIdRef.current = project.project_id;
                                 setResumeImportTarget({
                                   projectId: project.project_id,
                                   projectName: project.name,
@@ -782,13 +1094,9 @@ export default function StudioPage(): JSX.Element {
                             buttonClassName="shelf-export-btn"
                             align="right"
                             placement="up"
-                            options={[
-                              { id: 'book-md', label: '全书 Markdown (.md)', detail: '按章升序合并正文', params: { format: 'md', scope: 'book' } },
-                              { id: 'book-md-bible', label: '全书 + 世界观 (.md)', detail: '附带 Story Bible 附录', params: { format: 'md', scope: 'book', include_bible: true } },
-                              { id: 'book-txt', label: '全书纯文本 (.txt)', detail: '适合本地阅读与备份', params: { format: 'txt', scope: 'book' } },
-                              { id: 'bible-md', label: '世界观设定集 (.md)', detail: '仅导出已确认设定', params: { format: 'md', scope: 'bible' } },
-                              { id: 'bible-txt', label: '世界观纯文本 (.txt)', detail: '纯文本格式世界观', params: { format: 'txt', scope: 'bible' } },
-                            ]}
+                            onSuccess={handleExportSuccess}
+                            onError={handleExportError}
+                            options={STUDIO_BOOK_EXPORT_OPTIONS}
                           />
                           <button
                             type="button"
@@ -809,13 +1117,9 @@ export default function StudioPage(): JSX.Element {
                             buttonClassName="shelf-export-btn"
                             align="right"
                             placement="up"
-                            options={[
-                              { id: 'book-md', label: '全书 Markdown (.md)', detail: '按章升序合并正文', params: { format: 'md', scope: 'book' } },
-                              { id: 'book-md-bible', label: '全书 + 世界观 (.md)', detail: '附带 Story Bible 附录', params: { format: 'md', scope: 'book', include_bible: true } },
-                              { id: 'book-txt', label: '全书纯文本 (.txt)', detail: '适合本地阅读与备份', params: { format: 'txt', scope: 'book' } },
-                              { id: 'bible-md', label: '世界观设定集 (.md)', detail: '仅导出已确认设定', params: { format: 'md', scope: 'bible' } },
-                              { id: 'bible-txt', label: '世界观纯文本 (.txt)', detail: '纯文本格式世界观', params: { format: 'txt', scope: 'bible' } },
-                            ]}
+                            onSuccess={handleExportSuccess}
+                            onError={handleExportError}
+                            options={STUDIO_BOOK_EXPORT_OPTIONS}
                           />
                           <button
                             type="button"
@@ -853,16 +1157,21 @@ export default function StudioPage(): JSX.Element {
       <ImportManuscriptModal
         open={importModalOpen}
         onClose={() => {
+          const affectedProjectId = modalProjectIdRef.current ?? resumeImportTarget?.projectId ?? null;
+          modalProjectIdRef.current = null;
           setImportModalOpen(false);
           setResumeImportTarget(null);
-          setSessionRefreshKey((value) => value + 1);
+          if (affectedProjectId) {
+            void refreshSingleProject(affectedProjectId);
+          }
         }}
         onProjectCreated={(created) => {
+          modalProjectIdRef.current = created.project_id;
           addProject(created);
         }}
-        onImportCompleted={() => {
-          refetch();
-          setSessionRefreshKey((value) => value + 1);
+        onImportCompleted={(completedProjectId) => {
+          modalProjectIdRef.current = completedProjectId;
+          void refreshSingleProject(completedProjectId);
         }}
         resumeTarget={resumeImportTarget}
       />

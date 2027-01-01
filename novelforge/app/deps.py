@@ -214,9 +214,12 @@ def get_registry() -> ProjectRegistry:
     return _registry
 
 
+RegistryDep = Annotated[ProjectRegistry, Depends(get_registry)]
+
+
 def project_conn(
-    project_id: str = FPath(..., description="项目 ID"),
-    registry: ProjectRegistry = Depends(get_registry),
+    project_id: Annotated[str, FPath(description="项目 ID")],
+    registry: RegistryDep,
 ):
     """FastAPI 依赖：自动关闭 conn 的生成器。"""
     conn = registry.open_conn(project_id)

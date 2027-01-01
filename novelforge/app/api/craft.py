@@ -22,10 +22,11 @@ from __future__ import annotations
 
 import json
 import uuid
+from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Response
+from fastapi import APIRouter, HTTPException, Query, Response
 
-from ..deps import ProjectRegistry, get_registry
+from ..deps import RegistryDep
 from ..models import (
     ExemptionCreateRequest,
     ExemptionResponse,
@@ -124,7 +125,7 @@ def _validate_parent(conn, foreshadow_id: str | None, parent_id: str) -> None:
 def create_exemption(
     project_id: str,
     req: ExemptionCreateRequest,
-    registry: ProjectRegistry = Depends(get_registry),
+    registry: RegistryDep,
 ) -> ExemptionResponse:
     """新增一条误报豁免记录，使 validator 跳过该范围内的特定规则码。"""
     conn = registry.open_conn(project_id)
@@ -158,8 +159,8 @@ def create_exemption(
 @router.get("/{project_id}/exemptions")
 def list_exemptions(
     project_id: str,
+    registry: RegistryDep,
     scope: str | None = None,
-    registry: ProjectRegistry = Depends(get_registry),
 ) -> list[ExemptionResponse]:
     """列出豁免记录，可按 scope 过滤。"""
     conn = registry.open_conn(project_id)
@@ -180,7 +181,7 @@ def list_exemptions(
 def delete_exemption(
     project_id: str,
     exemption_id: int,
-    registry: ProjectRegistry = Depends(get_registry),
+    registry: RegistryDep,
 ):
     conn = registry.open_conn(project_id)
     try:
@@ -200,7 +201,7 @@ def delete_exemption(
 def create_foreshadow(
     project_id: str,
     req: ForeshadowCreateRequest,
-    registry: ProjectRegistry = Depends(get_registry),
+    registry: RegistryDep,
 ) -> ForeshadowResponse:
     """埋下一条伏笔（planted 状态）。"""
     from ...craft.promise_ledger import normalize_promise_kind
@@ -241,8 +242,8 @@ def create_foreshadow(
 @router.get("/{project_id}/foreshadow/overdue")
 def list_overdue_foreshadow(
     project_id: str,
+    registry: RegistryDep,
     as_of_chapter: int = 0,
-    registry: ProjectRegistry = Depends(get_registry),
 ) -> list[ForeshadowResponse]:
     """返回到期（due_chapter ≤ as_of_chapter）但未兑现的伏笔。"""
     conn = registry.open_conn(project_id)
@@ -263,8 +264,8 @@ def list_overdue_foreshadow(
 @router.get("/{project_id}/foreshadow/dormant")
 def list_dormant_foreshadow(
     project_id: str,
-    as_of_chapter: int | None = Query(None, ge=1),
-    registry: ProjectRegistry = Depends(get_registry),
+    registry: RegistryDep,
+    as_of_chapter: Annotated[int | None, Query(ge=1)] = None,
 ) -> list[ForeshadowDormantResponse]:
     """v22/F1：休眠承诺——读者可见、未兑现的长/短线，超过 remind_every × dormant_factor
     章未被提及/推进（默认按下一章计算），最久休眠的在前。"""
@@ -291,7 +292,7 @@ def list_dormant_foreshadow(
 @router.get("/{project_id}/foreshadow/health")
 def foreshadow_health(
     project_id: str,
-    registry: ProjectRegistry = Depends(get_registry),
+    registry: RegistryDep,
 ):
     """M5-⑧ 伏笔回收健康度（inkos hookAgenda 思路）：逾期堆积全局视图。"""
     from ...craft.promise_ledger import dormant_promises
@@ -339,7 +340,7 @@ def foreshadow_health(
 @router.get("/{project_id}/pacing")
 def pacing_overview(
     project_id: str,
-    registry: ProjectRegistry = Depends(get_registry),
+    registry: RegistryDep,
 ):
     """v22/F3 节奏游标 + 最近 20 章的实际转向与张力（只读，按章号升序）。"""
     import logging
@@ -425,8 +426,8 @@ def pacing_overview(
 @router.get("/{project_id}/foreshadow")
 def list_foreshadow(
     project_id: str,
+    registry: RegistryDep,
     state: str | None = None,
-    registry: ProjectRegistry = Depends(get_registry),
 ) -> list[ForeshadowResponse]:
     """列出所有伏笔，可按 state 过滤。"""
     conn = registry.open_conn(project_id)
@@ -447,7 +448,7 @@ def list_foreshadow(
 def get_foreshadow(
     project_id: str,
     foreshadow_id: str,
-    registry: ProjectRegistry = Depends(get_registry),
+    registry: RegistryDep,
 ) -> ForeshadowResponse:
     conn = registry.open_conn(project_id)
     try:
@@ -467,7 +468,7 @@ def update_foreshadow(
     project_id: str,
     foreshadow_id: str,
     req: ForeshadowUpdateRequest,
-    registry: ProjectRegistry = Depends(get_registry),
+    registry: RegistryDep,
 ) -> ForeshadowResponse:
     """更新伏笔（state / paid_off_chapter / due_chapter / importance / 承诺字段）。
 
@@ -517,7 +518,7 @@ def update_foreshadow(
 def delete_foreshadow(
     project_id: str,
     foreshadow_id: str,
-    registry: ProjectRegistry = Depends(get_registry),
+    registry: RegistryDep,
 ):
     conn = registry.open_conn(project_id)
     try:
@@ -570,7 +571,7 @@ def _row_to_anchor(row) -> StyleAnchorResponse:
 def create_style_anchor(
     project_id: str,
     req: StyleAnchorCreate,
-    registry: ProjectRegistry = Depends(get_registry),
+    registry: RegistryDep,
 ) -> StyleAnchorResponse:
     conn = registry.open_conn(project_id)
     try:
@@ -607,9 +608,9 @@ def create_style_anchor(
 @router.get("/{project_id}/style-anchors")
 def list_style_anchors(
     project_id: str,
+    registry: RegistryDep,
     emotion: str | None = None,
     language: str | None = None,
-    registry: ProjectRegistry = Depends(get_registry),
 ) -> list[StyleAnchorResponse]:
     conn = registry.open_conn(project_id)
     try:
@@ -638,7 +639,7 @@ def update_style_anchor(
     project_id: str,
     anchor_id: str,
     req: StyleAnchorUpdate,
-    registry: ProjectRegistry = Depends(get_registry),
+    registry: RegistryDep,
 ) -> StyleAnchorResponse:
     conn = registry.open_conn(project_id)
     try:
@@ -680,7 +681,7 @@ def update_style_anchor(
 def delete_style_anchor(
     project_id: str,
     anchor_id: str,
-    registry: ProjectRegistry = Depends(get_registry),
+    registry: RegistryDep,
 ):
     conn = registry.open_conn(project_id)
     try:

@@ -14,13 +14,13 @@ from __future__ import annotations
 import threading
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, HTTPException
 
 from ...coldstart import reference_analysis as ra
 from ...craft import reference_blueprint as rb
 from ...db.connection import project_content_language
 from .. import agent_runtime
-from ..deps import ProjectMeta, ProjectRegistry, get_registry
+from ..deps import ProjectMeta, ProjectRegistry, RegistryDep
 from ..models import (
     ReferenceAdaptRequest,
     ReferenceAnalyzeRequest,
@@ -69,7 +69,7 @@ def _with_adaptation_degraded(degraded: Any, meta: dict) -> dict:
 def analyze_references(
     project_id: str,
     req: ReferenceAnalyzeRequest,
-    registry: ProjectRegistry = Depends(get_registry),
+    registry: RegistryDep,
 ):
     pm = _project(registry, project_id)
     books = [book.model_dump() for book in req.books]
@@ -117,7 +117,7 @@ def analyze_references(
 )
 def get_latest_blueprint(
     project_id: str,
-    registry: ProjectRegistry = Depends(get_registry),
+    registry: RegistryDep,
 ):
     _project(registry, project_id)
     conn = registry.open_conn(project_id)
@@ -134,7 +134,7 @@ def get_latest_blueprint(
 def get_blueprint(
     project_id: str,
     blueprint_id: str,
-    registry: ProjectRegistry = Depends(get_registry),
+    registry: RegistryDep,
 ):
     _project(registry, project_id)
     conn = registry.open_conn(project_id)
@@ -152,7 +152,7 @@ def adapt_blueprint(
     project_id: str,
     blueprint_id: str,
     req: ReferenceAdaptRequest,
-    registry: ProjectRegistry = Depends(get_registry),
+    registry: RegistryDep,
 ):
     pm = _project(registry, project_id)
     hints = sanitize_user_text(req.rewrite_hints, max_length=2000) if req.rewrite_hints else None
@@ -198,7 +198,7 @@ def apply_blueprint(
     project_id: str,
     blueprint_id: str,
     req: ReferenceApplyRequest,
-    registry: ProjectRegistry = Depends(get_registry),
+    registry: RegistryDep,
 ):
     _project(registry, project_id)
     # apply 会改写设定、等级和人物：Agent 推进途中改写，它会在新旧混杂的设定上继续规划和起草

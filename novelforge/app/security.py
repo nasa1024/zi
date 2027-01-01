@@ -6,6 +6,7 @@ sanitize_user_text: prompt injection 净化（去除 system/instruction/role 注
 
 from __future__ import annotations
 
+import hmac
 import os
 import re
 
@@ -38,7 +39,10 @@ def check_api_key(authorization: str | None, x_api_key: str | None) -> bool:
     elif x_api_key:
         provided = x_api_key.strip()
 
-    return provided == required
+    if provided is None:
+        return False
+
+    return hmac.compare_digest(provided.encode("utf-8"), required.encode("utf-8"))
 
 
 # ── Prompt Injection 净化 ─────────────────────────────────────────────────────
