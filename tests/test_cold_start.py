@@ -245,3 +245,121 @@ class TestColdStart:
         body = r.json()
         assert body["chapters_total"] == 2
         assert len(body["chapters"]) == 2
+
+    def test_cold_start_import_dedups_before_write_transaction(self, client, project, monkeypatch):
+        """ColdStartJobManager._run 应在写事务开启前完成去重，不持锁扫库。"""
+        import time
+
+        import novelforge.coldstart.batch as batch_mod
+
+        real_dedup = batch_mod.dedup_proposals
+        observed: list[dict] = []
+
+        def spy_dedup(proposals, conn=None, *, near_threshold=0.6, language="zh-CN"):
+            l1_count = (
+                conn.execute("SELECT COUNT(*) FROM l1_atoms").fetchone()[0]
+                if conn is not None
+                else None
+            )
+            observed.append(
+                {
+                    "in_transaction": conn.in_transaction if conn is not None else None,
+                    "l1_count": l1_count,
+                }
+            )
+            return real_dedup(
+                proposals,
+                conn,
+                near_threshold=near_threshold,
+                language=language,
+            )
+
+        monkeypatch.setattr(batch_mod, "dedup_proposals", spy_dedup)
+
+        r = client.post(
+            f"/v1/{project}/cold_start/import",
+            json={
+                "full_text": "第一章 开端\n陆天踏入青云宗。\n\n第二章 试炼\n他通过了外门考核。",
+                "dry_run": False,
+            },
+        )
+        assert r.status_code == 202
+        job_id = r.json()["job_id"]
+
+        deadline = time.monotonic() + 10.0
+        status = None
+        while time.monotonic() < deadline:
+            poll = client.get(f"/v1/{project}/cold_start/jobs/{job_id}")
+            assert poll.status_code == 200
+            status = poll.json()["status"]
+            if status in ("completed", "error"):
+                break
+            time.sleep(0.05)
+
+        assert status == "completed"
+        assert len(observed) == 1
+        assert observed[0]["in_transaction"] is False
+        assert observed[0]["l1_count"] == 0
+
+    def test_english_dedup_preloaded_scales_with_single_facts_query(self):
+        """英文大批量去重仅执行一次 facts 查询，无逐提案全表扫描。"""
+        import sqlite3
+        import time
+
+        from novelforge.coldstart import dedup_proposals
+        from novelforge.db.connection import init_db_from_conn
+
+        conn = sqlite3.connect(":memory:")
+        conn.row_factory = sqlite3.Row
+        init_db_from_conn(conn)
+        try:
+            canon_rows = [
+                (
+                    f"f_{i}",
+                    "character_trait",
+                    f"Character{i}",
+                    "Role",
+                    f"Title {i}",
+                    "canon",
+                    1,
+                    f"f_{i}",
+                )
+                for i in range(2000)
+            ]
+            conn.executemany(
+                "INSERT INTO facts(id, fact_type, subject, predicate, object, status,"
+                " valid_from_chapter, current_revision_id) VALUES(?,?,?,?,?,?,?,?)",
+                canon_rows,
+            )
+            conn.commit()
+
+            proposals = [
+                {
+                    "fact_type": "character_trait",
+                    "entity": f"character{i}",
+                    "new": {"predicate": "role", "object": f"title {i}"},
+                }
+                for i in range(500)
+            ] + [
+                {
+                    "fact_type": "character_trait",
+                    "entity": f"NewHero{i}",
+                    "new": {"predicate": "role", "object": f"wanderer {i}"},
+                }
+                for i in range(500)
+            ]
+
+            queries: list[str] = []
+            conn.set_trace_callback(queries.append)
+            t0 = time.perf_counter()
+            kept, dropped = dedup_proposals(proposals, conn, language="en-US")
+            elapsed = time.perf_counter() - t0
+            conn.set_trace_callback(None)
+
+            facts_queries = [q for q in queries if "facts" in q.lower()]
+            assert len(facts_queries) == 1
+            assert dropped == 500
+            assert len(kept) == 500
+            assert elapsed < 2.0
+        finally:
+            conn.close()
