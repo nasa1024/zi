@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { JSX } from 'react';
 import { Link, NavLink, Outlet, useLocation, useOutletContext, useParams } from 'react-router-dom';
 import { api } from '../../api/client';
@@ -13,9 +13,42 @@ import SkipLink from '../ui/SkipLink';
 import StoryFlowRail, { type StoryFlowStepKey } from './StoryFlowRail';
 import WorkspaceErrorBoundary from './WorkspaceErrorBoundary';
 
+export const FOCUS_MODE_STORAGE_KEY = 'zi.writing.focusMode';
+
+export function readFocusModePreference(
+  storage?: Pick<Storage, 'getItem'> | null,
+): boolean {
+  try {
+    const resolvedStorage = storage === undefined
+      ? (typeof window !== 'undefined' ? window.localStorage : null)
+      : storage;
+    return resolvedStorage?.getItem(FOCUS_MODE_STORAGE_KEY) === 'true';
+  } catch {
+    return false;
+  }
+}
+
+export function writeFocusModePreference(
+  enabled: boolean,
+  storage?: Pick<Storage, 'setItem'> | null,
+): boolean {
+  try {
+    const resolvedStorage = storage === undefined
+      ? (typeof window !== 'undefined' ? window.localStorage : null)
+      : storage;
+    if (!resolvedStorage) return false;
+    resolvedStorage.setItem(FOCUS_MODE_STORAGE_KEY, enabled ? 'true' : 'false');
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export interface WorkspaceOutletContext {
   project: ProjectResponse;
   refetchProjects: () => void;
+  focusMode: boolean;
+  toggleFocusMode: () => void;
 }
 
 export function useWorkspaceOutlet(): WorkspaceOutletContext {
@@ -155,6 +188,20 @@ export default function WorkspaceShell(): JSX.Element {
   const { online } = useHealth();
   const [restoring, setRestoring] = useState(false);
   const [restoreError, setRestoreError] = useState<string | null>(null);
+  const [focusMode, setFocusMode] = useState<boolean>(() => readFocusModePreference());
+  const isFirstFocusRenderRef = useRef(true);
+
+  useEffect(() => {
+    if (isFirstFocusRenderRef.current) {
+      isFirstFocusRenderRef.current = false;
+      return;
+    }
+    writeFocusModePreference(focusMode);
+  }, [focusMode]);
+
+  const toggleFocusMode = useCallback(() => {
+    setFocusMode((previous) => !previous);
+  }, []);
 
   if (loading && !project && !error) {
     return (
@@ -186,8 +233,10 @@ export default function WorkspaceShell(): JSX.Element {
       : Math.max(1, project.chapter_count);
   const sessionId = new URLSearchParams(location.search).get('session');
   const workspaceSearch = sessionId ? `?session=${encodeURIComponent(sessionId)}` : '';
+  const isWritingRoute = location.pathname.includes('/write/');
+  const activeFocusMode = focusMode && isWritingRoute;
   let currentStep: StoryFlowStepKey | null = null;
-  if (location.pathname.includes('/write/')) {
+  if (isWritingRoute) {
     currentStep = location.hash.includes('candidates')
       ? 'select'
       : location.hash.includes('proofread')
@@ -200,7 +249,7 @@ export default function WorkspaceShell(): JSX.Element {
   }
 
   return (
-    <div className="workspace-shell">
+    <div className={`workspace-shell${activeFocusMode ? ' is-focus-mode' : ''}`}>
       <SkipLink />
       <WorkspaceTopbar
         project={project}
@@ -210,12 +259,14 @@ export default function WorkspaceShell(): JSX.Element {
         online={online}
       />
 
-      <StoryFlowRail
-        projectId={project.project_id}
-        currentChapter={currentChapter}
-        currentStep={currentStep}
-        workspaceSearch={workspaceSearch}
-      />
+      {!activeFocusMode && (
+        <StoryFlowRail
+          projectId={project.project_id}
+          currentChapter={currentChapter}
+          currentStep={currentStep}
+          workspaceSearch={workspaceSearch}
+        />
+      )}
 
       {project.archived && (
         <div className="workspace-archived-banner" role="status" aria-live="polite">
@@ -250,7 +301,14 @@ export default function WorkspaceShell(): JSX.Element {
       )}
 
       <WorkspaceErrorBoundary resetKey={location.pathname}>
-        <Outlet context={{ project, refetchProjects: refetch } satisfies WorkspaceOutletContext} />
+        <Outlet
+          context={{
+            project,
+            refetchProjects: refetch,
+            focusMode,
+            toggleFocusMode,
+          } satisfies WorkspaceOutletContext}
+        />
       </WorkspaceErrorBoundary>
     </div>
   );
