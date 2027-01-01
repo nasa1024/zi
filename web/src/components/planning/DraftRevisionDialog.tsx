@@ -1,3 +1,4 @@
+import * as Tabs from '@radix-ui/react-tabs';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { JSX } from 'react';
 import { api } from '../../api/client';
@@ -6,11 +7,107 @@ import type {
   ChapterDraftRevisionSummary,
 } from '../../api/types';
 import { computeDraftLineDiff } from '../../utils/draftDiff';
+import type { DraftDiffResult } from '../../utils/draftDiff';
 import { userFacingError } from '../../utils/uiText';
 import AccessibleModal, {
   AccessibleModalDescription,
   AccessibleModalTitle,
 } from '../ui/AccessibleModal';
+import ConfirmDialog from '../ui/ConfirmDialog';
+import type { ConfirmDialogAction } from '../ui/ConfirmDialog';
+import ScrollableRegion from '../ui/ScrollableRegion';
+
+export interface DraftRevisionPreviewTabsProps {
+  viewMode: 'diff' | 'full';
+  onViewModeChange: (nextMode: 'diff' | 'full') => void;
+  loading: boolean;
+  loadError: string | null;
+  detail: ChapterDraftRevisionDetail | null;
+  diff: DraftDiffResult | null;
+}
+
+export function DraftRevisionPreviewTabs({
+  viewMode,
+  onViewModeChange,
+  loading,
+  loadError,
+  detail,
+  diff,
+}: DraftRevisionPreviewTabsProps): JSX.Element {
+  const showPreview = !loading && !loadError && detail != null && diff != null;
+
+  return (
+    <Tabs.Root
+      className="draft-revision-tabs-root"
+      value={viewMode}
+      onValueChange={(value) => {
+        if (value === 'diff' || value === 'full') {
+          onViewModeChange(value);
+        }
+      }}
+    >
+      <Tabs.List className="draft-revision-tabs" aria-label="修订预览模式">
+        <Tabs.Trigger
+          value="diff"
+          className={viewMode === 'diff' ? 'active' : ''}
+          disabled={loading}
+        >
+          差异对照
+        </Tabs.Trigger>
+        <Tabs.Trigger
+          value="full"
+          className={viewMode === 'full' ? 'active' : ''}
+          disabled={loading}
+        >
+          历史全文
+        </Tabs.Trigger>
+      </Tabs.List>
+
+      {loading && (
+        <div className="draft-revision-status" role="status">
+          正在读取历史修订正文…
+        </div>
+      )}
+
+      {loadError && (
+        <div className="workspace-banner" role="alert">
+          {loadError}
+        </div>
+      )}
+
+      <Tabs.Content value="diff" className="draft-revision-tab-panel" tabIndex={-1}>
+        {showPreview && (
+          <ScrollableRegion className="draft-revision-preview-box" label="与当前正文的差异">
+            {diff.identical ? (
+              <div className="draft-diff-identical">
+                该历史修订与当前编辑器中的正文完全一致。
+              </div>
+            ) : (
+              <div className="draft-diff-lines">
+                {diff.lines.map((line, index) => (
+                  <div key={`${line.kind}-${index}`} className={`draft-diff-line ${line.kind}`}>
+                    <span className="draft-diff-gutter" aria-hidden="true">
+                      {line.kind === 'added' ? '+' : line.kind === 'removed' ? '−' : ' '}
+                    </span>
+                    <span className="draft-diff-text">{line.text || '\u00a0'}</span>
+                  </div>
+                ))}
+              </div>
+            )}
+          </ScrollableRegion>
+        )}
+      </Tabs.Content>
+
+      <Tabs.Content value="full" className="draft-revision-tab-panel" tabIndex={-1}>
+        {showPreview && (
+          <ScrollableRegion className="draft-revision-preview-box" label="历史修订全文">
+            <pre className="draft-revision-fulltext">{detail.draft_text}</pre>
+          </ScrollableRegion>
+        )}
+      </Tabs.Content>
+    </Tabs.Root>
+  );
+}
 
 interface DraftRevisionDialogProps {
   projectId: string;
@@ -65,6 +162,7 @@ export default function DraftRevisionDialog({
   const [confirmStep, setConfirmStep] = useState<'idle' | 'confirm' | 'dirty-prompt'>('idle');
   const [savingBeforeRestore, setSavingBeforeRestore] = useState(false);
   const closeButtonRef = useRef<HTMLButtonElement | null>(null);
+  const restoreButtonRef = useRef<HTMLButtonElement | null>(null);
 
   const open = revision != null;
   const busy = restoring || savingBeforeRestore;
@@ -133,8 +231,10 @@ export default function DraftRevisionDialog({
     setRestoreError(null);
     try {
       await onRestore(revision);
+      setConfirmStep('idle');
     } catch (error: unknown) {
       setRestoreError(userFacingError(error, '恢复修订失败，请稍后重试。'));
+      setConfirmStep('idle');
     }
   };
 
@@ -146,22 +246,39 @@ export default function DraftRevisionDialog({
       const saved = await onSaveLocalFirst();
       if (!saved) {
         setRestoreError('当前修改尚未成功保存，已取消恢复。请先处理保存错误或选择放弃未保存修改。');
+        setConfirmStep('idle');
         return;
       }
       await onRestore(revision);
+      setConfirmStep('idle');
     } catch (error: unknown) {
       setRestoreError(userFacingError(error, '恢复修订失败，请稍后重试。'));
+      setConfirmStep('idle');
     } finally {
       setSavingBeforeRestore(false);
     }
   };
 
+  const confirmOpen = Boolean(revision) && confirmStep !== 'idle';
+  const hasLocalDraftToSave = currentText.trim().length > 0;
+  const isDirtyPrompt = confirmStep === 'dirty-prompt';
+
+  const dirtyDiscardAction: ConfirmDialogAction | undefined =
+    isDirtyPrompt && hasLocalDraftToSave
+      ? {
+          label: '放弃未保存修改并恢复',
+          busyLabel: '正在恢复…',
+          tone: 'danger',
+          onClick: executeRestore,
+        }
+      : undefined;
+
   return (
     <AccessibleModal
       open={open}
       onClose={onClose}
-      dismissible={!busy}
-      closeOnBackdropClick={!busy}
+      dismissible={!busy && !confirmOpen}
+      closeOnBackdropClick={!busy && !confirmOpen}
       overlayClassName="replan-backdrop"
       contentClassName="replan-dialog has-preview draft-revision-dialog"
       initialFocusRef={closeButtonRef}
@@ -210,65 +327,14 @@ export default function DraftRevisionDialog({
         </div>
       )}
 
-      <div className="draft-revision-tabs" role="tablist" aria-label="修订预览模式">
-        <button
-          type="button"
-          role="tab"
-          aria-selected={viewMode === 'diff'}
-          className={viewMode === 'diff' ? 'active' : ''}
-          onClick={() => setViewMode('diff')}
-          disabled={loading}
-        >
-          差异对照
-        </button>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={viewMode === 'full'}
-          className={viewMode === 'full' ? 'active' : ''}
-          onClick={() => setViewMode('full')}
-          disabled={loading}
-        >
-          历史全文
-        </button>
-      </div>
-
-      {loading && (
-        <div className="draft-revision-status" role="status">
-          正在读取历史修订正文…
-        </div>
-      )}
-
-      {loadError && (
-        <div className="workspace-banner" role="alert">
-          {loadError}
-        </div>
-      )}
-
-      {!loading && !loadError && detail && diff && (
-        <div className="draft-revision-preview-box" aria-label="历史修订只读内容">
-          {viewMode === 'diff' ? (
-            diff.identical ? (
-              <div className="draft-diff-identical">
-                该历史修订与当前编辑器中的正文完全一致。
-              </div>
-            ) : (
-              <div className="draft-diff-lines" role="region" aria-label="与当前正文的差异">
-                {diff.lines.map((line, index) => (
-                  <div key={`${line.kind}-${index}`} className={`draft-diff-line ${line.kind}`}>
-                    <span className="draft-diff-gutter" aria-hidden="true">
-                      {line.kind === 'added' ? '+' : line.kind === 'removed' ? '−' : ' '}
-                    </span>
-                    <span className="draft-diff-text">{line.text || '\u00a0'}</span>
-                  </div>
-                ))}
-              </div>
-            )
-          ) : (
-            <pre className="draft-revision-fulltext">{detail.draft_text}</pre>
-          )}
-        </div>
-      )}
+      <DraftRevisionPreviewTabs
+        viewMode={viewMode}
+        onViewModeChange={setViewMode}
+        loading={loading}
+        loadError={loadError}
+        detail={detail}
+        diff={diff}
+      />
 
       {restoreBlockedReason && (
         <div className="draft-revision-guard-banner" role="alert">
@@ -282,74 +348,13 @@ export default function DraftRevisionDialog({
         </div>
       )}
 
-      {confirmStep === 'dirty-prompt' && revision && (
-        <div className="draft-revision-confirm-box" role="alertdialog" aria-label="未保存修改处理">
-          <b>编辑器中有未保存的本地修改</b>
-          <p>
-            直接恢复会用第 {revision.revision_round} 次修订替换当前编辑器内容。你可以先将当前修改保存为一个新修订，或直接放弃未保存内容。
-          </p>
-          <div className="draft-revision-confirm-actions">
-            {currentText.trim().length > 0 && (
-              <button
-                type="button"
-                className="primary"
-                disabled={busy}
-                onClick={() => void handleSaveThenRestore()}
-              >
-                {savingBeforeRestore ? '正在保存并恢复…' : '先保存当前修改，再恢复此版本'}
-              </button>
-            )}
-            <button
-              type="button"
-              className="danger"
-              disabled={busy}
-              onClick={() => void executeRestore()}
-            >
-              {restoring ? '正在恢复…' : '放弃未保存修改并恢复'}
-            </button>
-            <button
-              type="button"
-              disabled={busy}
-              onClick={() => setConfirmStep('idle')}
-            >
-              取消
-            </button>
-          </div>
-        </div>
-      )}
-
-      {confirmStep === 'confirm' && revision && (
-        <div className="draft-revision-confirm-box" role="alertdialog" aria-label="确认恢复修订">
-          <b>确认恢复为第 {revision.revision_round} 次修订？</b>
-          <p>
-            系统会将该版本正文追加保存为新的最新修订，当前版本也会保留在历史列表中，随时可以撤销回退。
-          </p>
-          <div className="draft-revision-confirm-actions">
-            <button
-              type="button"
-              className="primary"
-              disabled={busy}
-              onClick={() => void executeRestore()}
-            >
-              {restoring ? '正在恢复…' : '确认恢复'}
-            </button>
-            <button
-              type="button"
-              disabled={busy}
-              onClick={() => setConfirmStep('idle')}
-            >
-              取消
-            </button>
-          </div>
-        </div>
-      )}
-
       <div className="replan-actions">
         <button type="button" onClick={onClose} disabled={busy}>
           关闭
         </button>
-        {revision && (!revision.is_current || dirty) && confirmStep === 'idle' && (
+        {revision && (!revision.is_current || dirty) && (
           <button
+            ref={restoreButtonRef}
             type="button"
             className="primary"
             disabled={!canStartRestore || busy}
@@ -359,6 +364,34 @@ export default function DraftRevisionDialog({
           </button>
         )}
       </div>
+
+      <ConfirmDialog
+        open={confirmOpen}
+        kicker={isDirtyPrompt ? '未保存修改处理' : '确认恢复修订'}
+        title={
+          isDirtyPrompt
+            ? '编辑器中有未保存的本地修改'
+            : `确认恢复为第 ${revision?.revision_round ?? 0} 次修订？`
+        }
+        description={
+          isDirtyPrompt
+            ? `直接恢复会用第 ${revision?.revision_round ?? 0} 次修订替换当前编辑器内容。你可以先将当前修改保存为一个新修订，或直接放弃未保存内容。`
+            : '系统会将该版本正文追加保存为新的最新修订，当前版本也会保留在历史列表中，随时可以撤销回退。'
+        }
+        cancelLabel="取消"
+        confirmLabel={
+          isDirtyPrompt
+            ? (hasLocalDraftToSave ? '先保存当前修改，再恢复此版本' : '放弃未保存修改并恢复')
+            : '确认恢复'
+        }
+        confirmTone={isDirtyPrompt && !hasLocalDraftToSave ? 'danger' : 'default'}
+        busyLabel={isDirtyPrompt && hasLocalDraftToSave ? '正在保存并恢复…' : '正在恢复…'}
+        busy={busy}
+        secondaryAction={dirtyDiscardAction}
+        returnFocusRef={restoreButtonRef}
+        onCancel={() => setConfirmStep('idle')}
+        onConfirm={isDirtyPrompt && hasLocalDraftToSave ? handleSaveThenRestore : executeRestore}
+      />
     </AccessibleModal>
   );
 }

@@ -5,16 +5,26 @@ import AccessibleModal, {
   AccessibleModalTitle,
 } from './AccessibleModal';
 
+export interface ConfirmDialogAction {
+  label: string;
+  busyLabel?: string;
+  tone?: 'default' | 'primary' | 'danger';
+  disabled?: boolean;
+  onClick: () => void | Promise<void>;
+}
+
 export interface ConfirmDialogProps {
   open: boolean;
   title: string;
   description: string;
   kicker?: string;
   confirmLabel?: string;
+  confirmTone?: 'default' | 'danger';
   cancelLabel?: string;
   busyLabel?: string;
   busy?: boolean;
   closeAriaLabel?: string;
+  secondaryAction?: ConfirmDialogAction;
   returnFocusRef?: RefObject<HTMLElement | null>;
   onCancel: () => void;
   onConfirm: () => void | Promise<void>;
@@ -26,17 +36,19 @@ export default function ConfirmDialog({
   description,
   kicker,
   confirmLabel = '确认',
+  confirmTone = 'default',
   cancelLabel = '取消',
   busyLabel,
   busy = false,
   closeAriaLabel = '关闭确认框',
+  secondaryAction,
   returnFocusRef,
   onCancel,
   onConfirm,
 }: ConfirmDialogProps): JSX.Element {
-  const [submitting, setSubmitting] = useState(false);
+  const [activeAction, setActiveAction] = useState<'confirm' | 'secondary' | null>(null);
   const cancelRef = useRef<HTMLButtonElement | null>(null);
-  const isBusy = busy || submitting;
+  const isBusy = busy || activeAction !== null;
 
   const handleCancel = (): void => {
     if (isBusy) return;
@@ -45,13 +57,30 @@ export default function ConfirmDialog({
 
   const handleConfirm = async (): Promise<void> => {
     if (isBusy) return;
-    setSubmitting(true);
+    setActiveAction('confirm');
     try {
       await onConfirm();
     } finally {
-      setSubmitting(false);
+      setActiveAction(null);
     }
   };
+
+  const handleSecondaryAction = async (): Promise<void> => {
+    if (isBusy || !secondaryAction || secondaryAction.disabled) return;
+    setActiveAction('secondary');
+    try {
+      await secondaryAction.onClick();
+    } finally {
+      setActiveAction(null);
+    }
+  };
+
+  const confirmBusy = activeAction === 'confirm' || (busy && activeAction === null);
+  const secondaryBusy = activeAction === 'secondary';
+  const secondaryToneClass = secondaryAction?.tone && secondaryAction.tone !== 'default'
+    ? ` ${secondaryAction.tone}`
+    : '';
+  const confirmToneClass = confirmTone === 'danger' ? ' danger' : '';
 
   return (
     <AccessibleModal
@@ -91,13 +120,25 @@ export default function ConfirmDialog({
         >
           {cancelLabel}
         </button>
+        {secondaryAction && (
+          <button
+            type="button"
+            className={`confirm-modal-secondary${secondaryToneClass}`}
+            onClick={() => void handleSecondaryAction()}
+            disabled={isBusy || secondaryAction.disabled}
+          >
+            {secondaryBusy
+              ? (secondaryAction.busyLabel ?? `${secondaryAction.label}中…`)
+              : secondaryAction.label}
+          </button>
+        )}
         <button
           type="button"
-          className="confirm-modal-confirm"
+          className={`confirm-modal-confirm${confirmToneClass}`}
           onClick={() => void handleConfirm()}
           disabled={isBusy}
         >
-          {isBusy ? (busyLabel ?? `${confirmLabel}中…`) : confirmLabel}
+          {confirmBusy ? (busyLabel ?? `${confirmLabel}中…`) : confirmLabel}
         </button>
       </div>
     </AccessibleModal>

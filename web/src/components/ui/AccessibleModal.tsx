@@ -35,6 +35,7 @@ export default function AccessibleModal({
   children,
 }: AccessibleModalProps): JSX.Element {
   const restoreFocusRef = useRef<HTMLElement | null>(null);
+  const contentRef = useRef<HTMLDivElement | null>(null);
 
   const ariaProps: {
     'aria-label'?: string;
@@ -59,6 +60,7 @@ export default function AccessibleModal({
       <Dialog.Portal>
         <Dialog.Overlay className={overlayClassName}>
           <Dialog.Content
+            ref={contentRef}
             className={contentClassName}
             {...ariaProps}
             onOpenAutoFocus={(event) => {
@@ -81,7 +83,20 @@ export default function AccessibleModal({
             }}
             onEscapeKeyDown={(event) => {
               if (!dismissible) {
+                if (
+                  !(event.target instanceof Node)
+                  || contentRef.current?.contains(event.target)
+                ) {
+                  event.preventDefault();
+                }
+              }
+            }}
+            onKeyDown={(event) => {
+              if (event.key !== 'Escape' || event.nativeEvent.isComposing) return;
+              event.stopPropagation();
+              if (dismissible && !event.defaultPrevented) {
                 event.preventDefault();
+                onClose();
               }
             }}
             onPointerDownOutside={(event) => {
