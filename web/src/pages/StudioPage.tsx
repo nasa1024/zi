@@ -10,6 +10,7 @@ import type { CreateProjectCreatedOptions } from '../components/studio/CreatePro
 import ImportManuscriptModal from '../components/studio/ImportManuscriptModal';
 import type { ImportResumeTarget } from '../components/studio/ImportManuscriptModal';
 import ExportMenu from '../components/ui/ExportMenu';
+import type { ExportMenuOption } from '../components/ui/ExportMenu';
 import SkipLink from '../components/ui/SkipLink';
 import { LoadingStatus } from '../components/ui/StatusBanner';
 import { useDocumentTitle } from '../hooks/useDocumentTitle';
@@ -70,6 +71,16 @@ interface ShelfBanner {
   actionLabel?: string;
   actionFilter?: ShelfFilter;
 }
+
+export const STUDIO_BOOK_EXPORT_OPTIONS: ExportMenuOption[] = [
+  { id: 'book-md', label: '全书 Markdown (.md)', detail: '按章升序合并正文', params: { format: 'md', scope: 'book' } },
+  { id: 'book-md-bible', label: '全书 + 世界观 (.md)', detail: '附带世界观设定集附录', params: { format: 'md', scope: 'book', include_bible: true } },
+  { id: 'book-txt', label: '全书纯文本 (.txt)', detail: '适合本地阅读与备份', params: { format: 'txt', scope: 'book' } },
+  { id: 'book-docx', label: '全书 Word 文档 (.docx)', detail: '含分卷与世界观设定集附录', params: { format: 'docx', scope: 'book', include_bible: true } },
+  { id: 'book-epub', label: '全书电子书 (.epub)', detail: '含目录与世界观设定集', params: { format: 'epub', scope: 'book', include_bible: true } },
+  { id: 'bible-md', label: '世界观设定集 (.md)', detail: '仅导出已确认设定', params: { format: 'md', scope: 'bible' } },
+  { id: 'bible-txt', label: '世界观纯文本 (.txt)', detail: '纯文本格式世界观', params: { format: 'txt', scope: 'bible' } },
+];
 
 function archivedStatusForProject(project: ProjectResponse): ShelfStatus {
   return {
@@ -448,6 +459,18 @@ export default function StudioPage(): JSX.Element {
     }
   }, [addProject, refetch, restoringId]);
 
+  const handleExportSuccess = useCallback((filename: string) => {
+    setActionError(null);
+    setBanner({
+      message: `已开始下载：${filename}`,
+    });
+  }, []);
+
+  const handleExportError = useCallback((message: string) => {
+    setBanner(null);
+    setActionError(message);
+  }, []);
+
   const activeCards = useMemo(() => activeProjects.map((project, index) => {
     const lookup = sessionByProject[project.project_id] ?? { state: 'loading' };
     return {
@@ -782,13 +805,9 @@ export default function StudioPage(): JSX.Element {
                             buttonClassName="shelf-export-btn"
                             align="right"
                             placement="up"
-                            options={[
-                              { id: 'book-md', label: '全书 Markdown (.md)', detail: '按章升序合并正文', params: { format: 'md', scope: 'book' } },
-                              { id: 'book-md-bible', label: '全书 + 世界观 (.md)', detail: '附带 Story Bible 附录', params: { format: 'md', scope: 'book', include_bible: true } },
-                              { id: 'book-txt', label: '全书纯文本 (.txt)', detail: '适合本地阅读与备份', params: { format: 'txt', scope: 'book' } },
-                              { id: 'bible-md', label: '世界观设定集 (.md)', detail: '仅导出已确认设定', params: { format: 'md', scope: 'bible' } },
-                              { id: 'bible-txt', label: '世界观纯文本 (.txt)', detail: '纯文本格式世界观', params: { format: 'txt', scope: 'bible' } },
-                            ]}
+                            onSuccess={handleExportSuccess}
+                            onError={handleExportError}
+                            options={STUDIO_BOOK_EXPORT_OPTIONS}
                           />
                           <button
                             type="button"
@@ -809,13 +828,9 @@ export default function StudioPage(): JSX.Element {
                             buttonClassName="shelf-export-btn"
                             align="right"
                             placement="up"
-                            options={[
-                              { id: 'book-md', label: '全书 Markdown (.md)', detail: '按章升序合并正文', params: { format: 'md', scope: 'book' } },
-                              { id: 'book-md-bible', label: '全书 + 世界观 (.md)', detail: '附带 Story Bible 附录', params: { format: 'md', scope: 'book', include_bible: true } },
-                              { id: 'book-txt', label: '全书纯文本 (.txt)', detail: '适合本地阅读与备份', params: { format: 'txt', scope: 'book' } },
-                              { id: 'bible-md', label: '世界观设定集 (.md)', detail: '仅导出已确认设定', params: { format: 'md', scope: 'bible' } },
-                              { id: 'bible-txt', label: '世界观纯文本 (.txt)', detail: '纯文本格式世界观', params: { format: 'txt', scope: 'bible' } },
-                            ]}
+                            onSuccess={handleExportSuccess}
+                            onError={handleExportError}
+                            options={STUDIO_BOOK_EXPORT_OPTIONS}
                           />
                           <button
                             type="button"
