@@ -667,7 +667,7 @@
 .forge-stage i { width: 7px; height: 7px; border-radius: 50%; background: var(--blue); }
 .forge-stage.blocked i { background: var(--pink); }
 .forge-stage.ok i { background: var(--lime); }
-.manuscript-paper { position: relative; min-height: 65vh; border: var(--bd); border-radius: 4px 18px 18px 4px; background: var(--cream); box-shadow: 8px 8px 0 var(--ink); overflow: hidden; }
+.manuscript-paper { position: relative; min-height: 65vh; border: var(--bd); border-radius: 4px 18px 18px 4px; background: var(--cream); box-shadow: 8px 8px 0 var(--ink); overflow: clip; }
 .manuscript-paper::before {
   content: '';
   position: absolute;

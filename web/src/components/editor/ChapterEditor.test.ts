@@ -2,6 +2,12 @@ import { createElement, createRef } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import ChapterEditor from './ChapterEditor';
+import {
+  createPassageUndoSnapshot,
+  isPassageUndoValid,
+  isUndoKeyShortcut,
+  splicePassageReplacement,
+} from './passageUtils';
 
 describe('ChapterEditor', () => {
   it('shows an unknown target instead of inventing a word count', () => {
@@ -127,5 +133,61 @@ describe('ChapterEditor', () => {
     expect(markup).toContain('光标续写');
     expect(markup).not.toContain('readOnly');
     expect(markup).toContain('disabled=""');
+    expect(markup).toContain('passage-overlay-anchor');
+    expect(markup).toContain('passage-overlay-stack');
+  });
+
+  it('creates a pre-accept undo snapshot with clamped selection offsets for rewrite and continue', () => {
+    const previousText = '前文。林默推开铁门。后文。';
+    const start = previousText.indexOf('林默推开铁门。');
+    const end = start + '林默推开铁门。'.length;
+    const { nextText } = splicePassageReplacement(
+      previousText,
+      start,
+      end,
+      '林默猛地推开生锈的铁门。',
+      'rewrite',
+    );
+
+    const undoSnapshot = createPassageUndoSnapshot(previousText, nextText, {
+      start,
+      end,
+      action: 'rewrite',
+    });
+
+    expect(undoSnapshot).toEqual({
+      previousText,
+      acceptedText: nextText,
+      previousSelectionStart: start,
+      previousSelectionEnd: end,
+      action: 'rewrite',
+    });
+
+    const clamped = createPassageUndoSnapshot('短文本', '短文本续写', {
+      start: -5,
+      end: 99,
+      action: 'continue',
+    });
+    expect(clamped.previousSelectionStart).toBe(0);
+    expect(clamped.previousSelectionEnd).toBe('短文本'.length);
+    expect(clamped.action).toBe('continue');
+  });
+
+  it('matches Ctrl+Z and Cmd+Z without Shift/Alt and invalidates stale undo snapshots after manual edits', () => {
+    expect(isUndoKeyShortcut({ ctrlKey: true, metaKey: false, shiftKey: false, altKey: false, key: 'z' })).toBe(true);
+    expect(isUndoKeyShortcut({ ctrlKey: false, metaKey: true, shiftKey: false, altKey: false, key: 'Z' })).toBe(true);
+    expect(isUndoKeyShortcut({ ctrlKey: true, metaKey: false, shiftKey: true, altKey: false, key: 'z' })).toBe(false);
+    expect(isUndoKeyShortcut({ ctrlKey: false, metaKey: true, shiftKey: true, altKey: false, key: 'z' })).toBe(false);
+    expect(isUndoKeyShortcut({ ctrlKey: true, metaKey: false, shiftKey: false, altKey: true, key: 'z' })).toBe(false);
+    expect(isUndoKeyShortcut({ ctrlKey: false, metaKey: false, shiftKey: false, altKey: false, key: 'z' })).toBe(false);
+
+    const snapshot = createPassageUndoSnapshot('原文段落。', '改写后段落。', {
+      start: 0,
+      end: 5,
+      action: 'rewrite',
+    });
+    expect(isPassageUndoValid('改写后段落。', snapshot)).toBe(true);
+    expect(isPassageUndoValid('改写后段落。手写补充。', snapshot)).toBe(false);
+    expect(isPassageUndoValid('改写后段落。', null)).toBe(false);
   });
 });

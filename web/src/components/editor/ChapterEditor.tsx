@@ -7,14 +7,18 @@ import { agentStageLabel, contentLanguageLabel, userFacingError } from '../../ut
 import ProgressMeter from '../ui/ProgressMeter';
 import {
   computeInlineDiff,
+  createPassageUndoSnapshot,
   extractSelectionContext,
   hasActionableSelection,
+  isPassageUndoValid,
   isSelectionStale,
+  isUndoKeyShortcut,
   PASSAGE_MAX_INSTRUCTION_CHARS,
   PASSAGE_MAX_SELECTED_CHARS,
   readTextareaSelection,
   splicePassageReplacement,
   type PassageSelectionSnapshot,
+  type PassageUndoSnapshot,
   type TextSelectionSpan,
 } from './passageUtils';
 import '../../styles/writing-redesign.css';
@@ -200,12 +204,15 @@ export default function ChapterEditor({
   const [passageProposedText, setPassageProposedText] = useState<string>('');
   const [passageError, setPassageError] = useState<string | null>(null);
   const [passageMeta, setPassageMeta] = useState<{ tokens?: number; usd?: number; model?: string } | null>(null);
+  const [passageUndoSnapshot, setPassageUndoSnapshot] = useState<PassageUndoSnapshot | null>(null);
   const passageAbortRef = useRef<AbortController | null>(null);
+  const suppressNextSelectRef = useRef<boolean>(false);
 
   const passageEnabled = canEdit && Boolean(projectId || onRevisePassageStream);
   const effectivePassageOpen = Boolean(passageOpen || passageSnapshot != null);
   const selectionStale = isSelectionStale(text, passageSnapshot);
   const selectionTooLong = Boolean(selection && selection.text.length > PASSAGE_MAX_SELECTED_CHARS);
+  const activeUndoSnapshot = isPassageUndoValid(text, passageUndoSnapshot) ? passageUndoSnapshot : null;
   const showSelectionToolbar = passageEnabled && hasActionableSelection(selection) && passageSnapshot == null;
 
   const diffSegments = useMemo(
@@ -241,8 +248,15 @@ export default function ChapterEditor({
     setPassageProposedText('');
     setPassageError(null);
     setPassageMeta(null);
+    setPassageUndoSnapshot(null);
     onPassageOpenChange?.(false);
   }, [chapter, projectId, onPassageOpenChange]);
+
+  useEffect(() => {
+    if (passageUndoSnapshot && text !== passageUndoSnapshot.acceptedText) {
+      setPassageUndoSnapshot(null);
+    }
+  }, [passageUndoSnapshot, text]);
 
   useEffect(() => () => {
     passageAbortRef.current?.abort();
@@ -261,6 +275,19 @@ export default function ChapterEditor({
     }
   }, [textareaRef]);
 
+  const handleTextareaSelect = useCallback((): void => {
+    if (suppressNextSelectRef.current) {
+      suppressNextSelectRef.current = false;
+      return;
+    }
+    syncSelection();
+  }, [syncSelection]);
+
+  const handleInteractiveSelectionSync = useCallback((): void => {
+    suppressNextSelectRef.current = false;
+    syncSelection();
+  }, [syncSelection]);
+
   const runPassageRequest = useCallback(async (snapshot: PassageSelectionSnapshot): Promise<void> => {
     const streamFn = onRevisePassageStream ?? api.revisePassageStream;
     const effectiveProjectId = projectId ?? '';
@@ -270,6 +297,7 @@ export default function ChapterEditor({
     const controller = new AbortController();
     passageAbortRef.current = controller;
 
+    setPassageUndoSnapshot(null);
     setPassageSnapshot(snapshot);
     setPassageStreaming(true);
     setPassageStageText('正在准备段落上下文…');
@@ -401,6 +429,8 @@ export default function ChapterEditor({
       passageProposedText,
       passageSnapshot.action,
     );
+    const undoSnapshot = createPassageUndoSnapshot(text, nextText, passageSnapshot);
+    setPassageUndoSnapshot(undoSnapshot);
     onChange(nextText);
     setSelection(null);
     setCustomInstruction('');
@@ -408,11 +438,28 @@ export default function ChapterEditor({
     window.requestAnimationFrame(() => {
       const el = textareaRef.current;
       if (el) {
+        suppressNextSelectRef.current = true;
         el.focus();
         el.setSelectionRange(nextCursorStart, nextCursorEnd);
       }
     });
   }, [closePassagePopover, onChange, passageProposedText, passageSnapshot, passageStreaming, selectionStale, text, textareaRef]);
+
+  const undoPassage = useCallback((): void => {
+    if (!isPassageUndoValid(text, passageUndoSnapshot)) return;
+    const { previousText, previousSelectionStart, previousSelectionEnd } = passageUndoSnapshot;
+    setPassageUndoSnapshot(null);
+    setSelection(null);
+    onChange(previousText);
+    window.requestAnimationFrame(() => {
+      const el = textareaRef.current;
+      if (el) {
+        suppressNextSelectRef.current = true;
+        el.focus();
+        el.setSelectionRange(previousSelectionStart, previousSelectionEnd);
+      }
+    });
+  }, [onChange, passageUndoSnapshot, text, textareaRef]);
 
   const retryPassage = useCallback((): void => {
     if (!passageSnapshot || passageStreaming || selectionStale) return;
@@ -653,7 +700,7 @@ export default function ChapterEditor({
                 className="passage-continue-trigger"
                 onMouseDown={(event) => event.preventDefault()}
                 onClick={() => startPassageAction('continue')}
-                disabled={passageStreaming}
+                disabled={passageStreaming || passageSnapshot != null}
                 title="在当前光标位置续写 2-3 句（⌘/Ctrl + Shift + Enter）"
               >
                 ✦ 光标续写
@@ -663,7 +710,9 @@ export default function ChapterEditor({
           </div>
         </div>
 
-        {showSelectionToolbar && selection && (
+        <div className="passage-overlay-anchor">
+          <div className="passage-overlay-stack">
+            {showSelectionToolbar && selection && (
           <div
             className="passage-floating-toolbar"
             role="toolbar"
@@ -870,29 +919,79 @@ export default function ChapterEditor({
           </section>
         )}
 
+            {activeUndoSnapshot && !passageSnapshot && (
+              <section
+                className="passage-undo-banner"
+                role="region"
+                aria-label="撤销段落改写"
+                aria-live="polite"
+              >
+                <div className="passage-undo-copy">
+                  <span className="passage-diff-badge">
+                    {PASSAGE_ACTION_LABELS[activeUndoSnapshot.action]}
+                  </span>
+                  <span>已采用{PASSAGE_ACTION_LABELS[activeUndoSnapshot.action]}建议</span>
+                  <span className="passage-undo-hint">⌘/Ctrl + Z 可撤销</span>
+                </div>
+                <div className="passage-undo-actions">
+                  <button
+                    type="button"
+                    className="passage-undo-btn"
+                    onMouseDown={(event) => event.preventDefault()}
+                    onClick={undoPassage}
+                  >
+                    撤销改写
+                  </button>
+                  <button
+                    type="button"
+                    className="passage-toolbar-dismiss"
+                    onMouseDown={(event) => event.preventDefault()}
+                    onClick={() => setPassageUndoSnapshot(null)}
+                    aria-label="关闭撤销提示"
+                  >
+                    ×
+                  </button>
+                </div>
+              </section>
+            )}
+          </div>
+        </div>
+
         <textarea
           ref={textareaRef}
           value={text}
           readOnly={!canEdit}
-          onChange={(event) => onChange(event.target.value)}
-          onSelect={syncSelection}
-          onMouseUp={syncSelection}
-          onKeyUp={syncSelection}
+          onChange={(event) => {
+            const nextValue = event.target.value;
+            if (passageUndoSnapshot && nextValue !== passageUndoSnapshot.acceptedText) {
+              setPassageUndoSnapshot(null);
+            }
+            onChange(nextValue);
+          }}
+          onSelect={handleTextareaSelect}
+          onMouseUp={handleInteractiveSelectionSync}
+          onKeyUp={handleInteractiveSelectionSync}
           onKeyDown={(event) => {
             if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 's') {
               event.preventDefault();
               onSave();
               return;
             }
-            if ((event.metaKey || event.ctrlKey) && event.shiftKey && event.key === 'Enter' && passageEnabled) {
+            if (isUndoKeyShortcut(event) && activeUndoSnapshot != null) {
+              event.preventDefault();
+              undoPassage();
+              return;
+            }
+            if ((event.metaKey || event.ctrlKey) && event.shiftKey && event.key === 'Enter' && passageEnabled && passageSnapshot == null) {
               event.preventDefault();
               startPassageAction('continue');
               return;
             }
-            if (event.key === 'Escape' && (passageSnapshot != null || selection != null)) {
+            if (event.key === 'Escape' && (passageSnapshot != null || selection != null || activeUndoSnapshot != null)) {
               event.preventDefault();
               if (passageSnapshot != null) closePassagePopover();
-              else setSelection(null);
+              else if (selection != null) setSelection(null);
+              else setPassageUndoSnapshot(null);
             }
           }}
           aria-label={`第 ${chapter} 章正文`}

@@ -995,17 +995,37 @@
   cursor: not-allowed;
 }
 
+.passage-overlay-anchor {
+  position: sticky;
+  top: 8px;
+  z-index: 4;
+  height: 0;
+  overflow: visible;
+  pointer-events: none;
+}
+
+.passage-overlay-stack {
+  position: absolute;
+  top: 0;
+  right: 0;
+  left: 0;
+  display: grid;
+  gap: 8px;
+  pointer-events: none;
+}
+
 .passage-floating-toolbar {
   position: relative;
   z-index: 4;
   display: grid;
   gap: 8px;
-  margin: 10px 18px 0 43px;
+  margin: 8px 18px 0 43px;
   padding: 10px 12px;
   border: 2px solid var(--ink);
   border-radius: 13px;
   background: var(--cream);
   box-shadow: 4px 4px 0 var(--ink);
+  pointer-events: auto;
 }
 
 .passage-toolbar-actions {
@@ -1123,12 +1143,13 @@
   z-index: 4;
   display: grid;
   gap: 10px;
-  margin: 10px 18px 0 43px;
+  margin: 8px 18px 0 43px;
   padding: 12px 14px;
   border: 2px solid var(--ink);
   border-radius: 14px;
   background: color-mix(in srgb, var(--cream) 90%, var(--cream-2));
   box-shadow: 5px 5px 0 var(--ink);
+  pointer-events: auto;
 }
 
 .passage-diff-head {
@@ -1303,10 +1324,76 @@
   cursor: not-allowed;
 }
 
+.passage-undo-banner {
+  position: relative;
+  z-index: 4;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  margin: 8px 18px 0 43px;
+  padding: 8px 12px;
+  border: 2px solid var(--ink);
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--cream) 88%, var(--lime));
+  box-shadow: 4px 4px 0 var(--ink);
+  pointer-events: auto;
+}
+
+.passage-undo-copy {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  color: var(--ink);
+  font: 600 .7rem/1.3 var(--font-body);
+}
+
+.passage-undo-hint {
+  color: var(--ink-soft);
+  font: 500 .58rem/1 var(--font-mono);
+}
+
+.passage-undo-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+}
+
+.passage-undo-btn {
+  min-height: 28px;
+  padding: 4px 12px;
+  border: 1.5px solid var(--ink);
+  border-radius: 999px;
+  background: var(--lime);
+  color: var(--ink);
+  cursor: pointer;
+  font: 700 .66rem/1 var(--font-cn);
+  transition: transform .1s, box-shadow .1s;
+}
+
+.passage-undo-btn:hover {
+  transform: translate(-1px, -1px);
+  box-shadow: 2px 2px 0 var(--ink);
+}
+
 @media (max-width: 760px) {
   .passage-floating-toolbar,
-  .passage-diff-popover {
+  .passage-diff-popover,
+  .passage-undo-banner {
     margin: 8px 12px 0 35px;
+  }
+
+  .passage-diff-popover {
+    max-height: min(62vh, 420px);
+    overflow-y: auto;
+  }
+
+  .passage-diff-text {
+    max-height: 120px;
   }
 
   .passage-diff-grid {
