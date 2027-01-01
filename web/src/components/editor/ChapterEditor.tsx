@@ -161,6 +161,202 @@ function stageEta(stages: SSEStageEvent[]): string | null {
   return `${Math.max(1, Math.round(seconds))} 秒后完成`;
 }
 
+export type ManuscriptEscapeTarget = 'popover' | 'toolbar' | 'undo' | null;
+
+export function resolveManuscriptEscapeTarget(state: {
+  hasPopover: boolean;
+  hasSelection: boolean;
+  hasUndo: boolean;
+}): ManuscriptEscapeTarget {
+  if (state.hasPopover) return 'popover';
+  if (state.hasSelection) return 'toolbar';
+  if (state.hasUndo) return 'undo';
+  return null;
+}
+
+export function scheduleTextareaFocusRestore(
+  textareaRef: RefObject<HTMLTextAreaElement | null>,
+  suppressNextSelectRef: RefObject<boolean>,
+  range?: { start: number; end: number } | null,
+  scheduleFrame: (cb: () => void) => number = (cb) => window.requestAnimationFrame(cb),
+): void {
+  scheduleFrame(() => {
+    const el = textareaRef.current;
+    if (!el) return;
+    suppressNextSelectRef.current = true;
+    el.focus();
+    if (range) {
+      const max = el.value.length;
+      const start = Math.max(0, Math.min(range.start, max));
+      const end = Math.max(start, Math.min(range.end, max));
+      el.setSelectionRange(start, end);
+    }
+  });
+}
+
+export interface PassageDiffPopoverProps {
+  popoverRef?: RefObject<HTMLElement | null>;
+  snapshot: PassageSelectionSnapshot;
+  streaming: boolean;
+  stageText: string;
+  proposedText: string;
+  error: string | null;
+  selectionStale: boolean;
+  meta: { tokens?: number; usd?: number; model?: string } | null;
+  numberLocale: string;
+  diffSegments: ReturnType<typeof computeInlineDiff>;
+  onAccept: () => void;
+  onRetry: () => void;
+  onClose: () => void;
+}
+
+export function PassageDiffPopover({
+  popoverRef,
+  snapshot,
+  streaming,
+  stageText,
+  proposedText,
+  error,
+  selectionStale,
+  meta,
+  numberLocale,
+  diffSegments,
+  onAccept,
+  onRetry,
+  onClose,
+}: PassageDiffPopoverProps): JSX.Element {
+  const originalLabel = snapshot.action === 'continue' ? '光标前文' : '原文';
+  const proposedLabel = snapshot.action === 'continue' ? '建议续写' : '建议改写';
+
+  return (
+    <section
+      ref={popoverRef}
+      className="passage-diff-popover"
+      tabIndex={-1}
+      role="region"
+      aria-label="段落改写预览"
+      aria-live="polite"
+    >
+      <div className="passage-diff-head">
+        <div className="passage-diff-title">
+          <span className="passage-diff-badge">
+            {PASSAGE_ACTION_LABELS[snapshot.action]}
+          </span>
+          <strong>
+            {snapshot.action === 'continue' ? '光标续写预览' : '局部改写对比'}
+          </strong>
+          {snapshot.instruction && (
+            <span className="passage-diff-instruction">
+              指令：{snapshot.instruction}
+            </span>
+          )}
+        </div>
+        <div className="passage-diff-meta">
+          {meta?.tokens != null && (
+            <span>{meta.tokens.toLocaleString(numberLocale)} tokens</span>
+          )}
+          <button
+            type="button"
+            className="passage-toolbar-dismiss"
+            onClick={onClose}
+            aria-label="关闭段落预览"
+          >
+            ×
+          </button>
+        </div>
+      </div>
+
+      {streaming && (
+        <div className="passage-diff-loading">
+          <span className="nf-spin" aria-hidden="true" />
+          <span>{stageText || '正在生成建议…'}</span>
+        </div>
+      )}
+
+      {error && (
+        <div className="passage-diff-error" role="alert">
+          {error}
+        </div>
+      )}
+
+      {selectionStale && (
+        <div className="passage-diff-stale" role="alert">
+          正文在请求期间已变动，原选区偏移已失效。请重新选择段落或放弃本次建议，以免覆盖你的手动修改。
+        </div>
+      )}
+
+      {proposedText && (
+        <div className="passage-diff-grid">
+          <div className="passage-diff-col is-original">
+            <span className="passage-diff-col-label">{originalLabel}</span>
+            <div
+              className="passage-diff-text"
+              tabIndex={0}
+              role="region"
+              aria-label={`${originalLabel}内容`}
+            >
+              {snapshot.action === 'continue'
+                ? (snapshot.fullText.slice(Math.max(0, snapshot.end - 160), snapshot.end) || '（章首光标）')
+                : diffSegments.map((seg, idx) => (
+                  seg.type === 'added'
+                    ? null
+                    : seg.type === 'removed'
+                      ? <del key={idx}>{seg.text}</del>
+                      : <span key={idx}>{seg.text}</span>
+                ))}
+            </div>
+          </div>
+          <div className="passage-diff-col is-proposed">
+            <span className="passage-diff-col-label">{proposedLabel}</span>
+            <div
+              className="passage-diff-text"
+              tabIndex={0}
+              role="region"
+              aria-label={`${proposedLabel}内容`}
+            >
+              {snapshot.action === 'continue'
+                ? <ins>{proposedText}</ins>
+                : diffSegments.map((seg, idx) => (
+                  seg.type === 'removed'
+                    ? null
+                    : seg.type === 'added'
+                      ? <ins key={idx}>{seg.text}</ins>
+                      : <span key={idx}>{seg.text}</span>
+                ))}
+            </div>
+          </div>
+        </div>
+      )}
+
+      <div className="passage-diff-actions">
+        <button
+          type="button"
+          className="passage-btn-accept"
+          onClick={onAccept}
+          disabled={streaming || !proposedText || selectionStale}
+        >
+          采用
+        </button>
+        <button
+          type="button"
+          className="passage-btn-secondary"
+          onClick={onRetry}
+          disabled={streaming || selectionStale}
+        >
+          重试
+        </button>
+        <button
+          type="button"
+          className="passage-btn-secondary"
+          onClick={onClose}
+        >
+          {streaming ? '取消' : '放弃'}
+        </button>
+      </div>
+    </section>
+  );
+}
+
 export default function ChapterEditor({
   projectId,
   baseRevisionId = null,
@@ -209,6 +405,8 @@ export default function ChapterEditor({
   const [passageUndoSnapshot, setPassageUndoSnapshot] = useState<PassageUndoSnapshot | null>(null);
   const passageAbortRef = useRef<AbortController | null>(null);
   const suppressNextSelectRef = useRef<boolean>(false);
+  const passagePopoverRef = useRef<HTMLElement | null>(null);
+  const prevHasPassageSnapshotRef = useRef<boolean>(false);
 
   const passageEnabled = canEdit && Boolean(projectId || onRevisePassageStream);
   const effectivePassageOpen = Boolean(passageOpen || passageSnapshot != null);
@@ -226,7 +424,11 @@ export default function ChapterEditor({
     [passageProposedText, passageSnapshot],
   );
 
-  const closePassagePopover = useCallback((): void => {
+  const restoreTextareaFocus = useCallback((range?: { start: number; end: number } | null): void => {
+    scheduleTextareaFocusRestore(textareaRef, suppressNextSelectRef, range);
+  }, [textareaRef]);
+
+  const resetPassagePopoverState = useCallback((): void => {
     passageAbortRef.current?.abort();
     passageAbortRef.current = null;
     setPassageStreaming(false);
@@ -237,6 +439,45 @@ export default function ChapterEditor({
     setPassageMeta(null);
     onPassageOpenChange?.(false);
   }, [onPassageOpenChange]);
+
+  const closePassagePopover = useCallback((): void => {
+    const el = textareaRef.current;
+    const range = selectionStale
+      ? (el ? { start: el.selectionStart, end: el.selectionEnd } : null)
+      : passageSnapshot
+        ? { start: passageSnapshot.start, end: passageSnapshot.end }
+        : selection
+          ? { start: selection.start, end: selection.end }
+          : el
+            ? { start: el.selectionStart, end: el.selectionEnd }
+            : null;
+    resetPassagePopoverState();
+    restoreTextareaFocus(range);
+  }, [passageSnapshot, resetPassagePopoverState, restoreTextareaFocus, selection, selectionStale, textareaRef]);
+
+  const dismissSelectionToolbar = useCallback((): void => {
+    const el = textareaRef.current;
+    const range = selection
+      ? { start: selection.start, end: selection.end }
+      : el
+        ? { start: el.selectionStart, end: el.selectionEnd }
+        : null;
+    setSelection(null);
+    restoreTextareaFocus(range);
+  }, [restoreTextareaFocus, selection, textareaRef]);
+
+  const dismissUndoBanner = useCallback((): void => {
+    setPassageUndoSnapshot(null);
+    restoreTextareaFocus();
+  }, [restoreTextareaFocus]);
+
+  useEffect(() => {
+    const hasSnapshot = passageSnapshot != null;
+    if (hasSnapshot && !prevHasPassageSnapshotRef.current) {
+      passagePopoverRef.current?.focus();
+    }
+    prevHasPassageSnapshotRef.current = hasSnapshot;
+  }, [passageSnapshot]);
 
   useEffect(() => {
     passageAbortRef.current?.abort();
@@ -436,16 +677,9 @@ export default function ChapterEditor({
     onChange(nextText);
     setSelection(null);
     setCustomInstruction('');
-    closePassagePopover();
-    window.requestAnimationFrame(() => {
-      const el = textareaRef.current;
-      if (el) {
-        suppressNextSelectRef.current = true;
-        el.focus();
-        el.setSelectionRange(nextCursorStart, nextCursorEnd);
-      }
-    });
-  }, [closePassagePopover, onChange, passageProposedText, passageSnapshot, passageStreaming, selectionStale, text, textareaRef]);
+    resetPassagePopoverState();
+    restoreTextareaFocus({ start: nextCursorStart, end: nextCursorEnd });
+  }, [onChange, passageProposedText, passageSnapshot, passageStreaming, resetPassagePopoverState, restoreTextareaFocus, selectionStale, text]);
 
   const undoPassage = useCallback((): void => {
     if (!isPassageUndoValid(text, passageUndoSnapshot)) return;
@@ -453,15 +687,8 @@ export default function ChapterEditor({
     setPassageUndoSnapshot(null);
     setSelection(null);
     onChange(previousText);
-    window.requestAnimationFrame(() => {
-      const el = textareaRef.current;
-      if (el) {
-        suppressNextSelectRef.current = true;
-        el.focus();
-        el.setSelectionRange(previousSelectionStart, previousSelectionEnd);
-      }
-    });
-  }, [onChange, passageUndoSnapshot, text, textareaRef]);
+    restoreTextareaFocus({ start: previousSelectionStart, end: previousSelectionEnd });
+  }, [onChange, passageUndoSnapshot, restoreTextareaFocus, text]);
 
   const retryPassage = useCallback((): void => {
     if (!passageSnapshot || passageStreaming || selectionStale) return;
@@ -701,7 +928,22 @@ export default function ChapterEditor({
         </section>
       )}
 
-      <div className="manuscript-paper">
+      <div
+        className="manuscript-paper"
+        onKeyDown={(event) => {
+          if (event.key !== 'Escape') return;
+          const target = resolveManuscriptEscapeTarget({
+            hasPopover: passageSnapshot != null,
+            hasSelection: selection != null,
+            hasUndo: activeUndoSnapshot != null,
+          });
+          if (target == null) return;
+          event.preventDefault();
+          if (target === 'popover') closePassagePopover();
+          else if (target === 'toolbar') dismissSelectionToolbar();
+          else dismissUndoBanner();
+        }}
+      >
         <div className="paper-margin" aria-hidden="true">草稿 · 设定待确认</div>
         <div className="writing-paper-topline">
           <span>{chapterLabel} · 正文</span>
@@ -722,214 +964,158 @@ export default function ChapterEditor({
           </div>
         </div>
 
+        <textarea
+          ref={textareaRef}
+          value={text}
+          readOnly={!canEdit}
+          onChange={(event) => {
+            const nextValue = event.target.value;
+            if (passageUndoSnapshot && nextValue !== passageUndoSnapshot.acceptedText) {
+              setPassageUndoSnapshot(null);
+            }
+            onChange(nextValue);
+          }}
+          onSelect={handleTextareaSelect}
+          onMouseUp={handleInteractiveSelectionSync}
+          onKeyUp={(event) => {
+            if (event.key === 'Escape') return;
+            handleInteractiveSelectionSync();
+          }}
+          onKeyDown={(event) => {
+            if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 's') {
+              event.preventDefault();
+              onSave();
+              return;
+            }
+            if ((event.metaKey || event.ctrlKey) && event.shiftKey && event.key.toLowerCase() === 'f' && onOpenManuscriptSearch) {
+              event.preventDefault();
+              onOpenManuscriptSearch();
+              return;
+            }
+            if (isUndoKeyShortcut(event) && activeUndoSnapshot != null) {
+              event.preventDefault();
+              undoPassage();
+              return;
+            }
+            if ((event.metaKey || event.ctrlKey) && event.shiftKey && event.key === 'Enter' && passageEnabled && passageSnapshot == null) {
+              event.preventDefault();
+              startPassageAction('continue');
+            }
+          }}
+          aria-label={`第 ${chapter} 章正文`}
+          aria-describedby={!canEdit ? 'writing-edit-lock-note' : undefined}
+          spellCheck
+          placeholder={canEdit
+            ? '在这里直接开始写作，停顿 2 秒后自动保存，也可选中段落改写或使用「生成候选」辅助起稿。'
+            : readOnlyNote}
+        />
+
         <div className="passage-overlay-anchor">
           <div className="passage-overlay-stack">
             {showSelectionToolbar && selection && (
-          <div
-            className="passage-floating-toolbar"
-            role="toolbar"
-            aria-label="段落改写工具栏"
-          >
-            <div className="passage-toolbar-actions">
-              <span className="passage-selection-badge">已选 {selection.text.length} 字</span>
-              <button
-                type="button"
-                className="passage-action-btn is-primary"
-                onMouseDown={(event) => event.preventDefault()}
-                onClick={() => startPassageAction('rewrite')}
-                disabled={selectionTooLong}
+              <div
+                className="passage-floating-toolbar"
+                role="toolbar"
+                aria-label="段落改写工具栏"
               >
-                改写
-              </button>
-              <button
-                type="button"
-                className="passage-action-btn"
-                onMouseDown={(event) => event.preventDefault()}
-                onClick={() => startPassageAction('expand')}
-                disabled={selectionTooLong}
-              >
-                扩写
-              </button>
-              <button
-                type="button"
-                className="passage-action-btn"
-                onMouseDown={(event) => event.preventDefault()}
-                onClick={() => startPassageAction('shorten')}
-                disabled={selectionTooLong}
-              >
-                精简
-              </button>
-              <button
-                type="button"
-                className="passage-action-btn"
-                onMouseDown={(event) => event.preventDefault()}
-                onClick={() => startPassageAction('continue')}
-              >
-                续写
-              </button>
-              <button
-                type="button"
-                className="passage-toolbar-dismiss"
-                onMouseDown={(event) => event.preventDefault()}
-                onClick={() => setSelection(null)}
-                aria-label="收起选区工具栏"
-              >
-                ×
-              </button>
-            </div>
-            <form
-              className="passage-instruction-form"
-              onSubmit={(event) => {
-                event.preventDefault();
-                if (!selectionTooLong) {
-                  startPassageAction('rewrite', customInstruction);
-                }
-              }}
-            >
-              <input
-                type="text"
-                className="passage-instruction-input"
-                value={customInstruction}
-                maxLength={PASSAGE_MAX_INSTRUCTION_CHARS}
-                onChange={(event) => setCustomInstruction(event.target.value)}
-                placeholder="自定义指令（如：加强动作细节、改得更克制…）"
-                aria-label="自定义改写指令"
-              />
-              <button
-                type="submit"
-                className="passage-instruction-submit"
-                disabled={selectionTooLong}
-              >
-                执行
-              </button>
-            </form>
-            {selectionTooLong && (
-              <p className="passage-toolbar-warning" role="alert">
-                选中内容超过 {PASSAGE_MAX_SELECTED_CHARS.toLocaleString(numberLocale)} 字上限，请缩小选区后再试。
-              </p>
-            )}
-          </div>
-        )}
-
-        {passageSnapshot && (
-          <section
-            className="passage-diff-popover"
-            role="region"
-            aria-label="段落改写预览"
-            aria-live="polite"
-          >
-            <div className="passage-diff-head">
-              <div className="passage-diff-title">
-                <span className="passage-diff-badge">
-                  {PASSAGE_ACTION_LABELS[passageSnapshot.action]}
-                </span>
-                <strong>
-                  {passageSnapshot.action === 'continue' ? '光标续写预览' : '局部改写对比'}
-                </strong>
-                {passageSnapshot.instruction && (
-                  <span className="passage-diff-instruction">
-                    指令：{passageSnapshot.instruction}
-                  </span>
-                )}
-              </div>
-              <div className="passage-diff-meta">
-                {passageMeta?.tokens != null && (
-                  <span>{passageMeta.tokens.toLocaleString(numberLocale)} tokens</span>
-                )}
-                <button
-                  type="button"
-                  className="passage-toolbar-dismiss"
-                  onClick={closePassagePopover}
-                  aria-label="关闭段落预览"
+                <div className="passage-toolbar-actions">
+                  <span className="passage-selection-badge">已选 {selection.text.length} 字</span>
+                  <button
+                    type="button"
+                    className="passage-action-btn is-primary"
+                    onMouseDown={(event) => event.preventDefault()}
+                    onClick={() => startPassageAction('rewrite')}
+                    disabled={selectionTooLong}
+                  >
+                    改写
+                  </button>
+                  <button
+                    type="button"
+                    className="passage-action-btn"
+                    onMouseDown={(event) => event.preventDefault()}
+                    onClick={() => startPassageAction('expand')}
+                    disabled={selectionTooLong}
+                  >
+                    扩写
+                  </button>
+                  <button
+                    type="button"
+                    className="passage-action-btn"
+                    onMouseDown={(event) => event.preventDefault()}
+                    onClick={() => startPassageAction('shorten')}
+                    disabled={selectionTooLong}
+                  >
+                    精简
+                  </button>
+                  <button
+                    type="button"
+                    className="passage-action-btn"
+                    onMouseDown={(event) => event.preventDefault()}
+                    onClick={() => startPassageAction('continue')}
+                  >
+                    续写
+                  </button>
+                  <button
+                    type="button"
+                    className="passage-toolbar-dismiss"
+                    onMouseDown={(event) => event.preventDefault()}
+                    onClick={dismissSelectionToolbar}
+                    aria-label="收起选区工具栏"
+                  >
+                    ×
+                  </button>
+                </div>
+                <form
+                  className="passage-instruction-form"
+                  onSubmit={(event) => {
+                    event.preventDefault();
+                    if (!selectionTooLong) {
+                      startPassageAction('rewrite', customInstruction);
+                    }
+                  }}
                 >
-                  ×
-                </button>
-              </div>
-            </div>
-
-            {passageStreaming && (
-              <div className="passage-diff-loading">
-                <span className="nf-spin" aria-hidden="true" />
-                <span>{passageStageText || '正在生成建议…'}</span>
-              </div>
-            )}
-
-            {passageError && (
-              <div className="passage-diff-error" role="alert">
-                {passageError}
-              </div>
-            )}
-
-            {selectionStale && (
-              <div className="passage-diff-stale" role="alert">
-                正文在请求期间已变动，原选区偏移已失效。请重新选择段落或放弃本次建议，以免覆盖你的手动修改。
-              </div>
-            )}
-
-            {passageProposedText && (
-              <div className="passage-diff-grid">
-                <div className="passage-diff-col is-original">
-                  <span className="passage-diff-col-label">
-                    {passageSnapshot.action === 'continue' ? '光标前文' : '原文'}
-                  </span>
-                  <div className="passage-diff-text">
-                    {passageSnapshot.action === 'continue'
-                      ? (passageSnapshot.fullText.slice(Math.max(0, passageSnapshot.end - 160), passageSnapshot.end) || '（章首光标）')
-                      : diffSegments.map((seg, idx) => (
-                        seg.type === 'added'
-                          ? null
-                          : seg.type === 'removed'
-                            ? <del key={idx}>{seg.text}</del>
-                            : <span key={idx}>{seg.text}</span>
-                      ))}
-                  </div>
-                </div>
-                <div className="passage-diff-col is-proposed">
-                  <span className="passage-diff-col-label">
-                    {passageSnapshot.action === 'continue' ? '建议续写' : '建议改写'}
-                  </span>
-                  <div className="passage-diff-text">
-                    {passageSnapshot.action === 'continue'
-                      ? <ins>{passageProposedText}</ins>
-                      : diffSegments.map((seg, idx) => (
-                        seg.type === 'removed'
-                          ? null
-                          : seg.type === 'added'
-                            ? <ins key={idx}>{seg.text}</ins>
-                            : <span key={idx}>{seg.text}</span>
-                      ))}
-                  </div>
-                </div>
+                  <input
+                    type="text"
+                    className="passage-instruction-input"
+                    value={customInstruction}
+                    maxLength={PASSAGE_MAX_INSTRUCTION_CHARS}
+                    onChange={(event) => setCustomInstruction(event.target.value)}
+                    placeholder="自定义指令（如：加强动作细节、改得更克制…）"
+                    aria-label="自定义改写指令"
+                  />
+                  <button
+                    type="submit"
+                    className="passage-instruction-submit"
+                    disabled={selectionTooLong}
+                  >
+                    执行
+                  </button>
+                </form>
+                {selectionTooLong && (
+                  <p className="passage-toolbar-warning" role="alert">
+                    选中内容超过 {PASSAGE_MAX_SELECTED_CHARS.toLocaleString(numberLocale)} 字上限，请缩小选区后再试。
+                  </p>
+                )}
               </div>
             )}
 
-            <div className="passage-diff-actions">
-              <button
-                type="button"
-                className="passage-btn-accept"
-                onClick={acceptPassage}
-                disabled={passageStreaming || !passageProposedText || selectionStale}
-              >
-                采用
-              </button>
-              <button
-                type="button"
-                className="passage-btn-secondary"
-                onClick={retryPassage}
-                disabled={passageStreaming || selectionStale}
-              >
-                重试
-              </button>
-              <button
-                type="button"
-                className="passage-btn-secondary"
-                onClick={closePassagePopover}
-              >
-                {passageStreaming ? '取消' : '放弃'}
-              </button>
-            </div>
-          </section>
-        )}
+            {passageSnapshot && (
+              <PassageDiffPopover
+                popoverRef={passagePopoverRef}
+                snapshot={passageSnapshot}
+                streaming={passageStreaming}
+                stageText={passageStageText}
+                proposedText={passageProposedText}
+                error={passageError}
+                selectionStale={selectionStale}
+                meta={passageMeta}
+                numberLocale={numberLocale}
+                diffSegments={diffSegments}
+                onAccept={acceptPassage}
+                onRetry={retryPassage}
+                onClose={closePassagePopover}
+              />
+            )}
 
             {activeUndoSnapshot && !passageSnapshot && (
               <section
@@ -958,7 +1144,7 @@ export default function ChapterEditor({
                     type="button"
                     className="passage-toolbar-dismiss"
                     onMouseDown={(event) => event.preventDefault()}
-                    onClick={() => setPassageUndoSnapshot(null)}
+                    onClick={dismissUndoBanner}
                     aria-label="关闭撤销提示"
                   >
                     ×
@@ -969,55 +1155,6 @@ export default function ChapterEditor({
           </div>
         </div>
 
-        <textarea
-          ref={textareaRef}
-          value={text}
-          readOnly={!canEdit}
-          onChange={(event) => {
-            const nextValue = event.target.value;
-            if (passageUndoSnapshot && nextValue !== passageUndoSnapshot.acceptedText) {
-              setPassageUndoSnapshot(null);
-            }
-            onChange(nextValue);
-          }}
-          onSelect={handleTextareaSelect}
-          onMouseUp={handleInteractiveSelectionSync}
-          onKeyUp={handleInteractiveSelectionSync}
-          onKeyDown={(event) => {
-            if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 's') {
-              event.preventDefault();
-              onSave();
-              return;
-            }
-            if ((event.metaKey || event.ctrlKey) && event.shiftKey && event.key.toLowerCase() === 'f' && onOpenManuscriptSearch) {
-              event.preventDefault();
-              onOpenManuscriptSearch();
-              return;
-            }
-            if (isUndoKeyShortcut(event) && activeUndoSnapshot != null) {
-              event.preventDefault();
-              undoPassage();
-              return;
-            }
-            if ((event.metaKey || event.ctrlKey) && event.shiftKey && event.key === 'Enter' && passageEnabled && passageSnapshot == null) {
-              event.preventDefault();
-              startPassageAction('continue');
-              return;
-            }
-            if (event.key === 'Escape' && (passageSnapshot != null || selection != null || activeUndoSnapshot != null)) {
-              event.preventDefault();
-              if (passageSnapshot != null) closePassagePopover();
-              else if (selection != null) setSelection(null);
-              else setPassageUndoSnapshot(null);
-            }
-          }}
-          aria-label={`第 ${chapter} 章正文`}
-          aria-describedby={!canEdit ? 'writing-edit-lock-note' : undefined}
-          spellCheck
-          placeholder={canEdit
-            ? '在这里直接开始写作，停顿 2 秒后自动保存，也可选中段落改写或使用「生成候选」辅助起稿。'
-            : readOnlyNote}
-        />
         <div className="writing-paper-footer">
           <span id="writing-edit-lock-note">{!canEdit ? readOnlyNote : saveMessage}</span>
           <span>{count.value.toLocaleString(numberLocale)} {count.unit === 'words' ? '词' : '字'}</span>

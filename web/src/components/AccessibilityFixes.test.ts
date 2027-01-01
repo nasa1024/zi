@@ -18,7 +18,11 @@ import WritingWorkspacePage, {
   WritingWorkspaceMainRegion,
 } from '../pages/workspace/WritingWorkspacePage';
 import CandidateProofs from './editor/CandidateProofs';
-import ChapterEditor from './editor/ChapterEditor';
+import ChapterEditor, {
+  PassageDiffPopover,
+  resolveManuscriptEscapeTarget,
+} from './editor/ChapterEditor';
+import { computeInlineDiff } from './editor/passageUtils';
 import Hero from './Hero';
 import { Modes } from './Modes';
 import Nav from './Nav';
@@ -436,6 +440,86 @@ describe('Polite live-region status and loading announcements (SC 4.1.3)', () =>
     );
     expect(worldLoadingMarkup).toContain('class="workspace-loading" role="status" aria-live="polite" aria-atomic="true"');
     expect(worldLoadingMarkup).toContain('正在读取该章状态…');
+  });
+});
+
+describe('Inline rewrite accessibility fixes (WCAG 2.2 SC 2.4.3, SC 2.1.1, SC 1.4.11)', () => {
+  it('places rewrite overlay container after textarea and exposes focusable diff panes with labels', () => {
+    const editorMarkup = renderToStaticMarkup(createElement(ChapterEditor, {
+      projectId: 'book-1',
+      baseRevisionId: 'rev-1',
+      chapter: 1,
+      title: '开篇',
+      text: '林默推开铁门，看见走廊尽头站着一个人。',
+      textareaRef: createRef<HTMLTextAreaElement>(),
+      dirty: false,
+      canSave: true,
+      canEdit: true,
+      saving: false,
+      saveMessage: '已保存',
+      generating: false,
+      generationStages: [],
+      contentLanguage: 'zh-CN',
+      onChange: () => undefined,
+      onSave: () => undefined,
+      onGenerate: () => undefined,
+    }));
+
+    expect(editorMarkup.indexOf('class="passage-overlay-anchor"')).toBeGreaterThan(
+      editorMarkup.indexOf('</textarea>'),
+    );
+    expect(editorMarkup).not.toMatch(/tabindex="[1-9]/);
+
+    const diffMarkup = renderToStaticMarkup(createElement(PassageDiffPopover, {
+      snapshot: {
+        start: 0,
+        end: 6,
+        selectedText: '林默推开铁门',
+        fullText: '林默推开铁门，看见走廊尽头站着一个人。',
+        action: 'rewrite',
+        instruction: '',
+      },
+      streaming: false,
+      stageText: '建议已就绪',
+      proposedText: '林默猛地推开铁门',
+      error: null,
+      selectionStale: false,
+      meta: null,
+      numberLocale: 'zh-CN',
+      diffSegments: computeInlineDiff('林默推开铁门', '林默猛地推开铁门'),
+      onAccept: () => undefined,
+      onRetry: () => undefined,
+      onClose: () => undefined,
+    }));
+
+    expect(diffMarkup).toContain('class="passage-diff-popover" tabindex="-1"');
+    expect(diffMarkup).toContain('class="passage-diff-text" tabindex="0" role="region" aria-label="原文内容"');
+    expect(diffMarkup).toContain('class="passage-diff-text" tabindex="0" role="region" aria-label="建议改写内容"');
+    expect(resolveManuscriptEscapeTarget({ hasPopover: true, hasSelection: false, hasUndo: false })).toBe('popover');
+    expect(resolveManuscriptEscapeTarget({ hasPopover: false, hasSelection: true, hasUndo: false })).toBe('toolbar');
+  });
+
+  it('enforces >= 3:1 border tokens and preserves global focus-visible outline on passage rewrite controls', async () => {
+    interface NodeFsModule {
+      readFileSync(path: URL, encoding: 'utf8'): string;
+    }
+    const nodeFsSpecifier = 'node:fs';
+    const nodeFs = (await import(/* @vite-ignore */ nodeFsSpecifier)) as unknown as NodeFsModule;
+    const css = nodeFs.readFileSync(new URL('../styles/writing-redesign.css', import.meta.url), 'utf8');
+
+    const dismissRule = css.match(/\.passage-toolbar-dismiss\s*\{([^}]*)\}/);
+    expect(dismissRule).not.toBeNull();
+    expect(dismissRule![1]).toContain('var(--ink-soft)');
+    expect(dismissRule![1]).not.toContain('35%');
+
+    const inputRule = css.match(/\.passage-instruction-input\s*\{([^}]*)\}/);
+    expect(inputRule).not.toBeNull();
+    expect(inputRule![1]).toContain('var(--ink-soft)');
+    expect(inputRule![1]).not.toContain('38%');
+
+    const inputFocusRule = css.match(/\.passage-instruction-input:focus\s*\{([^}]*)\}/);
+    expect(inputFocusRule).not.toBeNull();
+    expect(inputFocusRule![1]).not.toMatch(/outline\s*:\s*none/);
   });
 });
 
