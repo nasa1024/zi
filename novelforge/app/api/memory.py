@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 from typing import Annotated
 
-from fastapi import APIRouter, Query
+from fastapi import APIRouter, HTTPException, Query
 
 from ...contracts import normalize_proposal_fact_type
 from ...ids import new_id
@@ -486,6 +486,45 @@ def search_facts(
         return {"hits": hits, "mode": "bm25"}
     except Exception:
         return {"hits": [], "mode": "bm25"}
+    finally:
+        conn.close()
+
+
+# ── /search/drafts ────────────────────────────────────────────────────────────
+
+
+@router.get("/{project_id}/search/drafts")
+def search_drafts_endpoint(
+    project_id: str,
+    q: Annotated[str, Query(min_length=1, max_length=500)],
+    registry: RegistryDep,
+    case_sensitive: Annotated[bool, Query()] = False,
+    whole_word: Annotated[bool, Query()] = False,
+    chapter_from: Annotated[int | None, Query(ge=1)] = None,
+    chapter_to: Annotated[int | None, Query(ge=1)] = None,
+    limit: Annotated[int, Query(ge=1, le=200)] = 50,
+    offset: Annotated[int, Query(ge=0)] = 0,
+):
+    project = registry.get(project_id)
+    if project is None:
+        raise HTTPException(404, f"项目不存在: {project_id}")
+    if chapter_from is not None and chapter_to is not None and chapter_from > chapter_to:
+        raise HTTPException(422, "chapter_from 不能大于 chapter_to")
+    conn = registry.open_conn(project_id)
+    try:
+        from ...memory.draft_search import search_drafts
+
+        return search_drafts(
+            conn,
+            db_path=project.db_path,
+            query=q,
+            case_sensitive=case_sensitive,
+            whole_word=whole_word,
+            chapter_from=chapter_from,
+            chapter_to=chapter_to,
+            limit=limit,
+            offset=offset,
+        )
     finally:
         conn.close()
 

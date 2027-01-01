@@ -182,6 +182,8 @@ export interface ProjectResponse {
   writing_profile_effective_from_chapter?: number | null;
   writing_profile_name?: string | null;
   writing_profile_summary?: WritingProfileSummary | string | null;
+  latest_session?: AgentSessionSummary | null;
+  active_import_job?: ColdStartJobInfo | null;
 }
 
 export interface BibleRenderResponse {
@@ -949,6 +951,95 @@ export interface ChapterDraftRevisionDetail extends ChapterDraftRevisionSummary 
 
 export interface ChapterDraftRestoreRequest {
   base_revision_id: string | null;
+}
+
+export interface DraftSearchMatch {
+  line_no: number;
+  column: number;
+  start_offset: number;
+  end_offset: number;
+  match_text: string;
+  snippet: string;
+  snippet_match_start: number;
+  snippet_match_end: number;
+}
+
+export interface DraftSearchChapterGroup {
+  chapter: number;
+  title?: string | null;
+  revision_id: string;
+  revision_round: number;
+  match_count: number;
+  matches: DraftSearchMatch[];
+}
+
+export interface DraftSearchOptions {
+  case_sensitive?: boolean;
+  whole_word?: boolean;
+  chapter_from?: number | null;
+  chapter_to?: number | null;
+  limit?: number;
+  offset?: number;
+}
+
+export interface DraftSearchResponse {
+  query: string;
+  case_sensitive: boolean;
+  whole_word: boolean;
+  chapter_from: number | null;
+  chapter_to: number | null;
+  search_mode: 'fts_narrowed' | 'l0_scan';
+  total_matches: number;
+  total_chapters: number;
+  returned_matches: number;
+  truncated: boolean;
+  limit: number;
+  offset: number;
+  chapters: DraftSearchChapterGroup[];
+}
+
+export interface DraftReplaceSnippet {
+  line_no: number;
+  before: string;
+  after: string;
+}
+
+export interface DraftReplaceChapterResult {
+  chapter: number;
+  title?: string | null;
+  base_revision_id: string;
+  base_revision_round: number;
+  new_revision_id: string | null;
+  new_revision_round: number | null;
+  replacement_count: number;
+  snippets: DraftReplaceSnippet[];
+}
+
+export interface DraftReplaceRequest {
+  query: string;
+  replacement: string;
+  case_sensitive?: boolean;
+  whole_word?: boolean;
+  chapter_from?: number | null;
+  chapter_to?: number | null;
+  chapters?: number[];
+  exclude_chapters?: number[];
+  dry_run: boolean;
+  expected_base_revisions?: Record<string, string>;
+  max_snippets_per_chapter?: number;
+  max_total_snippets?: number;
+}
+
+export interface DraftReplaceResponse {
+  dry_run: boolean;
+  query: string;
+  replacement: string;
+  case_sensitive: boolean;
+  whole_word: boolean;
+  total_replacements: number;
+  affected_chapters: number;
+  snippets_truncated: boolean;
+  chapters: DraftReplaceChapterResult[];
 }
 
 export interface PlanningWindowGenerateRequest {
