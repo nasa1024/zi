@@ -104,6 +104,29 @@ export function deriveTitleFromFilename(filename: string): string {
   return base.slice(0, 60);
 }
 
+export function resolveLatestImportedChapter(
+  job: ColdStartJobInfo | null,
+  preview: ColdStartSplitPreview | null,
+): number {
+  let latest = 1;
+  if (job) {
+    if (Number.isFinite(job.chapters_total)) {
+      latest = Math.max(latest, Math.trunc(job.chapters_total));
+    }
+    if (Number.isFinite(job.chapters_done)) {
+      latest = Math.max(latest, Math.trunc(job.chapters_done));
+    }
+  }
+  if (preview?.chapters?.length) {
+    for (const ch of preview.chapters) {
+      if (Number.isFinite(ch.chapter_no)) {
+        latest = Math.max(latest, Math.trunc(ch.chapter_no));
+      }
+    }
+  }
+  return Math.max(1, latest);
+}
+
 export function validateManuscriptText(text: string): ManuscriptValidationResult {
   const trimmed = text.trim();
   if (!trimmed) {
@@ -659,18 +682,47 @@ export default function ImportManuscriptModal({
             <button type="button" className="nf-import-btn ghost" onClick={onClose}>
               {job.status === 'running' ? '后台运行，先关闭' : '关闭'}
             </button>
-            {job.status === 'completed' && projectId && (
-              <button
-                type="button"
-                className="nf-import-btn primary"
-                onClick={() => {
-                  onClose();
-                  navigate(`/studio/${encodeURIComponent(projectId)}/write/1`);
-                }}
-              >
-                前往写作台 →
-              </button>
-            )}
+            {job.status === 'completed' && projectId && (() => {
+              const latestChapter = resolveLatestImportedChapter(job, preview);
+              if (latestChapter > 1) {
+                return (
+                  <>
+                    <button
+                      type="button"
+                      className="nf-import-btn ghost"
+                      onClick={() => {
+                        onClose();
+                        navigate(`/studio/${encodeURIComponent(projectId)}/write/1`);
+                      }}
+                    >
+                      从第 1 章开始
+                    </button>
+                    <button
+                      type="button"
+                      className="nf-import-btn primary"
+                      onClick={() => {
+                        onClose();
+                        navigate(`/studio/${encodeURIComponent(projectId)}/write/${latestChapter}`);
+                      }}
+                    >
+                      前往最新第 {latestChapter} 章 →
+                    </button>
+                  </>
+                );
+              }
+              return (
+                <button
+                  type="button"
+                  className="nf-import-btn primary"
+                  onClick={() => {
+                    onClose();
+                    navigate(`/studio/${encodeURIComponent(projectId)}/write/1`);
+                  }}
+                >
+                  前往写作台 →
+                </button>
+              );
+            })()}
           </footer>
         </div>
       )}

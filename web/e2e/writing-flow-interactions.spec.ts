@@ -691,3 +691,215 @@ test('inline passage selection toolbar streams rewrite diff, accepts into draft,
   await expect(popover).toBeHidden();
   await expect(editor).toHaveValue(expectedAfterAccept + '手动补了一句。');
 });
+
+test('sticky overlay panels cause zero textarea shift and support one-step snapshot undo before and after autosave', async ({ page }) => {
+  const longParagraphs = Array.from(
+    { length: 24 },
+    (_, i) => `第 ${i + 1} 段：雨夜的铁轨泛着冷光，林默沿着站台慢慢往前走，手里攥着那封尚未拆开的信。`,
+  );
+  const targetPhrase = '林默沿着站台慢慢往前走，手里攥着那封尚未拆开的信。';
+  const originalDraft = longParagraphs.join('\n\n');
+  const rewrittenPhrase = '林默放轻脚步穿过潮湿的月台，指节紧紧扣住那封尚未启封的信笺。';
+
+  await mockWritingApi(page, {
+    currentDraft: originalDraft,
+    currentRevision: 'rev-sticky-1',
+  });
+
+  const patchCalls: Array<{ draft_text: string; base_revision_id: string | null }> = [];
+  let revCounter = 1;
+
+  await page.route('**/v1/flow-book/chapters/4/passage/stream', async (route) => {
+    const body = JSON.parse(route.request().postData() || '{}') as Record<string, unknown>;
+    const sseBody = [
+      `data: ${JSON.stringify({ event: 'stage', stage: 'prepare', status: 'ok', detail: { action: body.action, chapter: 4 } })}`,
+      `data: ${JSON.stringify({ event: 'result', action: body.action, chapter: 4, proposed_text: rewrittenPhrase, base_revision_id: body.base_revision_id, tokens: 112, usd: 0.001, model: 'mid-test' })}`,
+      `data: ${JSON.stringify({ event: 'done', action: body.action, chapter: 4, proposed_text: rewrittenPhrase, base_revision_id: body.base_revision_id, tokens: 112, usd: 0.001, model: 'mid-test' })}`,
+      '',
+    ].join('\n\n');
+    await route.fulfill({
+      status: 200,
+      contentType: 'text/event-stream',
+      body: sseBody,
+    });
+  });
+
+  await page.route('**/v1/flow-book/chapters/4/draft', async (route) => {
+    if (route.request().method() === 'PATCH') {
+      const payload = JSON.parse(route.request().postData() || '{}') as {
+        draft_text: string;
+        base_revision_id: string | null;
+      };
+      patchCalls.push(payload);
+      revCounter += 1;
+      await json(route, {
+        chapter: 4,
+        draft_id: `draft-4-v${revCounter}`,
+        revision_id: `rev-sticky-${revCounter}`,
+        revision_round: revCounter,
+        draft_text: payload.draft_text,
+        word_count: payload.draft_text.length,
+        status: 'draft',
+        created_at: '2026-12-31T09:00:00Z',
+        sha256: `sticky-sha-${revCounter}`,
+      });
+      return;
+    }
+    await route.fallback();
+  });
+
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.goto('/studio/flow-book/write/4');
+
+  const editor = page.getByRole('textbox', { name: '第 4 章正文' });
+  await expect(editor).toHaveValue(originalDraft);
+
+  // Wait for the .writing-workspace desk-open entrance animation (translateY) to settle before measuring baseline
+  await page.evaluate(async () => {
+    await Promise.all(document.getAnimations().map((anim) => anim.finished));
+  });
+
+  // Measure baseline textarea top coordinate
+  const baselineTop = await editor.evaluate((el) => el.getBoundingClientRect().top);
+
+  // Select target phrase in first paragraph
+  const firstStart = originalDraft.indexOf(targetPhrase);
+  const firstEnd = firstStart + targetPhrase.length;
+  await editor.evaluate((el: HTMLTextAreaElement, [start, end]: [number, number]) => {
+    el.focus();
+    el.setSelectionRange(start, end);
+    el.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
+  }, [firstStart, firstEnd] as [number, number]);
+
+  const toolbar = page.getByRole('toolbar', { name: '段落改写工具栏' });
+  await expect(toolbar).toBeVisible();
+  const topWithToolbar = await editor.evaluate((el) => el.getBoundingClientRect().top);
+  expect(topWithToolbar).toBeCloseTo(baselineTop, 1);
+
+  // Trigger rewrite and verify zero vertical shift and disabled continue button
+  await toolbar.getByRole('button', { name: '改写' }).click();
+  const popover = page.getByRole('region', { name: '段落改写预览' });
+  await expect(popover).toBeVisible();
+  const topWithPopover = await editor.evaluate((el) => el.getBoundingClientRect().top);
+  expect(topWithPopover).toBeCloseTo(baselineTop, 1);
+  await expect(page.getByRole('button', { name: '✦ 光标续写' })).toBeDisabled();
+
+  // Accept rewrite -> inline undo banner appears with zero shift
+  await popover.getByRole('button', { name: '采用' }).click();
+  await expect(popover).toBeHidden();
+  const undoBanner = page.getByRole('region', { name: '撤销段落改写' });
+  await expect(undoBanner).toBeVisible();
+  const topWithUndoBanner = await editor.evaluate((el) => el.getBoundingClientRect().top);
+  expect(topWithUndoBanner).toBeCloseTo(baselineTop, 1);
+
+  // Undo immediately via Ctrl+Z before 2s autosave -> restores original text and selection range, cancels dirty state
+  await editor.press('Control+z');
+  await expect(undoBanner).toBeHidden();
+  await expect(editor).toHaveValue(originalDraft);
+  await expect.poll(() => editor.evaluate((el: HTMLTextAreaElement) => ({
+    start: el.selectionStart,
+    end: el.selectionEnd,
+  }))).toEqual({ start: firstStart, end: firstEnd });
+  expect(patchCalls).toHaveLength(0);
+
+  // Re-run rewrite, accept, wait for 2s autosave to persist, then undo via button -> triggers fresh autosave with original text
+  await editor.evaluate((el: HTMLTextAreaElement, [start, end]: [number, number]) => {
+    el.focus();
+    el.setSelectionRange(start, end);
+    el.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
+  }, [firstStart, firstEnd] as [number, number]);
+  await expect(toolbar).toBeVisible();
+  await toolbar.getByRole('button', { name: '改写' }).click();
+  await expect(popover).toBeVisible();
+  await popover.getByRole('button', { name: '采用' }).click();
+  await expect(undoBanner).toBeVisible();
+
+  await expect.poll(() => patchCalls.length, { timeout: 5_000 }).toBe(1);
+  await undoBanner.getByRole('button', { name: '撤销改写' }).click();
+  await expect(undoBanner).toBeHidden();
+  await expect(editor).toHaveValue(originalDraft);
+  await expect.poll(() => patchCalls.length, { timeout: 5_000 }).toBe(2);
+  expect(patchCalls[1].draft_text).toBe(originalDraft);
+
+  // Typing after accept clears undo banner and returns Ctrl+Z to native behavior
+  await editor.evaluate((el: HTMLTextAreaElement, [start, end]: [number, number]) => {
+    el.focus();
+    el.setSelectionRange(start, end);
+    el.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
+  }, [firstStart, firstEnd] as [number, number]);
+  await expect(toolbar).toBeVisible();
+  await toolbar.getByRole('button', { name: '改写' }).click();
+  await expect(popover).toBeVisible();
+  await popover.getByRole('button', { name: '采用' }).click();
+  await expect(undoBanner).toBeVisible();
+
+  const acceptedText = await editor.inputValue();
+  await editor.fill(`${acceptedText}追加手写内容。`);
+  await expect(undoBanner).toBeHidden();
+
+  // Verify sticky overlay stays visible when scrolled mid-chapter
+  await editor.evaluate((el: HTMLTextAreaElement) => {
+    el.style.height = '1800px';
+  });
+  await page.locator('.writing-center').evaluate((scroller) => {
+    scroller.scrollTop = 500;
+  });
+  await editor.evaluate((el: HTMLTextAreaElement, [start, end]: [number, number]) => {
+    el.focus({ preventScroll: true });
+    el.setSelectionRange(start, end);
+    el.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
+  }, [firstStart, firstEnd] as [number, number]);
+  await expect(toolbar).toBeVisible();
+  const scrollerTop = await page.locator('.writing-center').evaluate((el) => el.getBoundingClientRect().top);
+  const toolbarRect = await toolbar.evaluate((el) => el.getBoundingClientRect());
+  expect(toolbarRect.top).toBeGreaterThanOrEqual(scrollerTop);
+  expect(toolbarRect.top - scrollerTop).toBeLessThan(60);
+});
+
+test('mobile diff popover caps height with internal scrolling', async ({ page }) => {
+  const originalDraft = '夜雨敲打着铁皮棚。林默推开铁门，看见走廊尽头站着一个人。灯光忽明忽暗。';
+  const longProposed = '林默猛地推开生锈的铁门，冷雨裹着寒风涌进昏暗的走廊，尽头赫然立着一道黑影。'.repeat(12);
+
+  await mockWritingApi(page, {
+    currentDraft: originalDraft,
+    currentRevision: 'rev-mobile-1',
+  });
+
+  await page.route('**/v1/flow-book/chapters/4/passage/stream', async (route) => {
+    const body = JSON.parse(route.request().postData() || '{}') as Record<string, unknown>;
+    const sseBody = [
+      `data: ${JSON.stringify({ event: 'result', action: body.action, chapter: 4, proposed_text: longProposed, base_revision_id: body.base_revision_id, tokens: 240, usd: 0.002, model: 'mid-test' })}`,
+      `data: ${JSON.stringify({ event: 'done', action: body.action, chapter: 4, proposed_text: longProposed, base_revision_id: body.base_revision_id, tokens: 240, usd: 0.002, model: 'mid-test' })}`,
+      '',
+    ].join('\n\n');
+    await route.fulfill({
+      status: 200,
+      contentType: 'text/event-stream',
+      body: sseBody,
+    });
+  });
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto('/studio/flow-book/write/4');
+
+  const editor = page.getByRole('textbox', { name: '第 4 章正文' });
+  await expect(editor).toHaveValue(originalDraft);
+  await editor.evaluate((el: HTMLTextAreaElement) => {
+    el.focus();
+    el.setSelectionRange(10, 31);
+    el.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
+  });
+
+  const toolbar = page.getByRole('toolbar', { name: '段落改写工具栏' });
+  await expect(toolbar).toBeVisible();
+  await toolbar.getByRole('button', { name: '改写' }).click();
+
+  const popover = page.getByRole('region', { name: '段落改写预览' });
+  await expect(popover).toBeVisible();
+  const box = await popover.evaluate((el) => ({
+    height: el.getBoundingClientRect().height,
+    overflowY: window.getComputedStyle(el).overflowY,
+  }));
+  expect(box.height).toBeLessThanOrEqual(425);
+  expect(box.overflowY).toBe('auto');
+});

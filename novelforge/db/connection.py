@@ -176,24 +176,27 @@ def index_draft_fts(
     text: str,
     *,
     tokenizer_context: tuple[str, tuple[str, ...]] | None = None,
+    clear_existing: bool = True,
 ) -> int:
     """把一章最新 L0 正文写入 drafts_fts；调用方控制事务。"""
     language, terms = (
         project_tokenizer_context(conn) if tokenizer_context is None else tokenizer_context
     )
-    # Recall 只应看到当前修订，换稿时移除同章旧版本索引，避免过期内容混入。
-    conn.execute("DELETE FROM drafts_fts WHERE chapter_no=?", (chapter,))
-    count = 0
+    if clear_existing:
+        # Recall 只应看到当前修订，换稿时移除同章旧版本索引，避免过期内容混入。
+        conn.execute("DELETE FROM drafts_fts WHERE chapter_no=?", (chapter,))
+    chunk_rows: list[tuple[str, int, int, int, str]] = []
     for line_start, line_end, body in _iter_draft_chunks(text):
         tokenized = tokenize(body, language, user_terms=terms)
         if not tokenized:
             continue
-        conn.execute(
+        chunk_rows.append((draft_id, chapter, line_start, line_end, tokenized))
+    if chunk_rows:
+        conn.executemany(
             "INSERT INTO drafts_fts(draft_id, chapter_no, line_start, line_end, body)"
             " VALUES(?,?,?,?,?)",
-            (draft_id, chapter, line_start, line_end, tokenized),
+            chunk_rows,
         )
-        count += 1
     try:
         conn.execute(
             "UPDATE draft_index SET fts_indexed_at=datetime('now') WHERE id=?",
@@ -202,12 +205,12 @@ def index_draft_fts(
     except sqlite3.Error:
         # 兼容尚未执行 v18 的独立旧库连接。
         pass
-    return count
+    return len(chunk_rows)
 
 
 def rebuild_drafts_fts(conn: sqlite3.Connection) -> dict[str, int]:
     """从每章最新 L0 文件全量重建 drafts_fts。"""
-    from .l0 import load_draft_text_by_id
+    from .l0 import database_file, resolve_draft_path
 
     tokenizer_context = project_tokenizer_context(conn)
     conn.execute("DELETE FROM drafts_fts")
@@ -216,16 +219,22 @@ def rebuild_drafts_fts(conn: sqlite3.Connection) -> dict[str, int]:
     except sqlite3.Error:
         pass
     rows = conn.execute(
-        "SELECT di.id, di.chapter FROM draft_index di"
+        "SELECT di.id, di.chapter, di.file_path FROM draft_index di"
         " JOIN (SELECT chapter, MAX(revision_round) AS revision_round"
         "       FROM draft_index GROUP BY chapter) latest"
         "   ON latest.chapter=di.chapter AND latest.revision_round=di.revision_round"
         " ORDER BY di.chapter"
     ).fetchall()
+    db_file = database_file(conn) if rows else None
     drafts = chunks = missing = 0
     for row in rows:
-        text = load_draft_text_by_id(conn, row["id"])
-        if text is None:
+        file_path = row["file_path"]
+        if not file_path:
+            missing += 1
+            continue
+        try:
+            text = resolve_draft_path(conn, file_path, db_path=db_file).read_text(encoding="utf-8")
+        except Exception:
             missing += 1
             continue
         chunks += index_draft_fts(
@@ -234,7 +243,72 @@ def rebuild_drafts_fts(conn: sqlite3.Connection) -> dict[str, int]:
             row["chapter"],
             text,
             tokenizer_context=tokenizer_context,
+            clear_existing=False,
         )
         drafts += 1
     conn.commit()
     return {"drafts": drafts, "chunks": chunks, "missing_files": missing}
+
+
+def index_scene_fts(
+    conn: sqlite3.Connection,
+    scene_id: str,
+    chapter: int,
+    summary: str | None,
+    scene_text: str | None,
+    *,
+    tokenizer_context: tuple[str, tuple[str, ...]] | None = None,
+) -> None:
+    """将单个 L2 场景的摘要与正文写入 l2_scenes_fts；调用方控制事务。"""
+    language, terms = (
+        project_tokenizer_context(conn) if tokenizer_context is None else tokenizer_context
+    )
+    summary_tok = tokenize(summary or "", language, user_terms=terms)
+    scene_text_tok = tokenize(scene_text or "", language, user_terms=terms)
+    conn.execute("DELETE FROM l2_scenes_fts WHERE scene_id=?", (scene_id,))
+    conn.execute(
+        "INSERT INTO l2_scenes_fts(scene_id, chapter, summary_tok, scene_text_tok) VALUES(?,?,?,?)",
+        (scene_id, int(chapter), summary_tok, scene_text_tok),
+    )
+
+
+def delete_scene_fts_by_ids(
+    conn: sqlite3.Connection, scene_ids: list[str] | tuple[str, ...]
+) -> None:
+    """按 scene_id 列表从 l2_scenes_fts 删除陈旧场景索引；调用方控制事务。"""
+    if not scene_ids:
+        return
+    ph = ",".join("?" * len(scene_ids))
+    conn.execute(f"DELETE FROM l2_scenes_fts WHERE scene_id IN ({ph})", tuple(scene_ids))
+
+
+def delete_scene_fts_by_chapter(conn: sqlite3.Connection, chapter: int) -> None:
+    """按章节号清除 l2_scenes_fts 索引；调用方控制事务。"""
+    conn.execute("DELETE FROM l2_scenes_fts WHERE CAST(chapter AS INTEGER)=?", (int(chapter),))
+
+
+def rebuild_scenes_fts(conn: sqlite3.Connection, *, commit: bool = True) -> int:
+    """从 l2_scenes 全量重建 l2_scenes_fts（派生索引，可丢可重放）。返回索引场景数。"""
+    language, terms = project_tokenizer_context(conn)
+    conn.execute("DELETE FROM l2_scenes_fts")
+    rows = conn.execute(
+        "SELECT id, chapter, summary, scene_text FROM l2_scenes ORDER BY chapter, scene_seq"
+    ).fetchall()
+    payload = [
+        (
+            row["id"],
+            int(row["chapter"]),
+            tokenize(row["summary"] or "", language, user_terms=terms),
+            tokenize(row["scene_text"] or "", language, user_terms=terms),
+        )
+        for row in rows
+    ]
+    if payload:
+        conn.executemany(
+            "INSERT INTO l2_scenes_fts(scene_id, chapter, summary_tok, scene_text_tok)"
+            " VALUES(?,?,?,?)",
+            payload,
+        )
+    if commit:
+        conn.commit()
+    return len(payload)

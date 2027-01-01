@@ -15,8 +15,10 @@ import sqlite3
 from collections.abc import Callable, Mapping, Sequence
 from typing import Any
 
+from ..db.connection import delete_scene_fts_by_ids, project_tokenizer_context
 from ..ids import new_id
 from ..text_metrics import iter_words, language_matches
+from ..tokenizer import tokenize
 from ..writing_profiles import normalize_explicit_writing_profile, resolve_writing_profile
 from .embedding import Embedder
 from .vector_store import SceneVectorStore, scene_content_hash
@@ -177,12 +179,31 @@ def aggregate_chapter_scenes(
             embed_texts = [summary or scene_text for _, scene_text, summary, _ in prepared]
             embedded_vectors = _embed_scene_texts(embedder, embed_texts)
 
-        # Phase 3: 打开短写事务一次性落库场景、向量、尾部清理与状态更新。
+        fts_tokens: list[tuple[str, str]] = []
+        if prepared:
+            tok_language, tok_terms = project_tokenizer_context(conn)
+            for _seq, scene_text, summary, _changed in prepared:
+                fts_tokens.append(
+                    (
+                        tokenize(summary or "", tok_language, user_terms=tok_terms),
+                        tokenize(scene_text or "", tok_language, user_terms=tok_terms),
+                    )
+                )
+
+        # Phase 3: 打开短写事务一次性落库场景、词法索引、向量、尾部清理与状态更新。
         conn.execute("SAVEPOINT l2_chapter")
         savepoint_open = True
         precomputed_vectors: list[tuple[str, int, str, Sequence[float]]] = []
         for idx, (seq, scene_text, summary, content_changed) in enumerate(prepared):
             scene_id = _upsert_scene(conn, chapter, seq, scene_text, summary)
+            if scene_id:
+                summary_tok, scene_text_tok = fts_tokens[idx]
+                conn.execute("DELETE FROM l2_scenes_fts WHERE scene_id=?", (scene_id,))
+                conn.execute(
+                    "INSERT INTO l2_scenes_fts(scene_id, chapter, summary_tok, scene_text_tok)"
+                    " VALUES(?,?,?,?)",
+                    (scene_id, int(chapter), summary_tok, scene_text_tok),
+                )
             if embedded_vectors is not None and scene_id:
                 content_hash, vec = embedded_vectors[idx]
                 precomputed_vectors.append((scene_id, chapter, content_hash, vec))
@@ -214,6 +235,7 @@ def aggregate_chapter_scenes(
         if stale:
             stale_ids = [row["id"] for row in stale]
             ph = ",".join("?" * len(stale_ids))
+            delete_scene_fts_by_ids(conn, stale_ids)
             conn.execute(f"DELETE FROM scene_vec WHERE scene_id IN ({ph})", stale_ids)
             conn.execute(f"DELETE FROM l2_scenes WHERE id IN ({ph})", stale_ids)
         try:

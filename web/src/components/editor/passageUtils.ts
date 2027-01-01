@@ -19,6 +19,22 @@ export interface PassageSelectionSnapshot {
   instruction: string;
 }
 
+export interface PassageUndoSnapshot {
+  previousText: string;
+  acceptedText: string;
+  previousSelectionStart: number;
+  previousSelectionEnd: number;
+  action: PassageAction;
+}
+
+export interface UndoKeyEventLike {
+  ctrlKey: boolean;
+  metaKey: boolean;
+  shiftKey: boolean;
+  altKey?: boolean;
+  key: string;
+}
+
 export interface ExtractedPassageContext {
   selectedText: string;
   prefixContext: string;
@@ -157,4 +173,47 @@ export function computeInlineDiff(original: string, proposed: string): DiffSegme
     segments.push({ type: 'equal', text: original.slice(original.length - suffixLen) });
   }
   return segments;
+}
+
+/**
+ * Captures the pre-accept chapter text and original selection span so authors
+ * can reliably undo an accepted passage rewrite even after autosave runs.
+ */
+export function createPassageUndoSnapshot(
+  previousText: string,
+  acceptedText: string,
+  snapshot: Pick<PassageSelectionSnapshot, 'start' | 'end' | 'action'>,
+): PassageUndoSnapshot {
+  const clampedStart = Math.max(0, Math.min(snapshot.start, previousText.length));
+  const clampedEnd = Math.max(clampedStart, Math.min(snapshot.end, previousText.length));
+  return {
+    previousText,
+    acceptedText,
+    previousSelectionStart: clampedStart,
+    previousSelectionEnd: clampedEnd,
+    action: snapshot.action,
+  };
+}
+
+/**
+ * Returns true only while the editor text still matches the accepted rewrite
+ * text, ensuring manual edits invalidate the one-step rewrite undo snapshot.
+ */
+export function isPassageUndoValid(
+  currentText: string,
+  undoSnapshot: PassageUndoSnapshot | null,
+): undoSnapshot is PassageUndoSnapshot {
+  return undoSnapshot != null && currentText === undoSnapshot.acceptedText;
+}
+
+/**
+ * Detects Ctrl+Z / Cmd+Z (without Shift or Alt) for one-step rewrite undo.
+ */
+export function isUndoKeyShortcut(event: UndoKeyEventLike): boolean {
+  return (
+    (event.metaKey || event.ctrlKey)
+    && !event.shiftKey
+    && !event.altKey
+    && event.key.toLowerCase() === 'z'
+  );
 }

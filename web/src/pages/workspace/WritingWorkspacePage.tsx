@@ -14,6 +14,7 @@ import type {
   ChapterCard,
   ChapterContract,
   ChapterDraft,
+  ChapterDraftRevisionSummary,
   ChapterPlanVersion,
   PipelineRunDetail,
   PipelineRunRecord,
@@ -27,6 +28,8 @@ import ChapterEditor from '../../components/editor/ChapterEditor';
 import type { AutosaveState } from '../../components/editor/ChapterEditor';
 import AlignmentReportPanel from '../../components/planning/AlignmentReportPanel';
 import ContractInspector from '../../components/planning/ContractInspector';
+import DraftRevisionDialog from '../../components/planning/DraftRevisionDialog';
+import DraftVersionTimeline from '../../components/planning/DraftVersionTimeline';
 import PlanVersionTimeline from '../../components/planning/PlanVersionTimeline';
 import ReplanDialog from '../../components/planning/ReplanDialog';
 import AccessibleModal, {
@@ -55,6 +58,7 @@ export const FAILED_WRITING_SAVE_MESSAGE = '章节加载失败，尚未与服务
 const EMPTY_MAP: StoryMap = { plan: null, arcs: [], volumes: [], chapters: [] };
 const AUTOSAVE_DEBOUNCE_MS = 2000;
 const CHAPTER_RUNS_LIMIT = 10;
+const DRAFT_REVISIONS_PAGE_SIZE = 20;
 const CANDIDATE_EXCERPT_CHARS = 220;
 
 function isRunDetailHistorical(
@@ -174,6 +178,8 @@ export interface ChapterWorkspaceLoadResult {
   storyMap: StoryMap;
   activeCard: ChapterCard | null;
   serverDraft: ChapterDraft | null;
+  draftRevisions: ChapterDraftRevisionSummary[];
+  draftRevisionsTotal: number;
   contract: ChapterContract | null;
   alignment: AlignmentReport | null;
   versions: ChapterPlanVersion[];
@@ -185,9 +191,13 @@ export async function loadChapterWorkspaceData(
   chapter: number,
   isStale: () => boolean = () => false,
 ): Promise<ChapterWorkspaceLoadResult | null> {
-  const [map, serverDraft, serverContract, report, planVersions, runs] = await Promise.all([
+  const [map, serverDraft, revisionList, serverContract, report, planVersions, runs] = await Promise.all([
     api.storyMap(projectId),
     optional(api.getChapterDraft(projectId, chapter)),
+    optional(api.listChapterDraftRevisions(projectId, chapter, {
+      limit: DRAFT_REVISIONS_PAGE_SIZE,
+      offset: 0,
+    })),
     optional(api.getChapterContract(projectId, chapter)),
     optional(api.getChapterAlignment(projectId, chapter)),
     optional(api.getChapterPlanVersions(projectId, chapter)),
@@ -210,6 +220,8 @@ export async function loadChapterWorkspaceData(
     storyMap,
     activeCard,
     serverDraft,
+    draftRevisions: revisionList?.revisions ?? [],
+    draftRevisionsTotal: revisionList?.total ?? 0,
     contract: serverContract ?? fallbackContract(chapter, activeCard, storyMap),
     alignment: report,
     versions: planVersions ?? [],
@@ -288,6 +300,7 @@ export interface PrepareWritingExportArgs {
   awaitingGenerationSettlement: boolean;
   selecting: number | null;
   saving: boolean;
+  restoringRevision?: boolean;
   flushSave: () => Promise<boolean>;
   setActionError: (updater: string | null | ((existing: string | null) => string | null)) => void;
 }
@@ -301,11 +314,16 @@ export async function prepareWritingExport({
   awaitingGenerationSettlement,
   selecting,
   saving,
+  restoringRevision = false,
   flushSave,
   setActionError,
 }: PrepareWritingExportArgs): Promise<boolean> {
   if (generating || awaitingGenerationSettlement || selecting != null) {
     setActionError('正在生成或确认章节正文，请等待完成后再导出。');
+    return false;
+  }
+  if (restoringRevision) {
+    setActionError('正在恢复历史修订，请等待完成后再导出。');
     return false;
   }
   if (autosaveConflict) {
@@ -365,6 +383,11 @@ export default function WritingWorkspacePage(): JSX.Element {
   const [contract, setContract] = useState<ChapterContract | null>(null);
   const [alignment, setAlignment] = useState<AlignmentReport | null>(null);
   const [versions, setVersions] = useState<ChapterPlanVersion[]>([]);
+  const [draftRevisions, setDraftRevisions] = useState<ChapterDraftRevisionSummary[]>([]);
+  const [draftRevisionsTotal, setDraftRevisionsTotal] = useState(0);
+  const [loadingMoreRevisions, setLoadingMoreRevisions] = useState(false);
+  const [previewRevision, setPreviewRevision] = useState<ChapterDraftRevisionSummary | null>(null);
+  const [restoringRevision, setRestoringRevision] = useState(false);
   const [draft, setDraft] = useState<ChapterDraft | null>(null);
   const [text, setText] = useState('');
   const [dirty, setDirty] = useState(false);
@@ -395,6 +418,7 @@ export default function WritingWorkspacePage(): JSX.Element {
   const latestTextRef = useRef('');
   const revisionIdRef = useRef<string | null>(null);
   const savingRef = useRef(false);
+  const restoringRevisionRef = useRef(false);
   const chapterKeyRef = useRef(`${project.project_id}:${chapter}`);
   const saveRef = useRef<(options?: { manual?: boolean }) => Promise<boolean>>(async () => false);
 
@@ -423,6 +447,7 @@ export default function WritingWorkspacePage(): JSX.Element {
     fullDetailInFlightRef.current = null;
     setLoading(true);
     setRunDetail(null);
+    setPreviewRevision(null);
     setAutosaveConflict(false);
     setPendingBackup(null);
     try {
@@ -436,6 +461,8 @@ export default function WritingWorkspacePage(): JSX.Element {
         storyMap: mapWithChapters,
         activeCard: resolvedCard,
         serverDraft,
+        draftRevisions: loadedDraftRevisions,
+        draftRevisionsTotal: loadedDraftRevisionsTotal,
         contract: resolvedContract,
         alignment: report,
         versions: planVersions,
@@ -511,6 +538,8 @@ export default function WritingWorkspacePage(): JSX.Element {
       setContract(resolvedContract);
       setAlignment(report);
       setVersions(planVersions);
+      setDraftRevisions(loadedDraftRevisions);
+      setDraftRevisionsTotal(loadedDraftRevisionsTotal);
       setDirty(false);
       setAutosaveState(recoveredDraft?.revision_id ? 'saved' : 'idle');
       setLoadError(null);
@@ -558,10 +587,25 @@ export default function WritingWorkspacePage(): JSX.Element {
   }, [load]);
 
   useEffect(() => {
-    if (generating || awaitingGenerationSettlement || selecting != null || autosaveConflict || loading) {
+    if (
+      generating
+      || awaitingGenerationSettlement
+      || selecting != null
+      || restoringRevision
+      || autosaveConflict
+      || loading
+    ) {
       clearAutosaveTimer();
     }
-  }, [awaitingGenerationSettlement, autosaveConflict, clearAutosaveTimer, generating, loading, selecting]);
+  }, [
+    awaitingGenerationSettlement,
+    autosaveConflict,
+    clearAutosaveTimer,
+    generating,
+    loading,
+    restoringRevision,
+    selecting,
+  ]);
 
   useEffect(() => {
     if (location.hash === '#proofread' || location.hash === '#continue') {
@@ -575,6 +619,46 @@ export default function WritingWorkspacePage(): JSX.Element {
     generationReconcileTokenRef.current += 1;
     generationAbortRef.current?.abort();
   }, [clearAutosaveTimer]);
+
+  const refreshDraftRevisions = useCallback(async (): Promise<void> => {
+    const requestChapterKey = chapterKeyRef.current;
+    try {
+      const list = await optional(api.listChapterDraftRevisions(project.project_id, chapter, {
+        limit: DRAFT_REVISIONS_PAGE_SIZE,
+        offset: 0,
+      }));
+      if (chapterKeyRef.current !== requestChapterKey || !list) return;
+      setDraftRevisions(list.revisions);
+      setDraftRevisionsTotal(list.total);
+    } catch {
+      // Keep the editor responsive if history refresh fails.
+    }
+  }, [chapter, project.project_id]);
+
+  const loadMoreDraftRevisions = useCallback(async (): Promise<void> => {
+    if (loadingMoreRevisions) return;
+    const requestChapterKey = chapterKeyRef.current;
+    setLoadingMoreRevisions(true);
+    try {
+      const list = await optional(api.listChapterDraftRevisions(project.project_id, chapter, {
+        limit: DRAFT_REVISIONS_PAGE_SIZE,
+        offset: draftRevisions.length,
+      }));
+      if (chapterKeyRef.current !== requestChapterKey || !list) return;
+      setDraftRevisionsTotal(list.total);
+      setDraftRevisions((previous) => {
+        const seen = new Set(previous.map((item) => item.revision_id));
+        const next = list.revisions.filter((item) => !seen.has(item.revision_id));
+        return [...previous, ...next];
+      });
+    } catch {
+      // Keep existing loaded timeline intact on pagination failure.
+    } finally {
+      if (chapterKeyRef.current === requestChapterKey) {
+        setLoadingMoreRevisions(false);
+      }
+    }
+  }, [chapter, draftRevisions.length, loadingMoreRevisions, project.project_id]);
 
   const syncLatestDraft = useCallback(async (fallbackText = ''): Promise<ChapterDraft> => {
     clearAutosaveTimer();
@@ -596,12 +680,19 @@ export default function WritingWorkspacePage(): JSX.Element {
         ? `已同步修订 ${latest.revision_round ?? ''}`.trim()
         : '正文已落盘，但服务端尚未返回可编辑修订版本',
     );
+    void refreshDraftRevisions();
     return latest;
-  }, [chapter, clearAutosaveTimer, project.project_id]);
+  }, [chapter, clearAutosaveTimer, project.project_id, refreshDraftRevisions]);
 
   const revisionId = draft?.revision_id ?? null;
   const workspaceSearch = new URLSearchParams(location.search).get('session') ? location.search : '';
-  const navigationUnsafe = dirty || generating || awaitingGenerationSettlement || selecting != null;
+  const navigationUnsafe = (
+    dirty
+    || generating
+    || awaitingGenerationSettlement
+    || selecting != null
+    || restoringRevision
+  );
   const shouldBlockNavigation = useCallback<BlockerFunction>(({ currentLocation, nextLocation }) => {
     const sameDocument = currentLocation.pathname === nextLocation.pathname
       && currentLocation.search === nextLocation.search;
@@ -621,7 +712,7 @@ export default function WritingWorkspacePage(): JSX.Element {
 
   const save = useCallback(async ({ manual = false }: { manual?: boolean } = {}): Promise<boolean> => {
     clearAutosaveTimer();
-    if (savingRef.current) return false;
+    if (savingRef.current || restoringRevisionRef.current) return false;
     if (generating || awaitingGenerationSettlement || selecting != null || loading) return false;
     if (!manual && autosaveConflict) return false;
 
@@ -687,13 +778,21 @@ export default function WritingWorkspacePage(): JSX.Element {
           scheduleAutosave();
         }
       }
-      const [nextAlignment, nextVersions] = await Promise.all([
+      const [nextAlignment, nextVersions, nextRevisions] = await Promise.all([
         optional(api.getChapterAlignment(project.project_id, chapter)),
         optional(api.getChapterPlanVersions(project.project_id, chapter)),
+        optional(api.listChapterDraftRevisions(project.project_id, chapter, {
+          limit: DRAFT_REVISIONS_PAGE_SIZE,
+          offset: 0,
+        })),
       ]);
       if (chapterKeyRef.current !== requestChapterKey) return false;
       setAlignment(nextAlignment);
       setVersions(nextVersions ?? []);
+      if (nextRevisions) {
+        setDraftRevisions(nextRevisions.revisions);
+        setDraftRevisionsTotal(nextRevisions.total);
+      }
       return synced && latestTextRef.current === saved.draft_text;
     } catch (saveError) {
       if (chapterKeyRef.current !== requestChapterKey) return false;
@@ -717,6 +816,7 @@ export default function WritingWorkspacePage(): JSX.Element {
             setDraft(latest);
             revisionIdRef.current = latest.revision_id ?? null;
             lastSyncedTextRef.current = latest.draft_text;
+            void refreshDraftRevisions();
           }
         } catch {
           if (chapterKeyRef.current === requestChapterKey) {
@@ -750,6 +850,7 @@ export default function WritingWorkspacePage(): JSX.Element {
     generating,
     loading,
     project.project_id,
+    refreshDraftRevisions,
     runDetail,
     scheduleAutosave,
     selecting,
@@ -766,6 +867,7 @@ export default function WritingWorkspacePage(): JSX.Element {
     awaitingGenerationSettlement,
     selecting,
     saving: saving || savingRef.current,
+    restoringRevision: restoringRevision || restoringRevisionRef.current,
     flushSave: () => save({ manual: true }),
     setActionError,
   }), [
@@ -773,6 +875,7 @@ export default function WritingWorkspacePage(): JSX.Element {
     awaitingGenerationSettlement,
     dirty,
     generating,
+    restoringRevision,
     save,
     saving,
     selecting,
@@ -823,7 +926,7 @@ export default function WritingWorkspacePage(): JSX.Element {
         ? '已写入本地备份，停顿 2 秒后自动保存…'
         : '有未保存修改，停顿 2 秒后自动保存…',
     );
-    if (!generating && !awaitingGenerationSettlement && selecting == null) {
+    if (!generating && !awaitingGenerationSettlement && selecting == null && !restoringRevision) {
       scheduleAutosave();
     }
   }, [
@@ -833,7 +936,101 @@ export default function WritingWorkspacePage(): JSX.Element {
     clearAutosaveTimer,
     generating,
     project.project_id,
+    restoringRevision,
     scheduleAutosave,
+    selecting,
+  ]);
+
+  const handleRestoreDraftRevision = useCallback(async (
+    target: ChapterDraftRevisionSummary,
+  ): Promise<void> => {
+    if (
+      generating
+      || awaitingGenerationSettlement
+      || selecting != null
+      || restoringRevisionRef.current
+    ) {
+      return;
+    }
+    clearAutosaveTimer();
+    const requestChapterKey = chapterKeyRef.current;
+    restoringRevisionRef.current = true;
+    setRestoringRevision(true);
+    setActionError(null);
+    setSaveMessage(`正在恢复第 ${target.revision_round} 次修订…`);
+    try {
+      const restored = await api.restoreChapterDraftRevision(
+        project.project_id,
+        chapter,
+        target.revision_id,
+        { base_revision_id: revisionIdRef.current },
+      );
+      if (chapterKeyRef.current !== requestChapterKey) return;
+      currentDraftRef.current = restored;
+      setDraft(restored);
+      revisionIdRef.current = restored.revision_id ?? null;
+      lastSyncedTextRef.current = restored.draft_text;
+      latestTextRef.current = restored.draft_text;
+      setText(restored.draft_text);
+      setDirty(false);
+      setAutosaveConflict(false);
+      setPendingBackup(null);
+      clearDraftBackup(project.project_id, chapter);
+      setAutosaveState('saved');
+      setCandidatesHistorical(isRunDetailHistorical(restored, runDetail, true));
+      setSaveMessage(
+        restored.revision_round == null
+          ? `已恢复第 ${target.revision_round} 次修订`
+          : `已恢复第 ${target.revision_round} 次修订，当前为第 ${restored.revision_round} 次修订`,
+      );
+      setPreviewRevision(null);
+
+      const [nextAlignment, nextVersions, nextRevisions] = await Promise.all([
+        optional(api.getChapterAlignment(project.project_id, chapter)),
+        optional(api.getChapterPlanVersions(project.project_id, chapter)),
+        optional(api.listChapterDraftRevisions(project.project_id, chapter, {
+          limit: DRAFT_REVISIONS_PAGE_SIZE,
+          offset: 0,
+        })),
+      ]);
+      if (chapterKeyRef.current !== requestChapterKey) return;
+      setAlignment(nextAlignment);
+      setVersions(nextVersions ?? []);
+      if (nextRevisions) {
+        setDraftRevisions(nextRevisions.revisions);
+        setDraftRevisionsTotal(nextRevisions.total);
+      }
+    } catch (restoreError) {
+      if (chapterKeyRef.current !== requestChapterKey) return;
+      if (restoreError instanceof ApiError && restoreError.status === 409) {
+        setAutosaveConflict(true);
+        setAutosaveState('conflict');
+        try {
+          const latest = await api.getChapterDraft(project.project_id, chapter);
+          if (chapterKeyRef.current === requestChapterKey) {
+            currentDraftRef.current = latest;
+            setDraft(latest);
+            revisionIdRef.current = latest.revision_id ?? null;
+            lastSyncedTextRef.current = latest.draft_text;
+            void refreshDraftRevisions();
+          }
+        } catch {
+          // Preserve conflict message even if refresh fails.
+        }
+      }
+      throw restoreError;
+    } finally {
+      restoringRevisionRef.current = false;
+      setRestoringRevision(false);
+    }
+  }, [
+    awaitingGenerationSettlement,
+    chapter,
+    clearAutosaveTimer,
+    generating,
+    project.project_id,
+    refreshDraftRevisions,
+    runDetail,
     selecting,
   ]);
 
@@ -1155,7 +1352,14 @@ export default function WritingWorkspacePage(): JSX.Element {
         : candidatesHistorical
           ? '这些候选来自较早的生成记录；当前正文已有更新修订，为避免覆盖只保留对照阅读。'
           : null;
-  const canEdit = !generating && !awaitingGenerationSettlement && selecting == null;
+  const restoreBlockedReason = generating
+    ? '新候选生成中，完成前暂不可恢复历史修订。'
+    : awaitingGenerationSettlement
+      ? '后台生成仍在对账，结果确认前暂不可恢复历史修订。'
+      : selecting != null
+        ? '正在采用候选稿，请等待同步完成后再恢复。'
+        : null;
+  const canEdit = !generating && !awaitingGenerationSettlement && selecting == null && !restoringRevision;
   const canSave = canEdit && text.trim().length > 0;
   const canContinue = Boolean(
     revisionId
@@ -1288,9 +1492,32 @@ export default function WritingWorkspacePage(): JSX.Element {
               }}
             />
           )}
+          <DraftVersionTimeline
+            revisions={draftRevisions}
+            total={draftRevisionsTotal}
+            contentLanguage={project.content_language}
+            loadingMore={loadingMoreRevisions}
+            onInspect={(revision) => setPreviewRevision(revision)}
+            onLoadMore={() => void loadMoreDraftRevisions()}
+          />
           <PlanVersionTimeline versions={versions} />
         </div>
       </aside>
+
+      <DraftRevisionDialog
+        projectId={project.project_id}
+        chapter={chapter}
+        contentLanguage={project.content_language}
+        revision={previewRevision}
+        currentText={text}
+        currentRevisionRound={draft?.revision_round ?? null}
+        dirty={dirty}
+        restoreBlockedReason={restoreBlockedReason}
+        restoring={restoringRevision}
+        onClose={() => setPreviewRevision(null)}
+        onSaveLocalFirst={() => save({ manual: true })}
+        onRestore={handleRestoreDraftRevision}
+      />
 
       <ReplanDialog
         projectId={project.project_id}

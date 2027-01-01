@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Literal
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 
 from ...planning.context import gather_plan_context
@@ -44,6 +44,10 @@ class ReplanRequest(BaseModel):
 class DraftUpdateRequest(BaseModel):
     draft_text: str = Field(min_length=1)
     base_revision_id: str | None = None
+
+
+class DraftRestoreRequest(BaseModel):
+    base_revision_id: str | None
 
 
 def _project(registry: ProjectRegistry, project_id: str):
@@ -442,6 +446,203 @@ def update_chapter_draft(
             "created_at": row["created_at"],
             "sha256": row["sha256"],
             "alignment_status": "stale",
+        }
+    finally:
+        conn.close()
+
+
+@router.get("/{project_id}/chapters/{chapter}/draft/revisions")
+def list_chapter_draft_revisions(
+    project_id: str,
+    chapter: int,
+    limit: int = Query(default=20, ge=1, le=100),
+    offset: int = Query(default=0, ge=0),
+    registry: ProjectRegistry = Depends(get_registry),
+):
+    _project(registry, project_id)
+    conn = registry.open_conn(project_id)
+    try:
+        total_row = conn.execute(
+            "SELECT COUNT(*) AS n FROM draft_index WHERE chapter=?",
+            (chapter,),
+        ).fetchone()
+        total = int(total_row["n"]) if total_row is not None else 0
+
+        head_row = conn.execute(
+            "SELECT id FROM draft_index WHERE chapter=?"
+            " ORDER BY revision_round DESC, created_at DESC LIMIT 1",
+            (chapter,),
+        ).fetchone()
+        head_id = head_row["id"] if head_row is not None else None
+
+        rows = conn.execute(
+            "SELECT id, revision_round, word_count, status, sha256, created_at"
+            " FROM draft_index WHERE chapter=?"
+            " ORDER BY revision_round DESC, created_at DESC LIMIT ? OFFSET ?",
+            (chapter, limit, offset),
+        ).fetchall()
+        revisions = [
+            {
+                "revision_id": row["id"],
+                "revision_round": row["revision_round"],
+                "word_count": row["word_count"] or 0,
+                "status": row["status"],
+                "sha256": row["sha256"],
+                "created_at": row["created_at"],
+                "is_current": row["id"] == head_id,
+            }
+            for row in rows
+        ]
+        return {
+            "chapter": chapter,
+            "total": total,
+            "limit": limit,
+            "offset": offset,
+            "revisions": revisions,
+        }
+    finally:
+        conn.close()
+
+
+@router.get("/{project_id}/chapters/{chapter}/draft/revisions/{revision_id}")
+def get_chapter_draft_revision(
+    project_id: str,
+    chapter: int,
+    revision_id: str,
+    registry: ProjectRegistry = Depends(get_registry),
+):
+    project = _project(registry, project_id)
+    conn = registry.open_conn(project_id)
+    try:
+        row = conn.execute(
+            "SELECT id, revision_round, word_count, status, sha256, created_at"
+            " FROM draft_index WHERE id=? AND chapter=?",
+            (revision_id, chapter),
+        ).fetchone()
+        if row is None:
+            raise HTTPException(404, f"草稿修订不存在: {revision_id}")
+
+        from ...db.l0 import load_draft_text_by_id
+
+        draft_text = load_draft_text_by_id(conn, revision_id, db_path=project.db_path)
+        if draft_text is None:
+            raise HTTPException(404, f"草稿修订正文文件缺失: {revision_id}")
+
+        head_row = conn.execute(
+            "SELECT id FROM draft_index WHERE chapter=?"
+            " ORDER BY revision_round DESC, created_at DESC LIMIT 1",
+            (chapter,),
+        ).fetchone()
+        head_id = head_row["id"] if head_row is not None else None
+
+        return {
+            "chapter": chapter,
+            "revision_id": row["id"],
+            "revision_round": row["revision_round"],
+            "draft_text": draft_text,
+            "word_count": row["word_count"] or 0,
+            "status": row["status"],
+            "sha256": row["sha256"],
+            "created_at": row["created_at"],
+            "is_current": row["id"] == head_id,
+        }
+    finally:
+        conn.close()
+
+
+@router.post("/{project_id}/chapters/{chapter}/draft/revisions/{revision_id}/restore")
+def restore_chapter_draft_revision(
+    project_id: str,
+    chapter: int,
+    revision_id: str,
+    req: DraftRestoreRequest,
+    registry: ProjectRegistry = Depends(get_registry),
+):
+    project = _project(registry, project_id)
+    conn = registry.open_conn(project_id)
+    try:
+        target = conn.execute(
+            "SELECT id FROM draft_index WHERE id=? AND chapter=?",
+            (revision_id, chapter),
+        ).fetchone()
+        if target is None:
+            raise HTTPException(404, f"草稿修订不存在: {revision_id}")
+
+        from ...db.l0 import load_draft_text_by_id
+
+        target_text = load_draft_text_by_id(conn, revision_id, db_path=project.db_path)
+        if target_text is None:
+            raise HTTPException(404, f"草稿修订正文文件缺失: {revision_id}")
+
+        latest = conn.execute(
+            "SELECT id FROM draft_index WHERE chapter=?"
+            " ORDER BY revision_round DESC, created_at DESC LIMIT 1",
+            (chapter,),
+        ).fetchone()
+        latest_id = latest["id"] if latest is not None else None
+        if latest_id != req.base_revision_id:
+            raise HTTPException(
+                409,
+                {
+                    "message": "草稿已产生新修订，请刷新后再恢复",
+                    "expected_revision_id": req.base_revision_id,
+                    "current_revision_id": latest_id,
+                },
+            )
+
+        from ...control_plane.orchestrator import (
+            DraftRevisionConflict,
+            _persist_draft,
+        )
+
+        try:
+            draft_id = _persist_draft(
+                conn,
+                target_text,
+                chapter,
+                project_id,
+                project.db_path,
+                expected_base_revision_id=req.base_revision_id,
+            )
+        except DraftRevisionConflict as exc:
+            raise HTTPException(
+                409,
+                {
+                    "message": "草稿已产生新修订，请刷新后再恢复",
+                    "expected_revision_id": exc.expected_id,
+                    "current_revision_id": exc.current_id,
+                },
+            ) from exc
+        if draft_id is None:
+            raise HTTPException(500, "草稿修订落盘失败")
+
+        conn.execute(
+            "UPDATE chapter_actuals SET status='superseded', superseded_at=datetime('now')"
+            " WHERE chapter=? AND status='current'",
+            (chapter,),
+        )
+        conn.execute(
+            "UPDATE plan_alignment_reports SET status='superseded',"
+            " superseded_at=datetime('now') WHERE chapter=? AND status='current'",
+            (chapter,),
+        )
+        conn.commit()
+        row = conn.execute(
+            "SELECT revision_round, word_count, status, created_at, sha256"
+            " FROM draft_index WHERE id=?",
+            (draft_id,),
+        ).fetchone()
+        return {
+            "chapter": chapter,
+            "revision_id": draft_id,
+            "revision_round": row["revision_round"],
+            "draft_text": target_text,
+            "word_count": row["word_count"],
+            "status": row["status"],
+            "created_at": row["created_at"],
+            "sha256": row["sha256"],
+            "alignment_status": "stale",
+            "restored_from_revision_id": revision_id,
         }
     finally:
         conn.close()

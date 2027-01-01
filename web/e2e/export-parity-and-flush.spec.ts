@@ -156,6 +156,9 @@ async function setupWritingMock(
     if (path === '/v1/active-book/chapters/4/contract') return json(route, chapterContract);
     if (path === '/v1/active-book/chapters/4/alignment') return json(route, null);
     if (path === '/v1/active-book/chapters/4/plan-versions') return json(route, []);
+    if (path === '/v1/active-book/chapters/4/draft/revisions') {
+      return json(route, { chapter: 4, total: 0, limit: 20, offset: 0, revisions: [] });
+    }
     if (path === '/v1/active-book/pipeline/runs') return json(route, []);
     if (path === '/v1/active-book/agent/sessions') return json(route, []);
     if (path === '/v1/active-book/chapters/4/draft') {

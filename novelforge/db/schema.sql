@@ -747,6 +747,15 @@ CREATE VIRTUAL TABLE IF NOT EXISTS drafts_fts USING fts5(
     tokenize = "unicode61 remove_diacritics 2"
 );
 
+-- l2_scenes_fts indexes L2 scene summaries and prose for BM25 lexical recall.
+CREATE VIRTUAL TABLE IF NOT EXISTS l2_scenes_fts USING fts5(
+    scene_id       UNINDEXED,
+    chapter        UNINDEXED,
+    summary_tok,
+    scene_text_tok,
+    tokenize = "unicode61 remove_diacritics 2"
+);
+
 -- 12) volumes + branches (§9.4 MVP3) -----------------------------------------
 -- 卷：按章节范围划分的叙事单元，World State 在卷间通过 as-of 投影自然续接。
 CREATE TABLE IF NOT EXISTS volumes (

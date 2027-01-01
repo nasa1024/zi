@@ -7,6 +7,7 @@ import {
   IMPORT_POLL_MAX_RETRIES,
   LARGE_MANUSCRIPT_CHAR_THRESHOLD,
   deriveTitleFromFilename,
+  resolveLatestImportedChapter,
   startColdStartJobPolling,
   validateManuscriptText,
 } from './ImportManuscriptModal';
@@ -59,6 +60,22 @@ describe('ImportManuscriptModal helpers & job polling', () => {
   it('derives clean project title from uploaded .md or .txt filename', () => {
     expect(deriveTitleFromFilename('山海长歌.md')).toBe('山海长歌');
     expect(deriveTitleFromFilename('my-fantasy-draft.v2.txt')).toBe('my-fantasy-draft.v2');
+  });
+
+  it('resolves the latest imported chapter from job counts and preview chapters', () => {
+    expect(resolveLatestImportedChapter(null, null)).toBe(1);
+    expect(resolveLatestImportedChapter(makeJob({ chapters_total: 1, chapters_done: 1 }), null)).toBe(1);
+    expect(resolveLatestImportedChapter(makeJob({ chapters_total: 120, chapters_done: 120 }), null)).toBe(120);
+    expect(resolveLatestImportedChapter(
+      makeJob({ chapters_total: 2, chapters_done: 2 }),
+      {
+        chapters_total: 2,
+        chapters: [
+          { chapter_no: 1, title: '第一章', chars: 100 },
+          { chapter_no: 12, title: '第十二章', chars: 120 },
+        ],
+      },
+    )).toBe(12);
   });
 
   it('polls a running cold-start job until status becomes completed', async () => {

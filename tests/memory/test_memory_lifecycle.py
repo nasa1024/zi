@@ -1117,3 +1117,66 @@ def test_load_draft_texts_by_ids_in_memory_fallback_and_chunking(tmp_path, monke
         assert draft_index_queries == 2
     finally:
         conn.close()
+
+
+def test_l2_scenes_fts_revision_invalidation_health_and_rebuild(tmp_path):
+    from novelforge.config import NovelForgeConfig
+    from novelforge.memory.l2_aggregate import aggregate_chapter_scenes
+    from novelforge.memory.maintenance import memory_health, rebuild_memory
+    from novelforge.memory.recall import _lexical_rank_scenes
+
+    db = tmp_path / "l2_fts_lifecycle" / "novel.db"
+    db.parent.mkdir()
+    conn = init_db(db)
+    try:
+        text_v1 = "第一版场景：林枫在玄铁矿洞深处发现残剑。"
+        assert _persist_draft(conn, text_v1, 1, "p", str(db))
+        aggregate_chapter_scenes(conn, None, 1, text_v1)
+        assert conn.execute("SELECT COUNT(*) FROM l2_scenes_fts").fetchone()[0] == 1
+        assert len(_lexical_rank_scenes(conn, "玄铁矿洞", as_of=5, limit=5)) == 1
+
+        cfg = NovelForgeConfig(db_path=str(db))
+        health_ok = memory_health(conn, cfg)
+        assert health_ok["layers"]["l2"]["details"]["fts_scenes"] == 1
+        assert health_ok["layers"]["l2"]["details"]["fts_coverage_pct"] == 100.0
+        assert health_ok["layers"]["l2"]["details"]["orphan_fts_scenes"] == 0
+
+        # 换稿修订必须清除旧章 l2_scenes_fts 条目
+        text_v2 = "第二版场景：林枫改道前往碧水寒潭闭关。"
+        assert _persist_draft(conn, text_v2, 1, "p", str(db))
+        assert conn.execute("SELECT COUNT(*) FROM l2_scenes_fts").fetchone()[0] == 0
+
+        # 手动制造缺失 + 孤儿 FTS 条目以验证健康检查与 rebuild 修复
+        aggregate_chapter_scenes(conn, None, 1, text_v2)
+        conn.execute("DELETE FROM l2_scenes_fts")
+        conn.execute(
+            "INSERT INTO l2_scenes_fts(scene_id, chapter, summary_tok, scene_text_tok)"
+            " VALUES('orphan_scene', 1, '孤儿', '孤儿')"
+        )
+        conn.commit()
+
+        health_bad = memory_health(conn, cfg)
+        l2_details = health_bad["layers"]["l2"]["details"]
+        assert l2_details["fts_scenes"] == 0
+        assert l2_details["fts_coverage_pct"] == 0.0
+        assert l2_details["orphan_fts_scenes"] == 1
+        assert any("词法索引" in w for w in health_bad["warnings"])
+
+        rebuilt = rebuild_memory(
+            conn,
+            cfg,
+            rebuild_l0=False,
+            rebuild_l1=False,
+            rebuild_l2=True,
+            rebuild_vectors=False,
+            force=False,
+        )
+        assert rebuilt["l2"]["fts_scenes"] == 1
+        rebuilt_details = rebuilt["health"]["layers"]["l2"]["details"]
+        assert rebuilt_details["fts_scenes"] == 1
+        assert rebuilt_details["fts_coverage_pct"] == 100.0
+        assert rebuilt_details["orphan_fts_scenes"] == 0
+        assert len(_lexical_rank_scenes(conn, "碧水寒潭", as_of=5, limit=5)) == 1
+        assert _lexical_rank_scenes(conn, "玄铁矿洞", as_of=5, limit=5) == []
+    finally:
+        conn.close()
