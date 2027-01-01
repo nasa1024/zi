@@ -347,9 +347,8 @@ def tier_route_proposals(
 
     Returns {candidate_ids, auto_promoted, staged_low, queued_review, errors}
     """
-    from ..contracts import FactCandidate, normalize_proposal_fact_type
-    from ..db.write import with_retry
-    from ..governance.commit import commit_canon
+    from ..contracts import normalize_proposal_fact_type
+    from ..governance.commit import commit_candidate_row
 
     out: dict[str, list] = {
         "candidate_ids": [],
@@ -437,18 +436,7 @@ def tier_route_proposals(
             row = conn.execute(
                 "SELECT * FROM fact_candidates WHERE candidate_id=?", (cid,)
             ).fetchone()
-            cand = FactCandidate(
-                candidate_id=row["candidate_id"],
-                entity_id=row["entity_id"],
-                fact_type=row["fact_type"],
-                proposal_json=row["proposal_json"],
-                status=row["status"],
-                risk_tier=row["risk_tier"],
-                source_chapter=row["source_chapter"] or 0,
-                target_fact_id=row["target_fact_id"],
-                evidence_refs=row["evidence_refs"],
-            )
-            with_retry(lambda: commit_canon(cand, conn, policy_mode="human_gate", actor=actor))
+            commit_candidate_row(row, conn, actor=actor)
             out["auto_promoted"].append(cid)
         except Exception as e:
             out["staged_low"].append(cid)

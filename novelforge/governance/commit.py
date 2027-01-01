@@ -8,15 +8,19 @@ from __future__ import annotations
 
 import json
 import sqlite3
+from collections.abc import Mapping
 from dataclasses import dataclass
+from typing import Any
 
 from ..contracts import (
     HARD_FACET,
     BibleChangeProposal,
+    FactCandidate,
     OptimisticLockError,
     StateTransition,
     normalize_bible_change_proposal,
 )
+from ..db.write import with_retry
 from ..ids import new_id
 from ..world.projection import ProjectionError, apply_state_transition, resolve_entity_id
 
@@ -379,3 +383,15 @@ def commit_canon(cand, conn: sqlite3.Connection, *, policy_mode: str, actor: str
             reproject_affected(entity_for_reproject, conn)  # ⑤' 级联
 
     return fact_id
+
+
+def commit_candidate_row(
+    row: sqlite3.Row | Mapping[str, Any],
+    conn: sqlite3.Connection,
+    *,
+    actor: str,
+    policy_mode: str = "human_gate",
+) -> str:
+    """从 fact_candidates 行构造 FactCandidate 并带重试原子晋升。"""
+    cand = FactCandidate.from_row(row)
+    return with_retry(lambda: commit_canon(cand, conn, policy_mode=policy_mode, actor=actor))
