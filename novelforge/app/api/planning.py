@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from typing import Annotated, Literal
+import sqlite3
+from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel, Field
@@ -12,7 +13,7 @@ from ...planning.helpers import load_json_or_fallback
 from ...planning.replanner import build_replan_context, render_replan_hints
 from ...planning.repository import DecisionConflictError, load_decision, resolve_decision
 from ...planning.service import PlanningService
-from ..deps import ProjectRegistry, RegistryDep
+from ..deps import ProjectMeta, ProjectRegistry, RegistryDep
 from ..security import sanitize_user_text
 
 router = APIRouter(tags=["planning"])
@@ -48,6 +49,21 @@ class DraftUpdateRequest(BaseModel):
 
 class DraftRestoreRequest(BaseModel):
     base_revision_id: str | None
+
+
+class DraftBatchReplaceRequest(BaseModel):
+    query: str = Field(..., min_length=1, max_length=500)
+    replacement: str = Field(..., max_length=2000)
+    case_sensitive: bool = False
+    whole_word: bool = False
+    chapter_from: int | None = Field(default=None, ge=1)
+    chapter_to: int | None = Field(default=None, ge=1)
+    chapters: list[int] | None = None
+    exclude_chapters: list[int] | None = None
+    dry_run: bool = True
+    expected_base_revisions: dict[int, str] | None = None
+    max_snippets_per_chapter: int = Field(default=5, ge=1, le=20)
+    max_total_snippets: int = Field(default=50, ge=1, le=200)
 
 
 def _project(registry: ProjectRegistry, project_id: str):
@@ -367,6 +383,78 @@ def get_chapter_draft(
         conn.close()
 
 
+def _save_chapter_draft_revision(
+    conn: sqlite3.Connection,
+    project: ProjectMeta,
+    chapter: int,
+    draft_text: str,
+    base_revision_id: str | None,
+    conflict_message: str,
+) -> dict[str, Any]:
+    def _conflict(expected_id: str | None, current_id: str | None) -> HTTPException:
+        return HTTPException(
+            409,
+            {
+                "message": conflict_message,
+                "expected_revision_id": expected_id,
+                "current_revision_id": current_id,
+            },
+        )
+
+    latest = conn.execute(
+        "SELECT id FROM draft_index WHERE chapter=?"
+        " ORDER BY revision_round DESC, created_at DESC LIMIT 1",
+        (chapter,),
+    ).fetchone()
+    latest_id = latest["id"] if latest is not None else None
+    if latest_id != base_revision_id:
+        raise _conflict(base_revision_id, latest_id)
+    from ...control_plane.orchestrator import DraftRevisionConflict, _persist_draft
+
+    try:
+        draft_id = _persist_draft(
+            conn,
+            draft_text,
+            chapter,
+            project.project_id,
+            project.db_path,
+            expected_base_revision_id=base_revision_id,
+        )
+    except DraftRevisionConflict as exc:
+        raise _conflict(exc.expected_id, exc.current_id) from exc
+    if draft_id is None:
+        raise HTTPException(500, "草稿修订落盘失败")
+    # Alignment is derived from the exact draft revision.  Mark the prior
+    # report stale until the next validation pass instead of presenting it
+    # as evidence for the edited text.
+    conn.execute(
+        "UPDATE chapter_actuals SET status='superseded', superseded_at=datetime('now')"
+        " WHERE chapter=? AND status='current'",
+        (chapter,),
+    )
+    conn.execute(
+        "UPDATE plan_alignment_reports SET status='superseded',"
+        " superseded_at=datetime('now') WHERE chapter=? AND status='current'",
+        (chapter,),
+    )
+    conn.commit()
+    row = conn.execute(
+        "SELECT revision_round, word_count, status, created_at, sha256 FROM draft_index WHERE id=?",
+        (draft_id,),
+    ).fetchone()
+    return {
+        "chapter": chapter,
+        "revision_id": draft_id,
+        "revision_round": row["revision_round"],
+        "draft_text": draft_text,
+        "word_count": row["word_count"],
+        "status": row["status"],
+        "created_at": row["created_at"],
+        "sha256": row["sha256"],
+        "alignment_status": "stale",
+    }
+
+
 @router.patch("/{project_id}/chapters/{chapter}/draft")
 def update_chapter_draft(
     project_id: str,
@@ -377,76 +465,14 @@ def update_chapter_draft(
     project = _project(registry, project_id)
     conn = registry.open_conn(project_id)
     try:
-        latest = conn.execute(
-            "SELECT id FROM draft_index WHERE chapter=?"
-            " ORDER BY revision_round DESC, created_at DESC LIMIT 1",
-            (chapter,),
-        ).fetchone()
-        latest_id = latest["id"] if latest is not None else None
-        if latest_id != req.base_revision_id:
-            raise HTTPException(
-                409,
-                {
-                    "message": "草稿已产生新修订，请刷新后再保存",
-                    "expected_revision_id": req.base_revision_id,
-                    "current_revision_id": latest_id,
-                },
-            )
-        from ...control_plane.orchestrator import (
-            DraftRevisionConflict,
-            _persist_draft,
+        return _save_chapter_draft_revision(
+            conn,
+            project,
+            chapter,
+            req.draft_text,
+            req.base_revision_id,
+            "草稿已产生新修订，请刷新后再保存",
         )
-
-        try:
-            draft_id = _persist_draft(
-                conn,
-                req.draft_text,
-                chapter,
-                project_id,
-                project.db_path,
-                expected_base_revision_id=req.base_revision_id,
-            )
-        except DraftRevisionConflict as exc:
-            raise HTTPException(
-                409,
-                {
-                    "message": "草稿已产生新修订，请刷新后再保存",
-                    "expected_revision_id": exc.expected_id,
-                    "current_revision_id": exc.current_id,
-                },
-            ) from exc
-        if draft_id is None:
-            raise HTTPException(500, "草稿修订落盘失败")
-        # Alignment is derived from the exact draft revision.  Mark the prior
-        # report stale until the next validation pass instead of presenting it
-        # as evidence for the edited text.
-        conn.execute(
-            "UPDATE chapter_actuals SET status='superseded', superseded_at=datetime('now')"
-            " WHERE chapter=? AND status='current'",
-            (chapter,),
-        )
-        conn.execute(
-            "UPDATE plan_alignment_reports SET status='superseded',"
-            " superseded_at=datetime('now') WHERE chapter=? AND status='current'",
-            (chapter,),
-        )
-        conn.commit()
-        row = conn.execute(
-            "SELECT revision_round, word_count, status, created_at, sha256"
-            " FROM draft_index WHERE id=?",
-            (draft_id,),
-        ).fetchone()
-        return {
-            "chapter": chapter,
-            "revision_id": draft_id,
-            "revision_round": row["revision_round"],
-            "draft_text": req.draft_text,
-            "word_count": row["word_count"],
-            "status": row["status"],
-            "created_at": row["created_at"],
-            "sha256": row["sha256"],
-            "alignment_status": "stale",
-        }
     finally:
         conn.close()
 
@@ -574,75 +600,64 @@ def restore_chapter_draft_revision(
         if target_text is None:
             raise HTTPException(404, f"草稿修订正文文件缺失: {revision_id}")
 
-        latest = conn.execute(
-            "SELECT id FROM draft_index WHERE chapter=?"
-            " ORDER BY revision_round DESC, created_at DESC LIMIT 1",
-            (chapter,),
-        ).fetchone()
-        latest_id = latest["id"] if latest is not None else None
-        if latest_id != req.base_revision_id:
-            raise HTTPException(
-                409,
-                {
-                    "message": "草稿已产生新修订，请刷新后再恢复",
-                    "expected_revision_id": req.base_revision_id,
-                    "current_revision_id": latest_id,
-                },
-            )
-
-        from ...control_plane.orchestrator import (
-            DraftRevisionConflict,
-            _persist_draft,
+        result = _save_chapter_draft_revision(
+            conn,
+            project,
+            chapter,
+            target_text,
+            req.base_revision_id,
+            "草稿已产生新修订，请刷新后再恢复",
         )
+        return {**result, "restored_from_revision_id": revision_id}
+    finally:
+        conn.close()
+
+
+@router.post("/{project_id}/drafts/replace")
+def replace_project_drafts(
+    project_id: str,
+    req: DraftBatchReplaceRequest,
+    registry: RegistryDep,
+):
+    project = _project(registry, project_id)
+    if (
+        req.chapter_from is not None
+        and req.chapter_to is not None
+        and req.chapter_from > req.chapter_to
+    ):
+        raise HTTPException(422, "chapter_from 不能大于 chapter_to")
+    conn = registry.open_conn(project_id)
+    try:
+        from ...memory.draft_search import BatchReplaceError, replace_drafts
 
         try:
-            draft_id = _persist_draft(
+            return replace_drafts(
                 conn,
-                target_text,
-                chapter,
-                project_id,
-                project.db_path,
-                expected_base_revision_id=req.base_revision_id,
+                project_id=project_id,
+                db_path=project.db_path,
+                query=req.query,
+                replacement=req.replacement,
+                case_sensitive=req.case_sensitive,
+                whole_word=req.whole_word,
+                chapter_from=req.chapter_from,
+                chapter_to=req.chapter_to,
+                chapters=req.chapters,
+                exclude_chapters=req.exclude_chapters,
+                dry_run=req.dry_run,
+                expected_base_revisions=req.expected_base_revisions,
+                max_snippets_per_chapter=req.max_snippets_per_chapter,
+                max_total_snippets=req.max_total_snippets,
             )
-        except DraftRevisionConflict as exc:
-            raise HTTPException(
-                409,
-                {
-                    "message": "草稿已产生新修订，请刷新后再恢复",
-                    "expected_revision_id": exc.expected_id,
-                    "current_revision_id": exc.current_id,
-                },
-            ) from exc
-        if draft_id is None:
-            raise HTTPException(500, "草稿修订落盘失败")
-
-        conn.execute(
-            "UPDATE chapter_actuals SET status='superseded', superseded_at=datetime('now')"
-            " WHERE chapter=? AND status='current'",
-            (chapter,),
-        )
-        conn.execute(
-            "UPDATE plan_alignment_reports SET status='superseded',"
-            " superseded_at=datetime('now') WHERE chapter=? AND status='current'",
-            (chapter,),
-        )
-        conn.commit()
-        row = conn.execute(
-            "SELECT revision_round, word_count, status, created_at, sha256"
-            " FROM draft_index WHERE id=?",
-            (draft_id,),
-        ).fetchone()
-        return {
-            "chapter": chapter,
-            "revision_id": draft_id,
-            "revision_round": row["revision_round"],
-            "draft_text": target_text,
-            "word_count": row["word_count"],
-            "status": row["status"],
-            "created_at": row["created_at"],
-            "sha256": row["sha256"],
-            "alignment_status": "stale",
-            "restored_from_revision_id": revision_id,
-        }
+        except BatchReplaceError as exc:
+            if exc.status_code == 409:
+                raise HTTPException(
+                    409,
+                    {
+                        "code": exc.code,
+                        "message": exc.message,
+                        **exc.details,
+                    },
+                ) from exc
+            raise HTTPException(exc.status_code, exc.message) from exc
     finally:
         conn.close()

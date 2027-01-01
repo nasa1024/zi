@@ -94,6 +94,8 @@ class ProjectResponse(BaseModel):
     writing_profile_version: int = 0
     writing_profile_effective_from_chapter: int = 1
     writing_profile_summary: dict = Field(default_factory=dict)
+    latest_session: AgentSessionSummaryResponse | None = None
+    active_import_job: ColdStartJobInfo | None = None
 
 
 class SettingSuggestRequest(WritingSelectionFields):
@@ -1191,6 +1193,9 @@ class AgentSessionSummaryResponse(BaseModel):
     state: dict = Field(default_factory=dict)
     error: str | None = None
     running_in_background: bool = False
+
+
+ProjectResponse.model_rebuild()
 
 
 class AgentSessionResponse(BaseModel):
