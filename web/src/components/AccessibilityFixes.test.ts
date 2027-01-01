@@ -32,7 +32,7 @@ import ScrollableRegion from './ui/ScrollableRegion';
 import { computeDraftLineDiff } from '../utils/draftDiff';
 import RootErrorFallback from './workspace/RootErrorFallback';
 import StorySpine from './workspace/StorySpine';
-import { WorkspaceShellRouteFallback } from './workspace/WorkspaceShell';
+import { WorkspaceShellRouteFallback, WorkspaceTopbar } from './workspace/WorkspaceShell';
 
 function renderInRouter(element: JSX.Element, initialPath = '/studio/book-1/write/1'): string {
   const consoleError = vi.spyOn(console, 'error').mockImplementation(() => undefined);
@@ -480,5 +480,62 @@ describe('DraftRevisionDialog tabs & ScrollableRegion accessibility (SC 4.1.2, S
     expect(scrollMarkup).toContain('role="region"');
     expect(scrollMarkup).toContain('tabindex="0"');
     expect(scrollMarkup).toContain('aria-label="切章预览列表"');
+  });
+});
+
+describe('Workspace header link accessible names (SC 2.5.3 Label in Name)', () => {
+  const sampleProject = {
+    project_id: 'book-1',
+    name: '演示长篇',
+    genre: 'xuanhuan',
+    db_path: '/tmp/book-1.db',
+    created_at: '2026-01-01T00:00:00Z',
+    chapter_count: 3,
+    canon_fact_count: 5,
+    archived: false,
+    content_language: 'zh-CN' as const,
+  };
+
+  it('starts .workspace-brand aria-label with visible text "zi 创作台" and derives .workspace-project-switcher name from visible text plus sr-only context', () => {
+    const markup = renderInRouter(
+      createElement(WorkspaceTopbar, {
+        project: sampleProject,
+        currentChapter: 1,
+        workspaceSearch: '',
+        pathname: '/studio/book-1/write/1',
+        online: true,
+      }),
+    );
+
+    const brandMatch = markup.match(/<a[^>]*class="workspace-brand"[^>]*>/);
+    expect(brandMatch?.[0]).toBeTruthy();
+    const brandAriaLabel = brandMatch?.[0].match(/aria-label="([^"]+)"/)?.[1];
+    expect(brandAriaLabel).toBe('zi 创作台，返回主页');
+    expect(brandAriaLabel?.startsWith('zi 创作台')).toBe(true);
+
+    const switcherMatch = markup.match(/<a[^>]*class="workspace-project-switcher"[^>]*>[\s\S]*?<\/a>/);
+    expect(switcherMatch?.[0]).toBeTruthy();
+    expect(switcherMatch?.[0]).not.toContain('aria-label=');
+    expect(switcherMatch?.[0]).toContain('<span class="workspace-project-name">演示长篇</span>');
+    expect(switcherMatch?.[0]).toContain('<span aria-hidden="true">↗</span>');
+    expect(switcherMatch?.[0]).toContain('<span class="sr-only">（返回书架切换项目）</span>');
+  });
+
+  it('preserves sr-only destination context on .workspace-project-switcher even when project.name is blank', () => {
+    const markup = renderInRouter(
+      createElement(WorkspaceTopbar, {
+        project: { ...sampleProject, name: '' },
+        currentChapter: 1,
+        workspaceSearch: '',
+        pathname: '/studio/book-1/plan',
+        online: null,
+      }),
+      '/studio/book-1/plan',
+    );
+
+    const switcherMatch = markup.match(/<a[^>]*class="workspace-project-switcher"[^>]*>[\s\S]*?<\/a>/);
+    expect(switcherMatch?.[0]).toBeTruthy();
+    expect(switcherMatch?.[0]).not.toContain('aria-label=');
+    expect(switcherMatch?.[0]).toContain('<span class="sr-only">（返回书架切换项目）</span>');
   });
 });

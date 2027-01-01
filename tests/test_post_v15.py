@@ -457,6 +457,59 @@ class TestColdStartBatch:
         kept, dropped = dedup_proposals([p], db)
         assert kept == [] and dropped == 1
 
+    def test_dedup_against_canon_single_query_and_error_fallback(self, db):
+        from novelforge.coldstart import dedup_proposals
+
+        for subject, pred, obj in [
+            ("陆天", "境界", "炼气期"),
+            ("苏雪", "宗门", "青云宗"),
+        ]:
+            fid = str(uuid.uuid4())
+            db.execute(
+                "INSERT INTO facts(id,fact_type,subject,predicate,object,status,"
+                " valid_from_chapter,current_revision_id)"
+                " VALUES(?,?,?,?,?,'canon',1,?)",
+                (fid, "character_trait", subject, pred, obj, fid),
+            )
+        db.commit()
+
+        queries: list[str] = []
+        db.set_trace_callback(queries.append)
+        try:
+            props = [
+                {
+                    "fact_type": "character_trait",
+                    "entity": "陆天",
+                    "new": {"subject": "陆天", "predicate": "境界", "object": "炼气期"},
+                },
+                {
+                    "fact_type": "character_trait",
+                    "entity": "苏雪",
+                    "new": {"subject": "苏雪", "predicate": "宗门", "object": "青云宗"},
+                },
+                {
+                    "fact_type": "character_trait",
+                    "entity": "赵猛",
+                    "new": {"subject": "赵猛", "predicate": "武器", "object": "重剑"},
+                },
+            ]
+            kept, dropped = dedup_proposals(props, db)
+        finally:
+            db.set_trace_callback(None)
+
+        facts_queries = [q for q in queries if "facts" in q.lower()]
+        assert len(facts_queries) == 1
+        assert dropped == 2
+        assert [p["entity"] for p in kept] == ["赵猛"]
+
+        # 数据库异常时降级为无 canon 命中
+        broken_conn = sqlite3.connect(":memory:")
+        try:
+            kept_err, dropped_err = dedup_proposals(props[:1], broken_conn)
+            assert len(kept_err) == 1 and dropped_err == 0
+        finally:
+            broken_conn.close()
+
     def test_tier_route(self, db):
         from novelforge.coldstart import tier_route_proposals
 

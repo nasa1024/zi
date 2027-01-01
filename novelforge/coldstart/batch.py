@@ -287,6 +287,22 @@ def dedup_proposals(
     seen_keys: set[tuple] = set()
     # 簇: (entity, fact_type) → [bigram sets]
     clusters: dict[tuple, list[set]] = {}
+    canon_keys: set[tuple[str, str, str]] = set()
+    if conn is not None and proposals:
+        try:
+            rows = conn.execute(
+                "SELECT subject, predicate, object FROM facts WHERE status = 'canon'"
+            ).fetchall()
+            canon_keys = {
+                (
+                    _normalize_dedup_text(row[0], language),
+                    _normalize_dedup_text(row[1], language),
+                    _normalize_dedup_text(row[2], language),
+                )
+                for row in rows
+            }
+        except Exception:
+            canon_keys = set()
 
     for p in proposals:
         key = _prop_key(p, language)
@@ -295,27 +311,9 @@ def dedup_proposals(
             dropped += 1
             continue
         # b) 与既有 canon facts 逐字重复 → 丢弃（存量迁移分批跑时防重灌）
-        if conn is not None and key[1] and key[2] and key[3]:
-            try:
-                if language.startswith("en"):
-                    row = conn.execute(
-                        "SELECT 1 FROM facts WHERE status='canon'"
-                        "  AND subject=? COLLATE NOCASE"
-                        "  AND predicate=? COLLATE NOCASE"
-                        "  AND object=? COLLATE NOCASE LIMIT 1",
-                        (key[1], key[2], key[3]),
-                    ).fetchone()
-                else:
-                    row = conn.execute(
-                        "SELECT 1 FROM facts WHERE status='canon'"
-                        "  AND subject=? AND predicate=? AND object=? LIMIT 1",
-                        (key[1], key[2], key[3]),
-                    ).fetchone()
-            except Exception:
-                row = None
-            if row is not None:
-                dropped += 1
-                continue
+        if canon_keys and key[1] and key[2] and key[3] and (key[1], key[2], key[3]) in canon_keys:
+            dropped += 1
+            continue
         # c) 近邻去噪：同 (entity, fact_type) 簇内 predicate+object 高度相似
         ckey = (key[1], key[0])
         grams = _near_features(f"{key[2]} {key[3]}", language)
@@ -623,6 +621,13 @@ class ColdStartJobManager:
 
             conn = registry.open_conn(job.project_id)
             try:
+                kept, dropped = dedup_proposals(
+                    all_props,
+                    conn,
+                    language=str(profile.get("content_language") or "zh-CN"),
+                )
+                job.dedup_dropped = dropped
+
                 from ..control_plane.orchestrator import _persist_draft
 
                 draft_ids: dict[int, str] = {}
@@ -683,12 +688,6 @@ class ColdStartJobManager:
                             source_hash,
                         ),
                     )
-                kept, dropped = dedup_proposals(
-                    all_props,
-                    conn,
-                    language=str(profile.get("content_language") or "zh-CN"),
-                )
-                job.dedup_dropped = dropped
                 routed = tier_route_proposals(
                     conn,
                     kept,
