@@ -12,7 +12,9 @@ Models shared across world/, governance/, validators/:
 from __future__ import annotations
 
 import sqlite3
+from collections.abc import Mapping
 from dataclasses import dataclass
+from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -114,6 +116,22 @@ class FactCandidate:
     source_chapter: int
     target_fact_id: str | None = None
     evidence_refs: str | None = None
+
+    @classmethod
+    def from_row(cls, row: sqlite3.Row | Mapping[str, Any]) -> FactCandidate:
+        """从 SQLite 行或映射构造 FactCandidate。"""
+        keys = row.keys()
+        return cls(
+            candidate_id=row["candidate_id"],
+            entity_id=row["entity_id"],
+            fact_type=row["fact_type"],
+            proposal_json=row["proposal_json"],
+            status=row["status"],
+            risk_tier=row["risk_tier"],
+            source_chapter=row["source_chapter"] or 0,
+            target_fact_id=row["target_fact_id"] if "target_fact_id" in keys else None,
+            evidence_refs=row["evidence_refs"] if "evidence_refs" in keys else None,
+        )
 
 
 @dataclass

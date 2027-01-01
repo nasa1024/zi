@@ -6,9 +6,7 @@ from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException
 
-from ...contracts import FactCandidate
-from ...db.write import with_retry
-from ...governance.commit import commit_canon
+from ...governance.commit import commit_candidate_row
 from ...governance.revert import revert_fact
 from ..deps import ProjectRegistry, get_registry
 from ..models import (
@@ -203,21 +201,8 @@ def approve_review(
         if row["status"] not in ("proposed", "pending_review"):
             raise HTTPException(409, f"候选状态不可晋升: {row['status']}")
 
-        cand = FactCandidate(
-            candidate_id=row["candidate_id"],
-            entity_id=row["entity_id"],
-            fact_type=row["fact_type"],
-            proposal_json=row["proposal_json"],
-            status=row["status"],
-            risk_tier=row["risk_tier"],
-            source_chapter=row["source_chapter"] or 0,
-            target_fact_id=row["target_fact_id"],
-            evidence_refs=row["evidence_refs"],
-        )
         try:
-            fact_id = with_retry(
-                lambda: commit_canon(cand, conn, policy_mode="human_gate", actor=req.actor)
-            )
+            fact_id = commit_candidate_row(row, conn, actor=req.actor)
         except HTTPException:
             raise
         except Exception as e:
@@ -308,20 +293,7 @@ def batch_approve(
                     skipped.append({"candidate_id": cid, "reason": "has_conflict_flags"})
                     continue
             try:
-                cand = FactCandidate(
-                    candidate_id=row["candidate_id"],
-                    entity_id=row["entity_id"],
-                    fact_type=row["fact_type"],
-                    proposal_json=row["proposal_json"],
-                    status=row["status"],
-                    risk_tier=row["risk_tier"],
-                    source_chapter=row["source_chapter"] or 0,
-                    target_fact_id=row["target_fact_id"],
-                    evidence_refs=row["evidence_refs"],
-                )
-                fact_id = with_retry(
-                    lambda: commit_canon(cand, conn, policy_mode="human_gate", actor=req.actor)
-                )
+                fact_id = commit_candidate_row(row, conn, actor=req.actor)
                 conn.execute(
                     "UPDATE review_queue SET status='approved', resolved_at=datetime('now')"
                     " WHERE candidate_id=?",

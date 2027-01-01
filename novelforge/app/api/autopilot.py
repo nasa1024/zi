@@ -442,9 +442,7 @@ def seed_bible(
         queued: list[str] = []
 
         if req.auto_approve_low_risk:
-            from ...contracts import FactCandidate
-            from ...db.write import with_retry
-            from ...governance.commit import commit_canon
+            from ...governance.commit import commit_candidate_row
 
             for i, cid in enumerate(candidate_ids):
                 p = req.proposals[i]
@@ -458,20 +456,7 @@ def seed_bible(
                     queued.append(cid)
                     continue
                 try:
-                    cand = FactCandidate(
-                        candidate_id=row["candidate_id"],
-                        entity_id=row["entity_id"],
-                        fact_type=row["fact_type"],
-                        proposal_json=row["proposal_json"],
-                        status=row["status"],
-                        risk_tier=row["risk_tier"],
-                        source_chapter=row["source_chapter"] or 0,
-                        target_fact_id=row["target_fact_id"],
-                        evidence_refs=row["evidence_refs"],
-                    )
-                    with_retry(
-                        lambda: commit_canon(cand, conn, policy_mode="human_gate", actor=req.actor)
-                    )
+                    commit_candidate_row(row, conn, actor=req.actor)
                     auto_approved.append(cid)
                 except Exception:
                     queued.append(cid)
