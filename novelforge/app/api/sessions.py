@@ -10,11 +10,11 @@ from __future__ import annotations
 import json
 from collections.abc import AsyncGenerator
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import StreamingResponse
 
 from ...ids import new_id
-from ..deps import ProjectRegistry, get_registry
+from ..deps import RegistryDep
 from ..models import (
     SessionCreateRequest,
     SessionEndRequest,
@@ -82,7 +82,7 @@ def _append_turn_event(conn, turn_id: str, event_type: str, data: dict) -> int:
 def create_session(
     project_id: str,
     req: SessionCreateRequest,
-    registry: ProjectRegistry = Depends(get_registry),
+    registry: RegistryDep,
 ):
     if registry.get(project_id) is None:
         raise HTTPException(404, f"项目不存在: {project_id}")
@@ -104,7 +104,7 @@ def create_session(
 def get_session(
     project_id: str,
     session_id: str,
-    registry: ProjectRegistry = Depends(get_registry),
+    registry: RegistryDep,
 ):
     if registry.get(project_id) is None:
         raise HTTPException(404, f"项目不存在: {project_id}")
@@ -121,7 +121,7 @@ def get_session(
 @router.get("/{project_id}/sessions", response_model=list[SessionResponse])
 def list_sessions(
     project_id: str,
-    registry: ProjectRegistry = Depends(get_registry),
+    registry: RegistryDep,
 ):
     if registry.get(project_id) is None:
         raise HTTPException(404, f"项目不存在: {project_id}")
@@ -138,7 +138,7 @@ def end_session(
     project_id: str,
     session_id: str,
     req: SessionEndRequest,
-    registry: ProjectRegistry = Depends(get_registry),
+    registry: RegistryDep,
 ):
     if registry.get(project_id) is None:
         raise HTTPException(404, f"项目不存在: {project_id}")
@@ -169,7 +169,7 @@ def create_turn(
     project_id: str,
     session_id: str,
     req: TurnCreateRequest,
-    registry: ProjectRegistry = Depends(get_registry),
+    registry: RegistryDep,
 ):
     """创建 turn。stream=False 同步执行；stream=True 返回 turn_id 供 SSE 端点订阅。"""
     if registry.get(project_id) is None:
@@ -223,7 +223,7 @@ def create_turn(
 def list_turns(
     project_id: str,
     session_id: str,
-    registry: ProjectRegistry = Depends(get_registry),
+    registry: RegistryDep,
 ):
     if registry.get(project_id) is None:
         raise HTTPException(404, f"项目不存在: {project_id}")
@@ -247,8 +247,8 @@ async def turn_stream(
     session_id: str,
     turn_id: str,
     request: Request,
+    registry: RegistryDep,
     last_event_id: int | None = None,
-    registry: ProjectRegistry = Depends(get_registry),
 ):
     """SSE 流：返回 turn 已持久化的 turn_events 列表，支持 Last-Event-ID 断线续传。
 
@@ -316,8 +316,8 @@ def get_turn_events(
     project_id: str,
     session_id: str,
     turn_id: str,
+    registry: RegistryDep,
     since_id: int = 0,
-    registry: ProjectRegistry = Depends(get_registry),
 ):
     """返回 turn_events（REST 形式，用于调试；SSE 版用 /stream）。"""
     if registry.get(project_id) is None:

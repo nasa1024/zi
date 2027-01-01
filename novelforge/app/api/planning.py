@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
-from typing import Literal
+from typing import Annotated, Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel, Field
 
 from ...planning.context import gather_plan_context
@@ -12,7 +12,7 @@ from ...planning.helpers import load_json_or_fallback
 from ...planning.replanner import build_replan_context, render_replan_hints
 from ...planning.repository import DecisionConflictError, load_decision, resolve_decision
 from ...planning.service import PlanningService
-from ..deps import ProjectRegistry, get_registry
+from ..deps import ProjectRegistry, RegistryDep
 from ..security import sanitize_user_text
 
 router = APIRouter(tags=["planning"])
@@ -76,7 +76,7 @@ def _project(registry: ProjectRegistry, project_id: str):
 def generate_planning_window(
     project_id: str,
     req: GenerateWindowRequest,
-    registry: ProjectRegistry = Depends(get_registry),
+    registry: RegistryDep,
 ):
     project = _project(registry, project_id)
     conn = registry.open_conn(project_id)
@@ -111,7 +111,7 @@ def approve_planning_window(
     project_id: str,
     decision_id: str,
     req: ApproveWindowRequest,
-    registry: ProjectRegistry = Depends(get_registry),
+    registry: RegistryDep,
 ):
     _project(registry, project_id)
     conn = registry.open_conn(project_id)
@@ -166,7 +166,7 @@ def approve_planning_window(
 def get_chapter_contract(
     project_id: str,
     chapter: int,
-    registry: ProjectRegistry = Depends(get_registry),
+    registry: RegistryDep,
 ):
     _project(registry, project_id)
     conn = registry.open_conn(project_id)
@@ -201,7 +201,7 @@ def get_chapter_contract(
 def get_chapter_alignment(
     project_id: str,
     chapter: int,
-    registry: ProjectRegistry = Depends(get_registry),
+    registry: RegistryDep,
 ):
     _project(registry, project_id)
     conn = registry.open_conn(project_id)
@@ -239,7 +239,7 @@ def replan_after_chapter(
     project_id: str,
     chapter: int,
     req: ReplanRequest,
-    registry: ProjectRegistry = Depends(get_registry),
+    registry: RegistryDep,
 ):
     project = _project(registry, project_id)
     conn = registry.open_conn(project_id)
@@ -314,7 +314,7 @@ def replan_after_chapter(
 def get_plan_versions(
     project_id: str,
     chapter: int,
-    registry: ProjectRegistry = Depends(get_registry),
+    registry: RegistryDep,
 ):
     _project(registry, project_id)
     conn = registry.open_conn(project_id)
@@ -346,7 +346,7 @@ def get_plan_versions(
 def get_chapter_draft(
     project_id: str,
     chapter: int,
-    registry: ProjectRegistry = Depends(get_registry),
+    registry: RegistryDep,
 ):
     _project(registry, project_id)
     conn = registry.open_conn(project_id)
@@ -387,7 +387,7 @@ def update_chapter_draft(
     project_id: str,
     chapter: int,
     req: DraftUpdateRequest,
-    registry: ProjectRegistry = Depends(get_registry),
+    registry: RegistryDep,
 ):
     project = _project(registry, project_id)
     conn = registry.open_conn(project_id)
@@ -470,9 +470,9 @@ def update_chapter_draft(
 def list_chapter_draft_revisions(
     project_id: str,
     chapter: int,
-    limit: int = Query(default=20, ge=1, le=100),
-    offset: int = Query(default=0, ge=0),
-    registry: ProjectRegistry = Depends(get_registry),
+    registry: RegistryDep,
+    limit: Annotated[int, Query(ge=1, le=100)] = 20,
+    offset: Annotated[int, Query(ge=0)] = 0,
 ):
     _project(registry, project_id)
     conn = registry.open_conn(project_id)
@@ -524,7 +524,7 @@ def get_chapter_draft_revision(
     project_id: str,
     chapter: int,
     revision_id: str,
-    registry: ProjectRegistry = Depends(get_registry),
+    registry: RegistryDep,
 ):
     project = _project(registry, project_id)
     conn = registry.open_conn(project_id)
@@ -571,7 +571,7 @@ def restore_chapter_draft_revision(
     chapter: int,
     revision_id: str,
     req: DraftRestoreRequest,
-    registry: ProjectRegistry = Depends(get_registry),
+    registry: RegistryDep,
 ):
     project = _project(registry, project_id)
     conn = registry.open_conn(project_id)
@@ -667,7 +667,7 @@ def restore_chapter_draft_revision(
 def replace_project_drafts(
     project_id: str,
     req: DraftBatchReplaceRequest,
-    registry: ProjectRegistry = Depends(get_registry),
+    registry: RegistryDep,
 ):
     project = _project(registry, project_id)
     if (
