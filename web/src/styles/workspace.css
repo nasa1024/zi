@@ -414,6 +414,9 @@
   background: rgba(24, 22, 36, 0.72);
   backdrop-filter: blur(4px);
 }
+.confirm-modal-backdrop {
+  z-index: 180;
+}
 .archive-modal-dialog,
 .confirm-modal-dialog {
   position: relative;
@@ -485,6 +488,7 @@
 .archive-modal-actions,
 .confirm-modal-actions {
   display: flex;
+  flex-wrap: wrap;
   justify-content: flex-end;
   gap: 8px;
   margin-top: 22px;
@@ -502,11 +506,28 @@
   color: var(--ink);
   background: var(--cream-2);
 }
+.confirm-modal-secondary {
+  color: var(--ink);
+  background: var(--cream);
+}
+.confirm-modal-secondary.primary {
+  background: var(--lime);
+  box-shadow: 3px 3px 0 var(--ink);
+}
+.confirm-modal-secondary.danger {
+  color: var(--ink);
+  background: color-mix(in srgb, var(--pink) 35%, var(--cream));
+}
 .archive-modal-confirm,
 .confirm-modal-confirm {
   color: var(--cream);
   background: var(--ink);
   box-shadow: 3px 3px 0 var(--orange);
+}
+.confirm-modal-confirm.danger {
+  color: var(--ink);
+  background: color-mix(in srgb, var(--pink) 42%, var(--cream));
+  box-shadow: 3px 3px 0 var(--ink);
 }
 .archive-modal-actions button:disabled,
 .archive-modal-close:disabled,
@@ -1012,6 +1033,12 @@
 .draft-revision-tabs button { padding: 7px 14px; border: 2px solid var(--ink); border-radius: 999px; background: var(--cream); color: var(--ink); font: 400 0.74rem/1 var(--font-cn); cursor: pointer; }
 .draft-revision-tabs button.active { background: var(--lime); box-shadow: 2px 2px 0 var(--ink); }
 .draft-revision-status { margin-top: 14px; padding: 16px; border: 2px dashed var(--desk-rule); border-radius: 12px; color: var(--ink-soft); font-size: 0.78rem; text-align: center; }
+.scrollable-region:focus-visible {
+  outline: 3px solid var(--ink);
+  outline-offset: 2px;
+  box-shadow: 0 0 0 3px var(--lime);
+}
+.draft-revision-tab-panel[hidden] { display: none; }
 .draft-revision-preview-box { margin-top: 12px; max-height: 46vh; overflow: auto; border: 2px solid var(--ink); border-radius: 14px; background: var(--cream-2); }
 .draft-diff-identical { padding: 18px; color: var(--ink-soft); font-size: 0.78rem; text-align: center; }
 .draft-diff-lines { display: grid; font-family: var(--font-body); font-size: 0.8rem; line-height: 1.65; }
@@ -1025,13 +1052,6 @@
 .draft-diff-text { white-space: pre-wrap; overflow-wrap: anywhere; }
 .draft-revision-fulltext { margin: 0; padding: 16px; white-space: pre-wrap; overflow-wrap: anywhere; font-family: var(--font-body); font-size: 0.82rem; line-height: 1.75; color: var(--ink); }
 .draft-revision-guard-banner { margin-top: 12px; padding: 10px 12px; border: 2px solid var(--ink); border-left: 6px solid var(--orange); border-radius: 10px; background: color-mix(in srgb, var(--orange) 22%, var(--cream)); font-size: 0.75rem; color: var(--ink); }
-.draft-revision-confirm-box { margin-top: 14px; padding: 14px; border: 2px solid var(--ink); border-left: 6px solid var(--blue); border-radius: 12px; background: var(--cream-2); display: grid; gap: 8px; }
-.draft-revision-confirm-box b { font-size: 0.86rem; }
-.draft-revision-confirm-box p { margin: 0; font-size: 0.75rem; color: var(--ink-soft); line-height: 1.5; }
-.draft-revision-confirm-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 4px; }
-.draft-revision-confirm-actions button { padding: 8px 13px; border: 2px solid var(--ink); border-radius: 999px; background: var(--cream); color: var(--ink); font: 400 0.74rem/1 var(--font-cn); cursor: pointer; }
-.draft-revision-confirm-actions button.primary { background: var(--lime); box-shadow: 2px 2px 0 var(--ink); }
-.draft-revision-confirm-actions button.danger { background: color-mix(in srgb, var(--pink) 35%, var(--cream)); }
 
 /* ── Replan modal ────────────────────────────────────────────── */
 .replan-backdrop { position: fixed; inset: 0; z-index: 150; display: grid; place-items: center; padding: 24px; background: rgba(24,22,36,.72); backdrop-filter: blur(4px); }

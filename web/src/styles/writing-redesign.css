@@ -1087,18 +1087,16 @@
 
 .passage-overlay-anchor {
   position: sticky;
-  top: 8px;
+  bottom: 12px;
   z-index: 4;
-  height: 0;
-  overflow: visible;
   pointer-events: none;
 }
 
+.passage-overlay-anchor:has(.passage-overlay-stack > *) {
+  margin-bottom: 48px;
+}
+
 .passage-overlay-stack {
-  position: absolute;
-  top: 0;
-  right: 0;
-  left: 0;
   display: grid;
   gap: 8px;
   pointer-events: none;
@@ -1109,7 +1107,7 @@
   z-index: 4;
   display: grid;
   gap: 8px;
-  margin: 8px 18px 0 43px;
+  margin: 0 18px 0 43px;
   padding: 10px 12px;
   border: 2px solid var(--ink);
   border-radius: 13px;
@@ -1168,7 +1166,7 @@
   height: 26px;
   display: inline-grid;
   place-items: center;
-  border: 1.5px solid color-mix(in srgb, var(--ink) 35%, transparent);
+  border: 1.5px solid var(--ink-soft);
   border-radius: 999px;
   background: transparent;
   color: var(--ink-soft);
@@ -1193,7 +1191,7 @@
   min-width: 0;
   min-height: 32px;
   padding: 5px 10px;
-  border: 1.5px solid color-mix(in srgb, var(--ink) 38%, transparent);
+  border: 1.5px solid var(--ink-soft);
   border-radius: 9px;
   background: #fffdf8;
   color: var(--ink);
@@ -1201,7 +1199,6 @@
 }
 
 .passage-instruction-input:focus {
-  outline: none;
   border-color: var(--ink);
 }
 
@@ -1233,7 +1230,7 @@
   z-index: 4;
   display: grid;
   gap: 10px;
-  margin: 8px 18px 0 43px;
+  margin: 0 18px 0 43px;
   padding: 12px 14px;
   border: 2px solid var(--ink);
   border-radius: 14px;
@@ -1422,7 +1419,7 @@
   align-items: center;
   justify-content: space-between;
   gap: 8px 12px;
-  margin: 8px 18px 0 43px;
+  margin: 0 18px 0 43px;
   padding: 8px 12px;
   border: 2px solid var(--ink);
   border-radius: 12px;
@@ -1474,7 +1471,7 @@
   .passage-floating-toolbar,
   .passage-diff-popover,
   .passage-undo-banner {
-    margin: 8px 12px 0 35px;
+    margin: 0 12px 0 35px;
   }
 
   .passage-diff-popover {
