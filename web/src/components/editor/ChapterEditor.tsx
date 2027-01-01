@@ -74,6 +74,7 @@ interface ChapterEditorProps {
   onChange: (value: string) => void;
   onSave: () => void;
   onGenerate: () => void;
+  onOpenManuscriptSearch?: () => void;
   exportSlot?: ReactNode;
 }
 
@@ -389,6 +390,7 @@ export default function ChapterEditor({
   onChange,
   onSave,
   onGenerate,
+  onOpenManuscriptSearch,
   exportSlot,
 }: ChapterEditorProps): JSX.Element {
   const [selection, setSelection] = useState<TextSelectionSpan | null>(null);
@@ -784,6 +786,16 @@ export default function ChapterEditor({
           {goal && <p>{goal}</p>}
         </div>
         <div className="manuscript-actions">
+          {onOpenManuscriptSearch && (
+            <button
+              type="button"
+              className="desk-button secondary"
+              onClick={onOpenManuscriptSearch}
+              title="跨章节查找与批量替换（⌘/Ctrl + Shift + F）"
+            >
+              全文查找替换
+            </button>
+          )}
           {exportSlot}
           {onContinue && (
             <button
@@ -973,6 +985,11 @@ export default function ChapterEditor({
             if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 's') {
               event.preventDefault();
               onSave();
+              return;
+            }
+            if ((event.metaKey || event.ctrlKey) && event.shiftKey && event.key.toLowerCase() === 'f' && onOpenManuscriptSearch) {
+              event.preventDefault();
+              onOpenManuscriptSearch();
               return;
             }
             if (isUndoKeyShortcut(event) && activeUndoSnapshot != null) {

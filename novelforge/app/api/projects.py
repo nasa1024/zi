@@ -2,16 +2,22 @@
 
 from __future__ import annotations
 
+import logging
+
 from fastapi import APIRouter, HTTPException
 
+from ...coldstart import get_cold_start_manager
 from ...writing_profiles import (
     WritingProfileError,
     build_selection_profile_envelope,
     get_project_writing_profile,
     normalize_writing_selection,
 )
+from ..agent_runtime import AgentRuntime
 from ..deps import ProjectRegistry, RegistryDep
 from ..models import (
+    AgentSessionSummaryResponse,
+    ColdStartJobInfo,
     PlotSetting,
     ProjectCreateRequest,
     ProjectResponse,
@@ -19,6 +25,7 @@ from ..models import (
     SettingSuggestResponse,
 )
 
+logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/projects", tags=["projects"])
 
 _EXAMPLE_PREFIXES = ("（示例）", "[Example]")
@@ -85,7 +92,12 @@ def _project_name(
     return _GENRE_AUTO_TITLES.get(genre, _GENRE_AUTO_TITLES["default"])
 
 
-def _project_view(registry: ProjectRegistry, pid: str) -> dict:
+def _project_view(
+    registry: ProjectRegistry,
+    pid: str,
+    *,
+    db_path: str | None = None,
+) -> dict:
     """Return project counters, setting echoes and resolved writing profile.
 
     回显字段统一从 meta_kv 读回，使 create / list / get 三个接口一致
@@ -96,7 +108,13 @@ def _project_view(registry: ProjectRegistry, pid: str) -> dict:
         "canon_fact_count": 0,
         "power_system": None,
         "premise": None,
+        "latest_session": None,
+        "active_import_job": None,
     }
+    resolved_db_path = db_path
+    if resolved_db_path is None:
+        pm = registry.get(pid)
+        resolved_db_path = pm.db_path if pm is not None else ""
     conn = registry.open_conn(pid)
     try:
         view["chapter_count"] = (
@@ -130,13 +148,31 @@ def _project_view(registry: ProjectRegistry, pid: str) -> dict:
                 },
             }
         )
+        try:
+            latest = AgentRuntime(registry).latest_session_summary(
+                pid,
+                conn=conn,
+                db_path=resolved_db_path,
+            )
+            if latest is not None:
+                view["latest_session"] = AgentSessionSummaryResponse.model_validate(latest)
+        except Exception:
+            logger.warning(
+                "Failed to load latest session summary for project %s",
+                pid,
+                exc_info=True,
+            )
+            view["latest_session"] = None
     finally:
         conn.close()
+    active_job = get_cold_start_manager().active_for_project(pid)
+    if active_job is not None:
+        view["active_import_job"] = ColdStartJobInfo(**active_job.snapshot())
     return view
 
 
 def _response(registry: ProjectRegistry, pm) -> ProjectResponse:
-    view = _project_view(registry, pm.project_id)
+    view = _project_view(registry, pm.project_id, db_path=pm.db_path)
     view.setdefault("primary_genre", pm.genre)
     return ProjectResponse(
         project_id=pm.project_id,

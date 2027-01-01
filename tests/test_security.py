@@ -175,3 +175,57 @@ class TestApiKeyAuth:
         finally:
             if old:
                 os.environ["NOVELFORGE_API_KEY"] = old
+
+    def test_check_api_key_empty_env_passes(self, monkeypatch):
+        """NOVELFORGE_API_KEY 为空字符串时仍处于开发模式。"""
+        from novelforge.app.security import check_api_key
+
+        monkeypatch.setenv("NOVELFORGE_API_KEY", "")
+        assert check_api_key(None, None) is True
+
+    def test_check_api_key_none_headers_returns_false(self, monkeypatch):
+        """配置了 key 时，缺失请求头或非 Bearer 头返回 False。"""
+        from novelforge.app.security import check_api_key
+
+        monkeypatch.setenv("NOVELFORGE_API_KEY", "secret-key")
+        assert check_api_key(None, None) is False
+        assert check_api_key("Basic dXNlcjpwYXNz", None) is False
+        assert check_api_key(None, "") is False
+
+    def test_check_api_key_non_ascii_keys(self, monkeypatch):
+        """非 ASCII 密钥或请求头通过 UTF-8 编码比较，不抛出 TypeError。"""
+        from novelforge.app.security import check_api_key
+
+        monkeypatch.setenv("NOVELFORGE_API_KEY", "密钥-测试-🔑")
+        assert check_api_key("Bearer 密钥-测试-🔑", None) is True
+        assert check_api_key(None, "密钥-测试-🔑") is True
+        assert check_api_key("Bearer 密钥-错误-🔑", None) is False
+        assert check_api_key(None, "ascii-wrong-key") is False
+
+    def test_check_api_key_uses_hmac_compare_digest(self, monkeypatch):
+        """check_api_key 委托给 hmac.compare_digest 并传入 UTF-8 bytes。"""
+        import hmac
+
+        import novelforge.app.security as security_mod
+
+        monkeypatch.setenv("NOVELFORGE_API_KEY", "expected-secret")
+        calls: list[tuple[bytes, bytes]] = []
+        real_compare_digest = hmac.compare_digest
+
+        def spy_compare_digest(a: bytes, b: bytes) -> bool:
+            calls.append((a, b))
+            return real_compare_digest(a, b)
+
+        monkeypatch.setattr(security_mod.hmac, "compare_digest", spy_compare_digest)
+
+        assert security_mod.check_api_key(None, None) is False
+        assert calls == []
+
+        assert security_mod.check_api_key("Bearer expected-secret", None) is True
+        assert calls == [(b"expected-secret", b"expected-secret")]
+
+        assert security_mod.check_api_key(None, "wrong-secret") is False
+        assert calls == [
+            (b"expected-secret", b"expected-secret"),
+            (b"wrong-secret", b"expected-secret"),
+        ]

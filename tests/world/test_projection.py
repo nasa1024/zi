@@ -10,7 +10,7 @@ import pytest
 
 from novelforge.contracts import BibleChangeProposal, FactCandidate, RunContext
 from novelforge.db.connection import connect, init_db_from_conn
-from novelforge.governance.commit import commit_canon
+from novelforge.governance.commit import commit_candidate_row, commit_canon
 from novelforge.governance.gate import Route, apply_gate_routes
 from novelforge.ids import new_id
 from novelforge.world.projection import (
@@ -612,3 +612,114 @@ class TestResolveEntity:
     def test_unknown_entity_raises(self, conn):
         with pytest.raises(ProjectionError, match="未知实体"):
             resolve_entity_id("不存在的人", conn)
+
+
+# ── FactCandidate.from_row & commit_candidate_row ─────────────────────────────
+
+
+class TestCandidateRowHelpers:
+    def test_from_row_sqlite_row_defaults_null_source_chapter_and_preserves_optionals(self, conn):
+        eid = _seed_entity(conn)
+        target_fid = _stub_fact(conn, chapter=1)
+        cid = new_id("cand")
+        proposal_json = json.dumps({"op": "update", "fact_type": "misc", "new": {"object": "v2"}})
+        evidence_refs = json.dumps(["ch1:p2"])
+        conn.execute(
+            "INSERT INTO fact_candidates"
+            "(candidate_id, entity_id, fact_type, proposal_json, op, status, risk_tier,"
+            " source_chapter, target_fact_id, evidence_refs)"
+            " VALUES(?,?,?,?,?,?,?,?,?,?)",
+            (
+                cid,
+                eid,
+                "misc",
+                proposal_json,
+                "update",
+                "proposed",
+                "medium",
+                None,
+                target_fid,
+                evidence_refs,
+            ),
+        )
+        conn.commit()
+
+        row = conn.execute("SELECT * FROM fact_candidates WHERE candidate_id=?", (cid,)).fetchone()
+        cand = FactCandidate.from_row(row)
+
+        assert cand == FactCandidate(
+            candidate_id=cid,
+            entity_id=eid,
+            fact_type="misc",
+            proposal_json=proposal_json,
+            status="proposed",
+            risk_tier="medium",
+            source_chapter=0,
+            target_fact_id=target_fid,
+            evidence_refs=evidence_refs,
+        )
+
+    def test_from_row_mapping_handles_none_and_omitted_optional_fields(self):
+        cand = FactCandidate.from_row(
+            {
+                "candidate_id": "cand_map_1",
+                "entity_id": None,
+                "fact_type": "world_rule",
+                "proposal_json": "{}",
+                "status": "proposed",
+                "risk_tier": "low",
+                "source_chapter": None,
+            }
+        )
+        assert cand.candidate_id == "cand_map_1"
+        assert cand.entity_id is None
+        assert cand.source_chapter == 0
+        assert cand.target_fact_id is None
+        assert cand.evidence_refs is None
+
+    def test_commit_candidate_row_promotes_sqlite_row_and_projects(self, conn):
+        eid = _seed_entity(conn)
+        _seed_rank(conn, order=30)
+        cand = _make_power_cand(conn, eid, "练气体系", "金丹·初期", chapter=5)
+        row = conn.execute(
+            "SELECT * FROM fact_candidates WHERE candidate_id=?", (cand.candidate_id,)
+        ).fetchone()
+
+        fact_id = commit_candidate_row(row, conn, actor="human:reviewer")
+
+        power_row = conn.execute(
+            "SELECT rank_order, source_fact_id FROM character_power_log WHERE entity_id=?",
+            (eid,),
+        ).fetchone()
+        assert power_row is not None
+        assert power_row["source_fact_id"] == fact_id
+        assert power_row["rank_order"] == 30
+
+        cand_row = conn.execute(
+            "SELECT status FROM fact_candidates WHERE candidate_id=?", (cand.candidate_id,)
+        ).fetchone()
+        assert cand_row["status"] == "promoted"
+
+        plog = conn.execute(
+            "SELECT policy_mode, actor FROM promotion_log WHERE candidate_id=?",
+            (cand.candidate_id,),
+        ).fetchone()
+        assert plog["policy_mode"] == "human_gate"
+        assert plog["actor"] == "human:reviewer"
+
+    def test_commit_candidate_row_respects_custom_policy_mode(self, conn):
+        eid = _seed_entity(conn)
+        _seed_rank(conn, order=30)
+        cand = _make_power_cand(conn, eid, "练气体系", "金丹·初期", chapter=6)
+        row = conn.execute(
+            "SELECT * FROM fact_candidates WHERE candidate_id=?", (cand.candidate_id,)
+        ).fetchone()
+
+        commit_candidate_row(row, conn, actor="system:auto", policy_mode="auto_promote")
+
+        plog = conn.execute(
+            "SELECT policy_mode, actor FROM promotion_log WHERE candidate_id=?",
+            (cand.candidate_id,),
+        ).fetchone()
+        assert plog["policy_mode"] == "auto_promote"
+        assert plog["actor"] == "system:auto"
