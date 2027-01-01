@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import Annotated
+
 from fastapi import APIRouter, HTTPException, Query
 
 from ...writing_profiles import (
@@ -18,7 +20,7 @@ router = APIRouter(prefix="/catalogs", tags=["catalogs"])
 @router.get("/writing-profiles")
 def writing_profile_catalog(
     language: str | None = None,
-    publication_format: str | None = Query(default=None, alias="format"),
+    publication_format: Annotated[str | None, Query(alias="format")] = None,
     market: str | None = None,
 ):
     if language and language not in SUPPORTED_CONTENT_LANGUAGES:

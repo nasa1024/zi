@@ -3,14 +3,15 @@
 from __future__ import annotations
 
 import json
+from typing import Annotated
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Query
 
 from ...contracts import normalize_proposal_fact_type
 from ...ids import new_id
 from ...memory.bible_render import render_bible
 from ...memory.recall import gather_hard_context
-from ..deps import ProjectRegistry, get_registry
+from ..deps import ProjectRegistry, RegistryDep
 from ..models import (
     BibleRenderResponse,
     CaptureRequest,
@@ -75,8 +76,7 @@ def _optional_memory_gateway(cfg):
 def capture(
     project_id: str,
     req: CaptureRequest,
-    conn=Depends(lambda project_id: None),  # replaced below
-    registry: ProjectRegistry = Depends(get_registry),
+    registry: RegistryDep,
 ):
     conn = registry.open_conn(project_id)
     try:
@@ -229,7 +229,7 @@ def _build_world_state_snapshot(
 def recall(
     project_id: str,
     req: RecallRequest,
-    registry: ProjectRegistry = Depends(get_registry),
+    registry: RegistryDep,
 ):
     conn = registry.open_conn(project_id)
     try:
@@ -337,7 +337,7 @@ def recall(
 @router.get("/{project_id}/memory/settings", response_model=MemorySettingsResponse)
 def memory_settings(
     project_id: str,
-    registry: ProjectRegistry = Depends(get_registry),
+    registry: RegistryDep,
 ):
     conn = registry.open_conn(project_id)
     try:
@@ -350,7 +350,7 @@ def memory_settings(
 def update_memory_settings(
     project_id: str,
     req: MemorySettingsPatch,
-    registry: ProjectRegistry = Depends(get_registry),
+    registry: RegistryDep,
 ):
     from ...config import save_project_memory_settings
 
@@ -365,7 +365,7 @@ def update_memory_settings(
 @router.get("/{project_id}/memory/health", response_model=MemoryHealthResponse)
 def get_memory_health(
     project_id: str,
-    registry: ProjectRegistry = Depends(get_registry),
+    registry: RegistryDep,
 ):
     from ...memory.maintenance import memory_health
 
@@ -381,7 +381,7 @@ def get_memory_health(
 def rebuild_project_memory(
     project_id: str,
     req: MemoryRebuildRequest,
-    registry: ProjectRegistry = Depends(get_registry),
+    registry: RegistryDep,
 ):
     from ...memory.maintenance import rebuild_memory
 
@@ -410,7 +410,7 @@ def rebuild_project_memory(
 def state(
     project_id: str,
     req: StateQueryRequest,
-    registry: ProjectRegistry = Depends(get_registry),
+    registry: RegistryDep,
 ):
     conn = registry.open_conn(project_id)
     try:
@@ -429,9 +429,9 @@ def state(
 @router.get("/{project_id}/bible", response_model=BibleRenderResponse)
 def bible(
     project_id: str,
-    as_of_chapter: int = Query(default=99999),
-    fmt: str = Query(default="markdown", alias="format"),
-    registry: ProjectRegistry = Depends(get_registry),
+    registry: RegistryDep,
+    as_of_chapter: Annotated[int, Query()] = 99999,
+    fmt: Annotated[str, Query(alias="format")] = "markdown",
 ):
     conn = registry.open_conn(project_id)
     try:
@@ -455,9 +455,9 @@ def bible(
 @router.get("/{project_id}/search/facts")
 def search_facts(
     project_id: str,
-    q: str = Query(..., min_length=1, max_length=500),
-    top_k: int = Query(default=20, ge=1, le=100),
-    registry: ProjectRegistry = Depends(get_registry),
+    q: Annotated[str, Query(min_length=1, max_length=500)],
+    registry: RegistryDep,
+    top_k: Annotated[int, Query(ge=1, le=100)] = 20,
 ):
     conn = registry.open_conn(project_id)
     try:
