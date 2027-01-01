@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import logging
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, HTTPException
 
 from ...coldstart import get_cold_start_manager
 from ...writing_profiles import (
@@ -14,7 +14,7 @@ from ...writing_profiles import (
     normalize_writing_selection,
 )
 from ..agent_runtime import AgentRuntime
-from ..deps import ProjectRegistry, get_registry
+from ..deps import ProjectRegistry, RegistryDep
 from ..models import (
     AgentSessionSummaryResponse,
     ColdStartJobInfo,
@@ -188,7 +188,7 @@ def _response(registry: ProjectRegistry, pm) -> ProjectResponse:
 @router.post("", status_code=201, response_model=ProjectResponse)
 def create_project(
     req: ProjectCreateRequest,
-    registry: ProjectRegistry = Depends(get_registry),
+    registry: RegistryDep,
 ):
     setting = _strip_degraded_examples(req.setting.model_dump() if req.setting else None)
     try:
@@ -293,8 +293,8 @@ def suggest_setting(req: SettingSuggestRequest):
 
 @router.get("", response_model=list[ProjectResponse])
 def list_projects(
+    registry: RegistryDep,
     include_archived: bool = False,
-    registry: ProjectRegistry = Depends(get_registry),
 ):
     return [_response(registry, pm) for pm in registry.list_all(include_archived=include_archived)]
 
@@ -302,7 +302,7 @@ def list_projects(
 @router.get("/{project_id}", response_model=ProjectResponse)
 def get_project(
     project_id: str,
-    registry: ProjectRegistry = Depends(get_registry),
+    registry: RegistryDep,
 ):
     pm = registry.get(project_id)
     if pm is None:
@@ -313,7 +313,7 @@ def get_project(
 @router.delete("/{project_id}", status_code=204)
 def archive_project(
     project_id: str,
-    registry: ProjectRegistry = Depends(get_registry),
+    registry: RegistryDep,
 ):
     ok = registry.archive(project_id)
     if not ok:
@@ -323,7 +323,7 @@ def archive_project(
 @router.post("/{project_id}/restore", response_model=ProjectResponse)
 def restore_project(
     project_id: str,
-    registry: ProjectRegistry = Depends(get_registry),
+    registry: RegistryDep,
 ):
     pm = registry.restore(project_id)
     if pm is None:
