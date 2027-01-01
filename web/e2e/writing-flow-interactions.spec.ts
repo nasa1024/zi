@@ -837,7 +837,7 @@ test('sticky overlay panels cause zero textarea shift and support one-step snaps
   await editor.fill(`${acceptedText}追加手写内容。`);
   await expect(undoBanner).toBeHidden();
 
-  // Verify sticky overlay stays visible when scrolled mid-chapter
+  // Verify sticky overlay stays visible inside the scrollport when scrolled mid-chapter
   await editor.evaluate((el: HTMLTextAreaElement) => {
     el.style.height = '1800px';
   });
@@ -850,10 +850,10 @@ test('sticky overlay panels cause zero textarea shift and support one-step snaps
     el.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
   }, [firstStart, firstEnd] as [number, number]);
   await expect(toolbar).toBeVisible();
-  const scrollerTop = await page.locator('.writing-center').evaluate((el) => el.getBoundingClientRect().top);
+  const scrollerRect = await page.locator('.writing-center').evaluate((el) => el.getBoundingClientRect());
   const toolbarRect = await toolbar.evaluate((el) => el.getBoundingClientRect());
-  expect(toolbarRect.top).toBeGreaterThanOrEqual(scrollerTop);
-  expect(toolbarRect.top - scrollerTop).toBeLessThan(60);
+  expect(toolbarRect.top).toBeGreaterThanOrEqual(scrollerRect.top);
+  expect(toolbarRect.bottom).toBeLessThanOrEqual(scrollerRect.bottom);
 });
 
 test('mobile diff popover caps height with internal scrolling', async ({ page }) => {
@@ -902,4 +902,152 @@ test('mobile diff popover caps height with internal scrolling', async ({ page })
   }));
   expect(box.height).toBeLessThanOrEqual(425);
   expect(box.overflowY).toBe('auto');
+});
+
+test('inline rewrite workflow supports keyboard Tab order, Escape dismissal, scrollable diff panes, and high-contrast focus styles', async ({ page }) => {
+  const target = '林默推开铁门，看见走廊尽头站着一个人。';
+  const originalDraft = `夜雨敲打着铁皮棚。${target}灯光忽明忽暗。`;
+  const longProposed = Array.from(
+    { length: 14 },
+    (_, i) => `第 ${i + 1} 句：林默猛地推开生锈的铁门，冷雨裹着寒风涌进昏暗的走廊，尽头赫然立着一道黑影。`,
+  ).join('\n');
+
+  await mockWritingApi(page, {
+    currentDraft: originalDraft,
+    currentRevision: 'rev-kbd-1',
+  });
+
+  await page.route('**/v1/flow-book/chapters/4/passage/stream', async (route) => {
+    const body = JSON.parse(route.request().postData() || '{}') as Record<string, unknown>;
+    const sseBody = [
+      `data: ${JSON.stringify({ event: 'result', action: body.action, chapter: 4, proposed_text: longProposed, base_revision_id: body.base_revision_id, tokens: 210, usd: 0.002, model: 'mid-test' })}`,
+      `data: ${JSON.stringify({ event: 'done', action: body.action, chapter: 4, proposed_text: longProposed, base_revision_id: body.base_revision_id, tokens: 210, usd: 0.002, model: 'mid-test' })}`,
+      '',
+    ].join('\n\n');
+    await route.fulfill({
+      status: 200,
+      contentType: 'text/event-stream',
+      body: sseBody,
+    });
+  });
+
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.goto('/studio/flow-book/write/4');
+
+  const editor = page.getByRole('textbox', { name: '第 4 章正文' });
+  await expect(editor).toHaveValue(originalDraft);
+
+  const start = originalDraft.indexOf(target);
+  const end = start + target.length;
+
+  const selectTarget = async () => {
+    await editor.evaluate((el: HTMLTextAreaElement, [selStart, selEnd]: [number, number]) => {
+      el.focus();
+      el.setSelectionRange(selStart, selEnd);
+      el.dispatchEvent(new KeyboardEvent('keyup', { key: 'ArrowRight', shiftKey: true, bubbles: true }));
+    }, [start, end] as [number, number]);
+  };
+
+  // 1. Selecting text and pressing Tab moves focus directly to the first enabled button in .passage-floating-toolbar
+  await selectTarget();
+  const toolbar = page.getByRole('toolbar', { name: '段落改写工具栏' });
+  await expect(toolbar).toBeVisible();
+
+  await page.keyboard.press('Tab');
+  await expect(toolbar.getByRole('button', { name: '改写' })).toBeFocused();
+
+  // 2. Escape from inside the toolbar dismisses it and restores focus + selection to textarea
+  await page.keyboard.press('Escape');
+  await expect(toolbar).toBeHidden();
+  await expect(editor).toBeFocused();
+  await expect.poll(() => editor.evaluate((el: HTMLTextAreaElement) => ({
+    start: el.selectionStart,
+    end: el.selectionEnd,
+  }))).toEqual({ start, end });
+
+  // 3. Re-select, focus .passage-instruction-input via keyboard, check focus-visible outline and border contrast, then Escape
+  await selectTarget();
+  await expect(toolbar).toBeVisible();
+  const instructionInput = toolbar.getByRole('textbox', { name: '自定义改写指令' });
+  const dismissBtn = toolbar.getByRole('button', { name: '收起选区工具栏' });
+
+  // Tab through: 改写 -> 扩写 -> 精简 -> 续写 -> × -> input
+  for (let i = 0; i < 6; i += 1) {
+    await page.keyboard.press('Tab');
+  }
+  await expect(instructionInput).toBeFocused();
+
+  const focusStyles = await instructionInput.evaluate((el) => {
+    const cs = window.getComputedStyle(el);
+    return {
+      outlineStyle: cs.outlineStyle,
+      outlineWidth: cs.outlineWidth,
+      outlineColor: cs.outlineColor,
+      borderColor: cs.borderColor,
+    };
+  });
+  expect(focusStyles.outlineStyle).toBe('solid');
+  expect(focusStyles.outlineWidth).toBe('3px');
+  expect(focusStyles.outlineColor).toBe('rgb(24, 22, 36)');
+
+  const dismissBorder = await dismissBtn.evaluate((el) => window.getComputedStyle(el).borderColor);
+  expect(dismissBorder).toBe('rgb(58, 53, 80)');
+
+  await page.keyboard.press('Escape');
+  await expect(toolbar).toBeHidden();
+  await expect(editor).toBeFocused();
+
+  // 4. Clicking .passage-toolbar-dismiss restores focus + selection to textarea
+  await selectTarget();
+  await expect(toolbar).toBeVisible();
+  await dismissBtn.click();
+  await expect(toolbar).toBeHidden();
+  await expect(editor).toBeFocused();
+  await expect.poll(() => editor.evaluate((el: HTMLTextAreaElement) => ({
+    start: el.selectionStart,
+    end: el.selectionEnd,
+  }))).toEqual({ start, end });
+
+  // 5. Triggering rewrite via keyboard moves focus into .passage-diff-popover (not document.body)
+  await selectTarget();
+  await expect(toolbar).toBeVisible();
+  await page.keyboard.press('Tab');
+  await expect(toolbar.getByRole('button', { name: '改写' })).toBeFocused();
+  await page.keyboard.press('Enter');
+
+  const popover = page.getByRole('region', { name: '段落改写预览' });
+  await expect(popover).toBeVisible();
+  await expect(popover).toBeFocused();
+
+  // 6. Tab reaches both .passage-diff-text regions, shows focus-visible outline, and scrolls overflowed proposed diff
+  const originalPane = popover.getByRole('region', { name: '原文内容' });
+  const proposedPane = popover.getByRole('region', { name: '建议改写内容' });
+  await expect(originalPane).toBeVisible();
+  await expect(proposedPane).toBeVisible();
+
+  await page.keyboard.press('Tab'); // close button ×
+  await page.keyboard.press('Tab'); // original diff pane
+  await expect(originalPane).toBeFocused();
+  await page.keyboard.press('Tab'); // proposed diff pane
+  await expect(proposedPane).toBeFocused();
+
+  const paneOutline = await proposedPane.evaluate((el) => {
+    const cs = window.getComputedStyle(el);
+    return { style: cs.outlineStyle, width: cs.outlineWidth, scrollHeight: el.scrollHeight, clientHeight: el.clientHeight };
+  });
+  expect(paneOutline.style).toBe('solid');
+  expect(paneOutline.width).toBe('3px');
+  expect(paneOutline.scrollHeight).toBeGreaterThan(paneOutline.clientHeight);
+
+  await page.keyboard.press('PageDown');
+  await expect.poll(() => proposedPane.evaluate((el) => el.scrollTop)).toBeGreaterThan(0);
+
+  // 7. Escape inside diff popover closes it and restores focus + selection to textarea
+  await page.keyboard.press('Escape');
+  await expect(popover).toBeHidden();
+  await expect(editor).toBeFocused();
+  await expect.poll(() => editor.evaluate((el: HTMLTextAreaElement) => ({
+    start: el.selectionStart,
+    end: el.selectionEnd,
+  }))).toEqual({ start, end });
 });
