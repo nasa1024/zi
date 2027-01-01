@@ -506,11 +506,20 @@ class ColdStartJobManager:
         return self._jobs.get(job_id)
 
     def list_for_project(self, project_id: str) -> list[ColdStartJob]:
+        with self._lock:
+            jobs = [j for j in self._jobs.values() if j.project_id == project_id]
         return sorted(
-            (j for j in self._jobs.values() if j.project_id == project_id),
+            jobs,
             key=lambda j: j.started_at,
             reverse=True,
         )
+
+    def active_for_project(self, project_id: str) -> ColdStartJob | None:
+        """Return the newest running or errored import job for a project."""
+        for job in self.list_for_project(project_id):
+            if job.status in {"running", "error"}:
+                return job
+        return None
 
     def start(
         self,

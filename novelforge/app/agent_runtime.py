@@ -117,6 +117,21 @@ def is_running_in_background(session_id: str) -> bool:
         return session_id in _BACKGROUND_SESSIONS
 
 
+def _session_rank(session: dict[str, Any]) -> int:
+    """Rank agent sessions identically to StudioPage.tsx sessionRank."""
+    status = session.get("status")
+    if status == "running":
+        return 5
+    if status == "awaiting_choice":
+        return 4
+    stage = session.get("stage")
+    if stage == "draft_choice":
+        return 3
+    if stage == "post_chapter":
+        return 2
+    return 1
+
+
 def project_has_active_run(project_id: str) -> bool:
     """Whether any agent session is advancing ``project_id`` in this process."""
     with _BACKGROUND_LOCK:
@@ -1428,80 +1443,109 @@ class AgentRuntime:
             running_in_background=background,
         )
 
+    def _list_sessions_with_conn(
+        self,
+        project_id: str,
+        db_path: str,
+        conn: sqlite3.Connection,
+        *,
+        view: str = "full",
+    ) -> list[dict[str, Any]]:
+        is_summary = view == "summary"
+        rows = conn.execute(
+            "SELECT id, ended_at FROM sessions WHERE actor LIKE 'agent:%' OR client='web'"
+            " ORDER BY started_at DESC LIMIT 20"
+        ).fetchall()
+        if not rows:
+            return []
+
+        conn.execute(_CHECKPOINT_DDL)
+        session_ids = [row["id"] for row in rows]
+        placeholders = ",".join("?" for _ in session_ids)
+        checkpoints: dict[str, tuple[AgentState, str | None]] = {}
+        for cp_row in conn.execute(
+            f"SELECT session_id, state_json, next_node FROM agent_checkpoints"
+            f" WHERE session_id IN ({placeholders})",
+            session_ids,
+        ).fetchall():
+            try:
+                parsed = json.loads(cp_row["state_json"])
+            except Exception:
+                continue
+            if not isinstance(parsed, dict):
+                continue
+            checkpoints[cp_row["session_id"]] = (
+                cast(AgentState, parsed),
+                cp_row["next_node"],
+            )
+
+        out: list[dict[str, Any]] = []
+        shared_story_map: dict[str, Any] | None = None
+        dirty_ended_at = False
+
+        for row in rows:
+            session_id = row["id"]
+            try:
+                background = is_running_in_background(session_id)
+                loaded = checkpoints.get(session_id)
+                if loaded is None:
+                    loaded = _legacy_checkpoint(conn, project_id, db_path, session_id)
+                if loaded is None:
+                    continue
+                state, next_node = loaded
+                if not is_summary and shared_story_map is None:
+                    shared_story_map = story_map(conn)
+                item, updated = self._build_response(
+                    project_id,
+                    session_id,
+                    state,
+                    next_node,
+                    running_in_background=background,
+                    conn=conn,
+                    include_decisions=not is_summary,
+                    include_story_map=not is_summary,
+                    preloaded_story_map=shared_story_map,
+                    already_ended=row["ended_at"] is not None,
+                    commit_ended_at=False,
+                    summary=is_summary,
+                )
+                if updated:
+                    dirty_ended_at = True
+                out.append(item)
+            except Exception:
+                continue
+
+        if dirty_ended_at:
+            conn.commit()
+        return out
+
     def list_sessions(
         self,
         project_id: str,
         *,
         view: str = "full",
     ) -> list[dict[str, Any]]:
-        is_summary = view == "summary"
         pm = self.registry.get(project_id)
         if pm is None:
             raise KeyError(f"project not found: {project_id}")
         conn = self.registry.open_conn(project_id)
         try:
-            rows = conn.execute(
-                "SELECT id, ended_at FROM sessions WHERE actor LIKE 'agent:%' OR client='web'"
-                " ORDER BY started_at DESC LIMIT 20"
-            ).fetchall()
-            if not rows:
-                return []
-
-            conn.execute(_CHECKPOINT_DDL)
-            session_ids = [row["id"] for row in rows]
-            placeholders = ",".join("?" for _ in session_ids)
-            checkpoints: dict[str, tuple[AgentState, str | None]] = {}
-            for cp_row in conn.execute(
-                f"SELECT session_id, state_json, next_node FROM agent_checkpoints"
-                f" WHERE session_id IN ({placeholders})",
-                session_ids,
-            ).fetchall():
-                checkpoints[cp_row["session_id"]] = (
-                    json.loads(cp_row["state_json"]),
-                    cp_row["next_node"],
-                )
-
-            out: list[dict[str, Any]] = []
-            shared_story_map: dict[str, Any] | None = None
-            dirty_ended_at = False
-
-            for row in rows:
-                session_id = row["id"]
-                try:
-                    background = is_running_in_background(session_id)
-                    loaded = checkpoints.get(session_id)
-                    if loaded is None:
-                        loaded = _legacy_checkpoint(conn, project_id, pm.db_path, session_id)
-                    if loaded is None:
-                        continue
-                    state, next_node = loaded
-                    if not is_summary and shared_story_map is None:
-                        shared_story_map = story_map(conn)
-                    item, updated = self._build_response(
-                        project_id,
-                        session_id,
-                        state,
-                        next_node,
-                        running_in_background=background,
-                        conn=conn,
-                        include_decisions=not is_summary,
-                        include_story_map=not is_summary,
-                        preloaded_story_map=shared_story_map,
-                        already_ended=row["ended_at"] is not None,
-                        commit_ended_at=False,
-                        summary=is_summary,
-                    )
-                    if updated:
-                        dirty_ended_at = True
-                    out.append(item)
-                except Exception:
-                    continue
-
-            if dirty_ended_at:
-                conn.commit()
-            return out
+            return self._list_sessions_with_conn(project_id, pm.db_path, conn, view=view)
         finally:
             conn.close()
+
+    def latest_session_summary(
+        self,
+        project_id: str,
+        *,
+        conn: sqlite3.Connection,
+        db_path: str,
+    ) -> dict[str, Any] | None:
+        """Compute the highest-priority session summary using an already-open connection."""
+        sessions = self._list_sessions_with_conn(project_id, db_path, conn, view="summary")
+        if not sessions:
+            return None
+        return max(sessions, key=_session_rank)
 
     def _response(
         self,
