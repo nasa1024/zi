@@ -90,6 +90,64 @@ export function WorkspaceShellRouteFallback({
   );
 }
 
+export interface WorkspaceTopbarProps {
+  project: ProjectResponse;
+  currentChapter: number;
+  workspaceSearch: string;
+  pathname: string;
+  online: boolean | null;
+}
+
+export function WorkspaceTopbar({
+  project,
+  currentChapter,
+  workspaceSearch,
+  pathname,
+  online,
+}: WorkspaceTopbarProps): JSX.Element {
+  return (
+    <header className="workspace-topbar">
+      <Link to="/" className="workspace-brand" aria-label="zi 创作台，返回主页">
+        <span className="workspace-spark" aria-hidden="true">✦</span>
+        <span>zi</span>
+        <small>创作台</small>
+      </Link>
+
+      <Link className="workspace-project-switcher" to="/studio">
+        <span className="workspace-project-name">{project.name}</span>
+        <span className="workspace-project-meta">
+          <span>
+            {contentLanguageLabel(project.content_language)} · {projectProfileLabel(project)} · 书架{' '}
+            <span aria-hidden="true">↗</span>
+          </span>
+        </span>
+        <span className="sr-only">（返回书架切换项目）</span>
+      </Link>
+
+      <nav className="workspace-primary-nav" aria-label="工作区主导航">
+        {WORKSPACE_LINKS.map((item) => (
+          <NavLink
+            key={item.suffix}
+            to={`/studio/${encodeURIComponent(project.project_id)}/${item.suffix === 'write' ? `write/${currentChapter}` : item.suffix}${workspaceSearch}`}
+            className={({ isActive }) => {
+              const writingActive = item.suffix === 'write' && pathname.includes('/write/');
+              return `workspace-nav-link${isActive || writingActive ? ' active' : ''}`;
+            }}
+          >
+            <span className="workspace-nav-short" aria-hidden="true">{item.short}</span>
+            <span className="workspace-nav-label">{item.label}</span>
+          </NavLink>
+        ))}
+      </nav>
+
+      <div className={`workspace-health${online ? ' online' : online === false ? ' offline' : ''}`}>
+        <span className="workspace-health-dot" aria-hidden="true" />
+        <span>{online === null ? '连接中' : online ? '引擎在线' : '引擎离线'}</span>
+      </div>
+    </header>
+  );
+}
+
 export default function WorkspaceShell(): JSX.Element {
   const { projectId = '', chapter: chapterParam } = useParams();
   const location = useLocation();
@@ -144,41 +202,13 @@ export default function WorkspaceShell(): JSX.Element {
   return (
     <div className="workspace-shell">
       <SkipLink />
-      <header className="workspace-topbar">
-        <Link to="/" className="workspace-brand" aria-label="zi 主页">
-          <span className="workspace-spark" aria-hidden="true">✦</span>
-          <span>zi</span>
-          <small>创作台</small>
-        </Link>
-
-        <Link className="workspace-project-switcher" to="/studio" aria-label="返回书架切换项目">
-          <span className="workspace-project-name">{project.name}</span>
-          <span className="workspace-project-meta">
-            {contentLanguageLabel(project.content_language)} · {projectProfileLabel(project)} · 书架 ↗
-          </span>
-        </Link>
-
-        <nav className="workspace-primary-nav" aria-label="工作区主导航">
-          {WORKSPACE_LINKS.map((item) => (
-            <NavLink
-              key={item.suffix}
-              to={`/studio/${encodeURIComponent(project.project_id)}/${item.suffix === 'write' ? `write/${currentChapter}` : item.suffix}${workspaceSearch}`}
-              className={({ isActive }) => {
-                const writingActive = item.suffix === 'write' && location.pathname.includes('/write/');
-                return `workspace-nav-link${isActive || writingActive ? ' active' : ''}`;
-              }}
-            >
-              <span className="workspace-nav-short" aria-hidden="true">{item.short}</span>
-              <span className="workspace-nav-label">{item.label}</span>
-            </NavLink>
-          ))}
-        </nav>
-
-        <div className={`workspace-health${online ? ' online' : online === false ? ' offline' : ''}`}>
-          <span className="workspace-health-dot" aria-hidden="true" />
-          <span>{online === null ? '连接中' : online ? '引擎在线' : '引擎离线'}</span>
-        </div>
-      </header>
+      <WorkspaceTopbar
+        project={project}
+        currentChapter={currentChapter}
+        workspaceSearch={workspaceSearch}
+        pathname={location.pathname}
+        online={online}
+      />
 
       <StoryFlowRail
         projectId={project.project_id}
