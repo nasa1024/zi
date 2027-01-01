@@ -20,6 +20,8 @@ export interface AccessibleModalProps {
 export const AccessibleModalTitle = Dialog.Title;
 export const AccessibleModalDescription = Dialog.Description;
 
+const ignoredParentEscapeEvents = new WeakSet<Event>();
+
 export default function AccessibleModal({
   open,
   onClose,
@@ -82,19 +84,27 @@ export default function AccessibleModal({
               }
             }}
             onEscapeKeyDown={(event) => {
+              const target = event.target;
+              const isInside = target instanceof Node && Boolean(contentRef.current?.contains(target));
+              const isInOtherDialog = !isInside
+                && target instanceof Element
+                && target.closest('[role="dialog"]') !== null;
+              if (isInOtherDialog) {
+                ignoredParentEscapeEvents.add(event);
+                event.preventDefault();
+                return;
+              }
               if (!dismissible) {
-                if (
-                  !(event.target instanceof Node)
-                  || contentRef.current?.contains(event.target)
-                ) {
-                  event.preventDefault();
-                }
+                event.preventDefault();
               }
             }}
             onKeyDown={(event) => {
               if (event.key !== 'Escape' || event.nativeEvent.isComposing) return;
               event.stopPropagation();
-              if (dismissible && !event.defaultPrevented) {
+              if (
+                dismissible
+                && (!event.defaultPrevented || ignoredParentEscapeEvents.has(event.nativeEvent))
+              ) {
                 event.preventDefault();
                 onClose();
               }
