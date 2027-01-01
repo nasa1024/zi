@@ -317,3 +317,63 @@ test('polling recovers from transient errors, exposes inline retry when exhauste
   await expect(page.getByText('导入完成')).toBeVisible();
   await expect(page.getByText('2 / 2 章（100%）')).toBeVisible();
 });
+
+test('ImportManuscriptModal chapter preview list is keyboard focusable and scrollable via ScrollableRegion', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+
+  const manyChapters = Array.from({ length: 24 }, (_, idx) => ({
+    chapter_no: idx + 1,
+    title: `第 ${idx + 1} 章 漫长旅途的站点`,
+    chars: 3000 + idx * 120,
+  }));
+
+  await page.route('**/health', (route) => json(route, { status: 'ok', version: 'test' }));
+  await page.route('**/v1/**', async (route) => {
+    const path = new URL(route.request().url()).pathname;
+    if (path === '/v1/projects') return json(route, []);
+    if (path === '/v1/cold_start/preview') {
+      return json(route, {
+        chapters_total: manyChapters.length,
+        chapters: manyChapters,
+      });
+    }
+    return json(route, []);
+  });
+
+  await page.goto('/studio');
+  await page.getByRole('button', { name: '导入存量稿件' }).first().click();
+  await page.getByLabel('作品名称').fill('长篇键盘滚动测试');
+  await page.getByLabel('正文内容（可直接粘贴或编辑）').fill('第一章 启程\n测试正文。');
+  await page.getByRole('button', { name: '下一步：预览切章 →' }).click();
+
+  await expect(page.getByRole('heading', { name: '确认切章预览' })).toBeVisible();
+
+  const previewRegion = page.getByRole('region', { name: '切章预览列表' });
+  await expect(previewRegion).toBeVisible();
+  await expect(previewRegion).toHaveAttribute('tabindex', '0');
+
+  // Verify the container actually overflows vertically.
+  const dimensions = await previewRegion.evaluate((el) => ({
+    scrollHeight: el.scrollHeight,
+    clientHeight: el.clientHeight,
+    scrollTop: el.scrollTop,
+  }));
+  expect(dimensions.scrollHeight).toBeGreaterThan(dimensions.clientHeight);
+  expect(dimensions.scrollTop).toBe(0);
+
+  // Focus via keyboard Tab from the close button and scroll with PageDown.
+  const closeBtn = page.getByRole('button', { name: '关闭导入窗口' });
+  await closeBtn.focus();
+  await page.keyboard.press('Tab');
+  await expect(previewRegion).toBeFocused();
+
+  const outlineStyle = await previewRegion.evaluate((el) => getComputedStyle(el).outlineStyle);
+  expect(outlineStyle).not.toBe('none');
+
+  await previewRegion.press('PageDown');
+  await expect.poll(() => previewRegion.evaluate((el) => el.scrollTop)).toBeGreaterThan(0);
+
+  // Tab moves smoothly to the auto-promote checkbox next.
+  await page.keyboard.press('Tab');
+  await expect(page.locator('.nf-import-checkbox input[type="checkbox"]')).toBeFocused();
+});

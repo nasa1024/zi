@@ -27,10 +27,13 @@ import Hero from './Hero';
 import { Modes } from './Modes';
 import Nav from './Nav';
 import AlignmentReportPanel from './planning/AlignmentReportPanel';
+import { DraftRevisionPreviewTabs } from './planning/DraftRevisionDialog';
 import AgentPanel from './studio/AgentPanel';
 import MemoryPanel from './studio/MemoryPanel';
 import ReferenceWorkbench from './studio/ReferenceWorkbench';
 import VolumesPanel, { VolumeCard } from './studio/VolumesPanel';
+import ScrollableRegion from './ui/ScrollableRegion';
+import { computeDraftLineDiff } from '../utils/draftDiff';
 import RootErrorFallback from './workspace/RootErrorFallback';
 import StorySpine from './workspace/StorySpine';
 import { WorkspaceShellRouteFallback, WorkspaceTopbar } from './workspace/WorkspaceShell';
@@ -517,6 +520,50 @@ describe('Inline rewrite accessibility fixes (WCAG 2.2 SC 2.4.3, SC 2.1.1, SC 1.
     const inputFocusRule = css.match(/\.passage-instruction-input:focus\s*\{([^}]*)\}/);
     expect(inputFocusRule).not.toBeNull();
     expect(inputFocusRule![1]).not.toMatch(/outline\s*:\s*none/);
+  });
+});
+
+describe('DraftRevisionDialog tabs & ScrollableRegion accessibility (SC 4.1.2, SC 2.1.1)', () => {
+  it('exposes Radix tabpanel linkage and keyboard-focusable ScrollableRegion without nested regions', () => {
+    const diff = computeDraftLineDiff('旧段落', '新段落');
+    const markup = renderToStaticMarkup(
+      createElement(DraftRevisionPreviewTabs, {
+        viewMode: 'diff',
+        onViewModeChange: () => undefined,
+        loading: false,
+        loadError: null,
+        detail: {
+          chapter: 1,
+          revision_id: 'rev-1',
+          revision_round: 1,
+          draft_text: '新段落',
+          word_count: 3,
+          status: 'draft',
+          sha256: 'sha-1',
+          created_at: '2026-08-30T08:10:00Z',
+          is_current: false,
+        },
+        diff,
+      }),
+    );
+
+    expect(markup).toContain('role="tablist"');
+    expect(markup).toContain('aria-label="修订预览模式"');
+    expect(markup).toContain('role="tabpanel"');
+    expect(markup).toContain('tabindex="-1"');
+    expect(markup).toContain('class="scrollable-region draft-revision-preview-box"');
+    expect(markup.match(/role="region"/g)).toHaveLength(1);
+
+    const scrollMarkup = renderToStaticMarkup(
+      createElement(
+        ScrollableRegion,
+        { className: 'nf-import-preview-list', label: '切章预览列表' },
+        createElement('table', null),
+      ),
+    );
+    expect(scrollMarkup).toContain('role="region"');
+    expect(scrollMarkup).toContain('tabindex="0"');
+    expect(scrollMarkup).toContain('aria-label="切章预览列表"');
   });
 });
 

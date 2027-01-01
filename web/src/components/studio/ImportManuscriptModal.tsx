@@ -14,6 +14,7 @@ import AccessibleModal, {
   AccessibleModalTitle,
 } from '../ui/AccessibleModal';
 import ProgressMeter from '../ui/ProgressMeter';
+import ScrollableRegion from '../ui/ScrollableRegion';
 
 export const LARGE_MANUSCRIPT_CHAR_THRESHOLD = 500_000;
 export const IMPORT_POLL_INTERVAL_MS = 1200;
@@ -613,7 +614,7 @@ export default function ImportManuscriptModal({
             </span>
           </div>
 
-          <div className="nf-import-preview-list" role="region" aria-label="切章预览列表">
+          <ScrollableRegion className="nf-import-preview-list" label="切章预览列表">
             <table>
               <thead>
                 <tr>
@@ -632,7 +633,7 @@ export default function ImportManuscriptModal({
                 ))}
               </tbody>
             </table>
-          </div>
+          </ScrollableRegion>
 
           <label className="nf-import-checkbox">
             <input
