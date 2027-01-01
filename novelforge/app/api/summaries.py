@@ -14,11 +14,11 @@ recall/卷 rollup 消费。
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, HTTPException
 
 from ...db.connection import get_meta, set_meta
 from ...ids import new_id
-from ..deps import ProjectRegistry, get_registry
+from ..deps import RegistryDep
 from ..models import (
     ChapterSummaryUpdateRequest,
     GlobalSynopsisUpdateRequest,
@@ -34,7 +34,7 @@ router = APIRouter(tags=["summaries"])
 @router.get("/{project_id}/summaries", response_model=SummaryBoardResponse)
 def summary_board(
     project_id: str,
-    registry: ProjectRegistry = Depends(get_registry),
+    registry: RegistryDep,
 ):
     conn = registry.open_conn(project_id)
     try:
@@ -84,7 +84,7 @@ def summary_board(
 def update_global_synopsis(
     project_id: str,
     req: GlobalSynopsisUpdateRequest,
-    registry: ProjectRegistry = Depends(get_registry),
+    registry: RegistryDep,
 ):
     conn = registry.open_conn(project_id)
     try:
@@ -100,7 +100,7 @@ def update_volume_summary(
     project_id: str,
     volume_no: int,
     req: VolumeSummaryUpdateRequest,
-    registry: ProjectRegistry = Depends(get_registry),
+    registry: RegistryDep,
 ):
     conn = registry.open_conn(project_id)
     try:
@@ -121,7 +121,7 @@ def update_chapter_summary(
     project_id: str,
     chapter: int,
     req: ChapterSummaryUpdateRequest,
-    registry: ProjectRegistry = Depends(get_registry),
+    registry: RegistryDep,
 ):
     """upsert 章摘要（真相源）：改后的摘要被 recall 前情窗口与卷 rollup 消费。"""
     conn = registry.open_conn(project_id)
