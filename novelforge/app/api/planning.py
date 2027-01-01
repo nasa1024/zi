@@ -50,6 +50,21 @@ class DraftRestoreRequest(BaseModel):
     base_revision_id: str | None
 
 
+class DraftBatchReplaceRequest(BaseModel):
+    query: str = Field(..., min_length=1, max_length=500)
+    replacement: str = Field(..., max_length=2000)
+    case_sensitive: bool = False
+    whole_word: bool = False
+    chapter_from: int | None = Field(default=None, ge=1)
+    chapter_to: int | None = Field(default=None, ge=1)
+    chapters: list[int] | None = None
+    exclude_chapters: list[int] | None = None
+    dry_run: bool = True
+    expected_base_revisions: dict[int, str] | None = None
+    max_snippets_per_chapter: int = Field(default=5, ge=1, le=20)
+    max_total_snippets: int = Field(default=50, ge=1, le=200)
+
+
 def _project(registry: ProjectRegistry, project_id: str):
     project = registry.get(project_id)
     if project is None:
@@ -644,5 +659,55 @@ def restore_chapter_draft_revision(
             "alignment_status": "stale",
             "restored_from_revision_id": revision_id,
         }
+    finally:
+        conn.close()
+
+
+@router.post("/{project_id}/drafts/replace")
+def replace_project_drafts(
+    project_id: str,
+    req: DraftBatchReplaceRequest,
+    registry: ProjectRegistry = Depends(get_registry),
+):
+    project = _project(registry, project_id)
+    if (
+        req.chapter_from is not None
+        and req.chapter_to is not None
+        and req.chapter_from > req.chapter_to
+    ):
+        raise HTTPException(422, "chapter_from 不能大于 chapter_to")
+    conn = registry.open_conn(project_id)
+    try:
+        from ...memory.draft_search import BatchReplaceError, replace_drafts
+
+        try:
+            return replace_drafts(
+                conn,
+                project_id=project_id,
+                db_path=project.db_path,
+                query=req.query,
+                replacement=req.replacement,
+                case_sensitive=req.case_sensitive,
+                whole_word=req.whole_word,
+                chapter_from=req.chapter_from,
+                chapter_to=req.chapter_to,
+                chapters=req.chapters,
+                exclude_chapters=req.exclude_chapters,
+                dry_run=req.dry_run,
+                expected_base_revisions=req.expected_base_revisions,
+                max_snippets_per_chapter=req.max_snippets_per_chapter,
+                max_total_snippets=req.max_total_snippets,
+            )
+        except BatchReplaceError as exc:
+            if exc.status_code == 409:
+                raise HTTPException(
+                    409,
+                    {
+                        "code": exc.code,
+                        "message": exc.message,
+                        **exc.details,
+                    },
+                ) from exc
+            raise HTTPException(exc.status_code, exc.message) from exc
     finally:
         conn.close()

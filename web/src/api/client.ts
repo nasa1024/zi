@@ -28,6 +28,10 @@ import type {
   ColdStartImportRequest,
   ColdStartJobInfo,
   ColdStartSplitPreview,
+  DraftReplaceRequest,
+  DraftReplaceResponse,
+  DraftSearchOptions,
+  DraftSearchResponse,
   ExportDownloadResult,
   ExportProjectParams,
   GeneratedPlanWindow,
@@ -1164,6 +1168,47 @@ export const api = {
     return request<SearchFactsResponse>(
       'GET',
       `/v1/${encodeURIComponent(id)}/search/facts?${params.toString()}`,
+    );
+  },
+
+  searchDrafts(
+    id: string,
+    q: string,
+    options?: DraftSearchOptions,
+  ): Promise<DraftSearchResponse> {
+    const params = new URLSearchParams({ q });
+    if (options?.case_sensitive !== undefined) {
+      params.set('case_sensitive', String(options.case_sensitive));
+    }
+    if (options?.whole_word !== undefined) {
+      params.set('whole_word', String(options.whole_word));
+    }
+    if (options?.chapter_from != null) {
+      params.set('chapter_from', String(options.chapter_from));
+    }
+    if (options?.chapter_to != null) {
+      params.set('chapter_to', String(options.chapter_to));
+    }
+    if (options?.limit != null) {
+      params.set('limit', String(options.limit));
+    }
+    if (options?.offset != null) {
+      params.set('offset', String(options.offset));
+    }
+    return request<DraftSearchResponse>(
+      'GET',
+      `/v1/${encodeURIComponent(id)}/search/drafts?${params.toString()}`,
+    );
+  },
+
+  replaceDrafts(
+    id: string,
+    req: DraftReplaceRequest,
+  ): Promise<DraftReplaceResponse> {
+    return request<DraftReplaceResponse>(
+      'POST',
+      `/v1/${encodeURIComponent(id)}/drafts/replace`,
+      req,
     );
   },
 

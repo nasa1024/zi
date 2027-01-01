@@ -16,6 +16,7 @@ import type {
   ChapterDraft,
   ChapterDraftRevisionSummary,
   ChapterPlanVersion,
+  DraftReplaceResponse,
   PipelineRunDetail,
   PipelineRunRecord,
   SSEStageEvent,
@@ -26,6 +27,8 @@ import type {
 import CandidateProofs from '../../components/editor/CandidateProofs';
 import ChapterEditor from '../../components/editor/ChapterEditor';
 import type { AutosaveState } from '../../components/editor/ChapterEditor';
+import ManuscriptSearchModal from '../../components/editor/ManuscriptSearchModal';
+import type { ManuscriptMatchTarget } from '../../components/editor/ManuscriptSearchModal';
 import AlignmentReportPanel from '../../components/planning/AlignmentReportPanel';
 import ContractInspector from '../../components/planning/ContractInspector';
 import DraftRevisionDialog from '../../components/planning/DraftRevisionDialog';
@@ -337,6 +340,9 @@ export default function WritingWorkspacePage(): JSX.Element {
   const [inspectorTab, setInspectorTab] = useState<'contract' | 'alignment'>('contract');
   const [replanOpen, setReplanOpen] = useState(false);
   const [passageOpen, setPassageOpen] = useState(false);
+  const [manuscriptSearchOpen, setManuscriptSearchOpen] = useState(false);
+  const [manuscriptSearchInitialQuery, setManuscriptSearchInitialQuery] = useState('');
+  const [pendingMatchTarget, setPendingMatchTarget] = useState<ManuscriptMatchTarget | null>(null);
   const stayButtonRef = useRef<HTMLButtonElement | null>(null);
   const autosaveTimerRef = useRef<number | null>(null);
   const lastSyncedTextRef = useRef('');
@@ -1242,6 +1248,68 @@ export default function WritingWorkspacePage(): JSX.Element {
     }
   }, [project.project_id, runDetail]);
 
+  const openManuscriptSearch = useCallback((): void => {
+    const el = editorRef.current;
+    if (el && el.selectionStart !== el.selectionEnd) {
+      const selected = el.value.slice(el.selectionStart, el.selectionEnd).trim();
+      if (selected && !selected.includes('\n') && selected.length <= 120) {
+        setManuscriptSearchInitialQuery(selected);
+      }
+    }
+    setManuscriptSearchOpen(true);
+  }, []);
+
+  const selectEditorRange = useCallback((startOffset: number, endOffset: number): void => {
+    window.requestAnimationFrame(() => {
+      const el = editorRef.current;
+      if (!el) return;
+      const maxLen = el.value.length;
+      const clampedStart = Math.max(0, Math.min(startOffset, maxLen));
+      const clampedEnd = Math.max(clampedStart, Math.min(endOffset, maxLen));
+      el.focus();
+      el.setSelectionRange(clampedStart, clampedEnd);
+      if (el.scrollHeight > el.clientHeight && maxLen > 0) {
+        const ratio = clampedStart / maxLen;
+        el.scrollTop = Math.max(0, Math.floor(el.scrollHeight * ratio - el.clientHeight * 0.35));
+      }
+    });
+  }, []);
+
+  const handleJumpToMatch = useCallback((target: ManuscriptMatchTarget): void => {
+    if (target.chapter === chapter) {
+      selectEditorRange(target.startOffset, target.endOffset);
+      return;
+    }
+    setPendingMatchTarget(target);
+    navigate(`/studio/${encodeURIComponent(project.project_id)}/write/${target.chapter}${workspaceSearch}`);
+  }, [chapter, navigate, project.project_id, selectEditorRange, workspaceSearch]);
+
+  useEffect(() => {
+    if (!pendingMatchTarget) return;
+    if (loading || !hasLoaded || chapter !== pendingMatchTarget.chapter) return;
+    const { startOffset, endOffset } = pendingMatchTarget;
+    setPendingMatchTarget(null);
+    selectEditorRange(startOffset, endOffset);
+  }, [chapter, hasLoaded, loading, pendingMatchTarget, selectEditorRange]);
+
+  useEffect(() => {
+    const onWindowKeyDown = (event: KeyboardEvent): void => {
+      if ((event.metaKey || event.ctrlKey) && event.shiftKey && event.key.toLowerCase() === 'f') {
+        event.preventDefault();
+        openManuscriptSearch();
+      }
+    };
+    window.addEventListener('keydown', onWindowKeyDown);
+    return () => window.removeEventListener('keydown', onWindowKeyDown);
+  }, [openManuscriptSearch]);
+
+  const handleReplaceCompleted = useCallback(async (result: DraftReplaceResponse): Promise<void> => {
+    await load();
+    setSaveMessage(
+      `已完成批量替换：更新 ${result.affected_chapters} 章，共 ${result.total_replacements} 处`,
+    );
+  }, [load]);
+
   const card = activeCard?.chapter === chapter ? activeCard : null;
   const title = contract?.title || card?.title || `第 ${chapter} 章`;
   const candidateReadOnlyReason = generating
@@ -1320,6 +1388,7 @@ export default function WritingWorkspacePage(): JSX.Element {
             onChange={handleTextChange}
             onSave={() => void save({ manual: true })}
             onGenerate={() => void generate()}
+            onOpenManuscriptSearch={openManuscriptSearch}
             exportSlot={(
               <ExportMenu
                 projectId={project.project_id}
@@ -1430,6 +1499,18 @@ export default function WritingWorkspacePage(): JSX.Element {
         open={replanOpen}
         onClose={() => setReplanOpen(false)}
         onApplied={() => void load()}
+      />
+
+      <ManuscriptSearchModal
+        projectId={project.project_id}
+        open={manuscriptSearchOpen}
+        currentChapter={chapter}
+        currentChapterDirty={dirty}
+        initialQuery={manuscriptSearchInitialQuery}
+        onClose={() => setManuscriptSearchOpen(false)}
+        onJumpToMatch={handleJumpToMatch}
+        onSaveCurrentChapter={() => save({ manual: true })}
+        onReplaceCompleted={handleReplaceCompleted}
       />
 
       <AccessibleModal
