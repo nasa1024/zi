@@ -20,6 +20,8 @@ export interface AccessibleModalProps {
 export const AccessibleModalTitle = Dialog.Title;
 export const AccessibleModalDescription = Dialog.Description;
 
+const ignoredParentEscapeEvents = new WeakSet<Event>();
+
 export default function AccessibleModal({
   open,
   onClose,
@@ -35,6 +37,7 @@ export default function AccessibleModal({
   children,
 }: AccessibleModalProps): JSX.Element {
   const restoreFocusRef = useRef<HTMLElement | null>(null);
+  const contentRef = useRef<HTMLDivElement | null>(null);
 
   const ariaProps: {
     'aria-label'?: string;
@@ -59,6 +62,7 @@ export default function AccessibleModal({
       <Dialog.Portal>
         <Dialog.Overlay className={overlayClassName}>
           <Dialog.Content
+            ref={contentRef}
             className={contentClassName}
             {...ariaProps}
             onOpenAutoFocus={(event) => {
@@ -80,8 +84,29 @@ export default function AccessibleModal({
               }
             }}
             onEscapeKeyDown={(event) => {
+              const target = event.target;
+              const isInside = target instanceof Node && Boolean(contentRef.current?.contains(target));
+              const isInOtherDialog = !isInside
+                && target instanceof Element
+                && target.closest('[role="dialog"]') !== null;
+              if (isInOtherDialog) {
+                ignoredParentEscapeEvents.add(event);
+                event.preventDefault();
+                return;
+              }
               if (!dismissible) {
                 event.preventDefault();
+              }
+            }}
+            onKeyDown={(event) => {
+              if (event.key !== 'Escape' || event.nativeEvent.isComposing) return;
+              event.stopPropagation();
+              if (
+                dismissible
+                && (!event.defaultPrevented || ignoredParentEscapeEvents.has(event.nativeEvent))
+              ) {
+                event.preventDefault();
+                onClose();
               }
             }}
             onPointerDownOutside={(event) => {
