@@ -2,13 +2,13 @@
 
 from __future__ import annotations
 
-from typing import Literal
+from typing import Annotated, Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, HTTPException, Query
 
 from ...planning.repository import DecisionConflictError
 from ..agent_runtime import AgentRuntime
-from ..deps import ProjectRegistry, get_registry
+from ..deps import RegistryDep
 from ..models import (
     AgentChoiceRequest,
     AgentSessionResponse,
@@ -24,7 +24,7 @@ router = APIRouter(tags=["agent"])
 def start_agent(
     project_id: str,
     req: AgentStartRequest,
-    registry: ProjectRegistry = Depends(get_registry),
+    registry: RegistryDep,
 ):
     if registry.get(project_id) is None:
         raise HTTPException(404, f"项目不存在: {project_id}")
@@ -52,8 +52,8 @@ def start_agent(
 )
 def list_agent_sessions(
     project_id: str,
-    view: Literal["full", "summary"] = Query(default="full"),
-    registry: ProjectRegistry = Depends(get_registry),
+    registry: RegistryDep,
+    view: Annotated[Literal["full", "summary"], Query()] = "full",
 ):
     if registry.get(project_id) is None:
         raise HTTPException(404, f"项目不存在: {project_id}")
@@ -67,7 +67,7 @@ def list_agent_sessions(
 def get_agent(
     project_id: str,
     session_id: str,
-    registry: ProjectRegistry = Depends(get_registry),
+    registry: RegistryDep,
 ):
     if registry.get(project_id) is None:
         raise HTTPException(404, f"项目不存在: {project_id}")
@@ -85,7 +85,7 @@ def choose_agent_option(
     project_id: str,
     session_id: str,
     req: AgentChoiceRequest,
-    registry: ProjectRegistry = Depends(get_registry),
+    registry: RegistryDep,
 ):
     if registry.get(project_id) is None:
         raise HTTPException(404, f"项目不存在: {project_id}")
@@ -110,7 +110,7 @@ def choose_agent_option(
 @router.get("/{project_id}/story-map")
 def get_story_map(
     project_id: str,
-    registry: ProjectRegistry = Depends(get_registry),
+    registry: RegistryDep,
 ):
     from ...planning.repository import story_map
 

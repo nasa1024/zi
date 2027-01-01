@@ -12,8 +12,10 @@ import {
   writeFocusModePreference,
 } from '../../components/workspace/WorkspaceShell';
 import {
+  buildWritingExportOptions,
   isFocusModeShortcut,
   loadChapterWorkspaceData,
+  prepareWritingExport,
   resolveTargetWords,
 } from './WritingWorkspacePage';
 
@@ -376,5 +378,170 @@ describe('focus mode shortcut and localStorage fallback', () => {
     expect(writeFocusModePreference(true, throwingStorage)).toBe(false);
     expect(readFocusModePreference(null)).toBe(false);
     expect(writeFocusModePreference(true, null)).toBe(false);
+  });
+});
+
+describe('WritingWorkspacePage export options & pre-export flush', () => {
+  it('exposes md, txt, docx, and epub formats without English Story Bible copy', () => {
+    const options = buildWritingExportOptions(4);
+    const formats = new Set(options.map((option) => option.params.format));
+    expect(formats).toEqual(new Set(['md', 'txt', 'docx', 'epub']));
+    expect(options.some((option) => option.params.scope === 'chapter' && option.params.chapter_no === 4)).toBe(true);
+    for (const option of options) {
+      expect(option.label).not.toContain('Story Bible');
+      expect(option.detail ?? '').not.toContain('Story Bible');
+    }
+  });
+
+  it('passes immediately without saving when editor is clean', async () => {
+    const flushSave = vi.fn(async () => true);
+    let actionError: string | null = 'previous error';
+    const setActionError = vi.fn((updater: string | null | ((prev: string | null) => string | null)) => {
+      actionError = typeof updater === 'function' ? updater(actionError) : updater;
+    });
+
+    const allowed = await prepareWritingExport({
+      dirty: false,
+      latestText: '已保存正文',
+      lastSyncedText: '已保存正文',
+      autosaveConflict: false,
+      generating: false,
+      awaitingGenerationSettlement: false,
+      selecting: null,
+      saving: false,
+      flushSave,
+      setActionError,
+    });
+
+    expect(allowed).toBe(true);
+    expect(flushSave).not.toHaveBeenCalled();
+    expect(actionError).toBeNull();
+  });
+
+  it('flushes unsaved edits before allowing export when dirty is true', async () => {
+    const flushSave = vi.fn(async () => true);
+    let actionError: string | null = null;
+    const setActionError = vi.fn((updater: string | null | ((prev: string | null) => string | null)) => {
+      actionError = typeof updater === 'function' ? updater(actionError) : updater;
+    });
+
+    const allowed = await prepareWritingExport({
+      dirty: true,
+      latestText: '刚写好的最新一段',
+      lastSyncedText: '旧正文',
+      autosaveConflict: false,
+      generating: false,
+      awaitingGenerationSettlement: false,
+      selecting: null,
+      saving: false,
+      flushSave,
+      setActionError,
+    });
+
+    expect(allowed).toBe(true);
+    expect(flushSave).toHaveBeenCalledTimes(1);
+    expect(actionError).toBeNull();
+  });
+
+  it('aborts export and keeps error banner when flushSave fails', async () => {
+    let actionError: string | null = null;
+    const setActionError = vi.fn((updater: string | null | ((prev: string | null) => string | null)) => {
+      actionError = typeof updater === 'function' ? updater(actionError) : updater;
+    });
+    const flushSave = vi.fn(async () => {
+      setActionError('正文保存失败');
+      return false;
+    });
+
+    const allowed = await prepareWritingExport({
+      dirty: true,
+      latestText: '未保存正文',
+      lastSyncedText: '旧正文',
+      autosaveConflict: false,
+      generating: false,
+      awaitingGenerationSettlement: false,
+      selecting: null,
+      saving: false,
+      flushSave,
+      setActionError,
+    });
+
+    expect(allowed).toBe(false);
+    expect(flushSave).toHaveBeenCalledTimes(1);
+    expect(actionError).toBe('正文保存失败');
+  });
+
+  it('aborts export with fallback error when flushSave returns false without setting actionError', async () => {
+    let actionError: string | null = null;
+    const setActionError = vi.fn((updater: string | null | ((prev: string | null) => string | null)) => {
+      actionError = typeof updater === 'function' ? updater(actionError) : updater;
+    });
+    const flushSave = vi.fn(async () => false);
+
+    const allowed = await prepareWritingExport({
+      dirty: true,
+      latestText: '保存期间又打了字',
+      lastSyncedText: '旧正文',
+      autosaveConflict: false,
+      generating: false,
+      awaitingGenerationSettlement: false,
+      selecting: null,
+      saving: false,
+      flushSave,
+      setActionError,
+    });
+
+    expect(allowed).toBe(false);
+    expect(actionError).toContain('取消导出');
+  });
+
+  it('blocks export without calling flushSave when autosaveConflict is active', async () => {
+    const flushSave = vi.fn(async () => true);
+    let actionError: string | null = null;
+    const setActionError = vi.fn((updater: string | null | ((prev: string | null) => string | null)) => {
+      actionError = typeof updater === 'function' ? updater(actionError) : updater;
+    });
+
+    const allowed = await prepareWritingExport({
+      dirty: true,
+      latestText: '冲突中的正文',
+      lastSyncedText: '旧正文',
+      autosaveConflict: true,
+      generating: false,
+      awaitingGenerationSettlement: false,
+      selecting: null,
+      saving: false,
+      flushSave,
+      setActionError,
+    });
+
+    expect(allowed).toBe(false);
+    expect(flushSave).not.toHaveBeenCalled();
+    expect(actionError).toContain('版本冲突');
+  });
+
+  it('blocks export without calling flushSave while generation is running', async () => {
+    const flushSave = vi.fn(async () => true);
+    let actionError: string | null = null;
+    const setActionError = vi.fn((updater: string | null | ((prev: string | null) => string | null)) => {
+      actionError = typeof updater === 'function' ? updater(actionError) : updater;
+    });
+
+    const allowed = await prepareWritingExport({
+      dirty: true,
+      latestText: '正文',
+      lastSyncedText: '旧正文',
+      autosaveConflict: false,
+      generating: true,
+      awaitingGenerationSettlement: false,
+      selecting: null,
+      saving: false,
+      flushSave,
+      setActionError,
+    });
+
+    expect(allowed).toBe(false);
+    expect(flushSave).not.toHaveBeenCalled();
+    expect(actionError).toContain('生成');
   });
 });

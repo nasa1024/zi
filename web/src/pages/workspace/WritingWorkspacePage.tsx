@@ -38,6 +38,7 @@ import AccessibleModal, {
   AccessibleModalTitle,
 } from '../../components/ui/AccessibleModal';
 import ExportMenu from '../../components/ui/ExportMenu';
+import type { ExportMenuOption } from '../../components/ui/ExportMenu';
 import { LoadingStatus } from '../../components/ui/StatusBanner';
 import StorySpine from '../../components/workspace/StorySpine';
 import WorkspaceErrorState from '../../components/workspace/WorkspaceErrorState';
@@ -307,6 +308,80 @@ export function WritingWorkspaceMainBody({
       {candidates}
     </>
   );
+}
+
+export function buildWritingExportOptions(chapter: number): ExportMenuOption[] {
+  return [
+    { id: 'ch-md', label: `导出第 ${chapter} 章 (.md)`, detail: '当前章节 Markdown', params: { format: 'md', scope: 'chapter', chapter_no: chapter } },
+    { id: 'ch-txt', label: `导出第 ${chapter} 章 (.txt)`, detail: '当前章节纯文本', params: { format: 'txt', scope: 'chapter', chapter_no: chapter } },
+    { id: 'ch-docx', label: `导出第 ${chapter} 章 (.docx)`, detail: '当前章节 Word 文档', params: { format: 'docx', scope: 'chapter', chapter_no: chapter } },
+    { id: 'book-md', label: '导出全书 + 世界观 (.md)', detail: '全部章节 + 世界观设定集', params: { format: 'md', scope: 'book', include_bible: true } },
+    { id: 'book-txt', label: '导出全书纯文本 (.txt)', detail: '全部章节纯文本', params: { format: 'txt', scope: 'book' } },
+    { id: 'book-docx', label: '导出全书 + 世界观 (.docx)', detail: 'Word 文档（含分卷与附录）', params: { format: 'docx', scope: 'book', include_bible: true } },
+    { id: 'book-epub', label: '导出全书电子书 (.epub)', detail: '电子书（含目录与世界观）', params: { format: 'epub', scope: 'book', include_bible: true } },
+    { id: 'bible-md', label: '导出世界观 (.md)', detail: '仅导出已确认设定', params: { format: 'md', scope: 'bible' } },
+  ];
+}
+
+export interface PrepareWritingExportArgs {
+  dirty: boolean;
+  latestText: string;
+  lastSyncedText: string;
+  autosaveConflict: boolean;
+  generating: boolean;
+  awaitingGenerationSettlement: boolean;
+  selecting: number | null;
+  saving: boolean;
+  restoringRevision?: boolean;
+  flushSave: () => Promise<boolean>;
+  setActionError: (updater: string | null | ((existing: string | null) => string | null)) => void;
+}
+
+export async function prepareWritingExport({
+  dirty,
+  latestText,
+  lastSyncedText,
+  autosaveConflict,
+  generating,
+  awaitingGenerationSettlement,
+  selecting,
+  saving,
+  restoringRevision = false,
+  flushSave,
+  setActionError,
+}: PrepareWritingExportArgs): Promise<boolean> {
+  if (generating || awaitingGenerationSettlement || selecting != null) {
+    setActionError('正在生成或确认章节正文，请等待完成后再导出。');
+    return false;
+  }
+  if (restoringRevision) {
+    setActionError('正在恢复历史修订，请等待完成后再导出。');
+    return false;
+  }
+  if (autosaveConflict) {
+    setActionError('当前章节存在版本冲突，请先核对并手动保存正文后再导出。');
+    return false;
+  }
+  if (saving) {
+    setActionError('正在保存当前章节，请等待保存完成后再导出。');
+    return false;
+  }
+
+  const hasUnsavedChanges = dirty || latestText !== lastSyncedText;
+  if (hasUnsavedChanges) {
+    if (!latestText.trim()) {
+      setActionError('当前章节正文仅含空白，无法自动保存；请先恢复内容或保存后再导出。');
+      return false;
+    }
+    const saved = await flushSave();
+    if (!saved) {
+      setActionError((existing) => existing ?? '保存未完成或期间检测到新修改，已取消导出，请重试。');
+      return false;
+    }
+  }
+
+  setActionError(null);
+  return true;
 }
 
 export function WritingWorkspaceMainRegion(props: WritingWorkspaceMainBodyProps): JSX.Element {
@@ -707,14 +782,14 @@ export default function WritingWorkspacePage(): JSX.Element {
 
     const textToSave = latestTextRef.current;
     if (!textToSave.trim()) {
-      return false;
+      return textToSave === lastSyncedTextRef.current && !autosaveConflict;
     }
     if (textToSave === lastSyncedTextRef.current) {
       setDirty(false);
       clearDraftBackup(project.project_id, chapter);
       setAutosaveState(revisionIdRef.current ? 'saved' : 'idle');
       setSaveMessage(revisionIdRef.current ? '正文已与服务端同步' : '空白章节已解锁，可直接写作，停顿 2 秒后自动保存');
-      return true;
+      return !autosaveConflict;
     }
 
     const requestChapterKey = chapterKeyRef.current;
@@ -737,7 +812,8 @@ export default function WritingWorkspacePage(): JSX.Element {
       setPendingBackup(null);
       setCandidatesHistorical(isRunDetailHistorical(saved, runDetail, true));
 
-      if (latestTextRef.current === saved.draft_text) {
+      const synced = latestTextRef.current === saved.draft_text;
+      if (synced) {
         setText(saved.draft_text);
         setDirty(false);
         clearDraftBackup(project.project_id, chapter);
@@ -781,7 +857,7 @@ export default function WritingWorkspacePage(): JSX.Element {
         setDraftRevisions(nextRevisions.revisions);
         setDraftRevisionsTotal(nextRevisions.total);
       }
-      return true;
+      return synced && latestTextRef.current === saved.draft_text;
     } catch (saveError) {
       if (chapterKeyRef.current !== requestChapterKey) return false;
       const backedUp = writeDraftBackup(project.project_id, chapter, {
@@ -845,6 +921,29 @@ export default function WritingWorkspacePage(): JSX.Element {
   ]);
 
   saveRef.current = save;
+
+  const handleBeforeExport = useCallback(async (): Promise<boolean> => prepareWritingExport({
+    dirty,
+    latestText: latestTextRef.current,
+    lastSyncedText: lastSyncedTextRef.current,
+    autosaveConflict,
+    generating,
+    awaitingGenerationSettlement,
+    selecting,
+    saving: saving || savingRef.current,
+    restoringRevision: restoringRevision || restoringRevisionRef.current,
+    flushSave: () => save({ manual: true }),
+    setActionError,
+  }), [
+    autosaveConflict,
+    awaitingGenerationSettlement,
+    dirty,
+    generating,
+    restoringRevision,
+    save,
+    saving,
+    selecting,
+  ]);
 
   const handleTextChange = useCallback((value: string): void => {
     latestTextRef.current = value;
@@ -1393,17 +1492,13 @@ export default function WritingWorkspacePage(): JSX.Element {
                 buttonLabel="导出"
                 buttonClassName="desk-button secondary"
                 align="right"
+                onBeforeExport={handleBeforeExport}
+                onSuccess={(filename) => {
+                  setActionError(null);
+                  setSaveMessage(`已开始下载：${filename}`);
+                }}
                 onError={(msg) => setActionError(msg)}
-                options={[
-                  { id: 'ch-md', label: `导出第 ${chapter} 章 (.md)`, detail: '当前章节 Markdown', params: { format: 'md', scope: 'chapter', chapter_no: chapter } },
-                  { id: 'ch-txt', label: `导出第 ${chapter} 章 (.txt)`, detail: '当前章节纯文本', params: { format: 'txt', scope: 'chapter', chapter_no: chapter } },
-                  { id: 'ch-docx', label: `导出第 ${chapter} 章 (.docx)`, detail: '当前章节 Word 文档', params: { format: 'docx', scope: 'chapter', chapter_no: chapter } },
-                  { id: 'book-md', label: '导出全书 + 世界观 (.md)', detail: '全部章节 + Story Bible', params: { format: 'md', scope: 'book', include_bible: true } },
-                  { id: 'book-txt', label: '导出全书纯文本 (.txt)', detail: '全部章节纯文本', params: { format: 'txt', scope: 'book' } },
-                  { id: 'book-docx', label: '导出全书 + 世界观 (.docx)', detail: 'Word 文档（含分卷与附录）', params: { format: 'docx', scope: 'book', include_bible: true } },
-                  { id: 'book-epub', label: '导出全书电子书 (.epub)', detail: '电子书（含目录与世界观）', params: { format: 'epub', scope: 'book', include_bible: true } },
-                  { id: 'bible-md', label: '导出世界观 (.md)', detail: '仅导出 Story Bible', params: { format: 'md', scope: 'bible' } },
-                ]}
+                options={buildWritingExportOptions(chapter)}
               />
             )}
           />

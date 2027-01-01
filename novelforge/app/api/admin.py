@@ -12,10 +12,10 @@ import sqlite3
 from datetime import UTC, datetime
 from pathlib import Path
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 
-from ..deps import ProjectRegistry, get_registry
+from ..deps import RegistryDep
 
 router = APIRouter(tags=["admin"])
 
@@ -46,7 +46,7 @@ class RebuildFtsResponse(BaseModel):
 @router.post("/{project_id}/admin/backup", response_model=BackupResponse)
 def create_backup(
     project_id: str,
-    registry: ProjectRegistry = Depends(get_registry),
+    registry: RegistryDep,
 ):
     """创建项目完整备份：novel.db（热备） + l0/ 目录（F3）。
 
@@ -99,7 +99,7 @@ def create_backup(
 @router.post("/{project_id}/admin/rebuild_fts", response_model=RebuildFtsResponse)
 def rebuild_fts(
     project_id: str,
-    registry: ProjectRegistry = Depends(get_registry),
+    registry: RegistryDep,
 ):
     """全量重建 facts_fts 索引 + 刷新 jieba 词典（F5）。
 
@@ -152,7 +152,7 @@ class AddTermsResponse(BaseModel):
 def add_user_terms(
     project_id: str,
     req: AddTermsRequest,
-    registry: ProjectRegistry = Depends(get_registry),
+    registry: RegistryDep,
 ):
     """增量向 jieba 词典追加专名（F5 增量 add_word 止血）。
 
