@@ -1,4 +1,5 @@
 import { createElement } from 'react';
+import type { ComponentProps } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { MemoryRouter } from 'react-router-dom';
 import { describe, expect, it, vi } from 'vitest';
@@ -37,7 +38,7 @@ function makeVolume(overrides: Partial<VolumeInfo> & Pick<VolumeInfo, 'id' | 'vo
   };
 }
 
-function renderStorySpine(props: Parameters<typeof StorySpine>[0]): string {
+function renderStorySpine(props: ComponentProps<typeof StorySpine>): string {
   const consoleError = vi.spyOn(console, 'error').mockImplementation(() => undefined);
   try {
     return renderToStaticMarkup(

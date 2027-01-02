@@ -1,6 +1,8 @@
-import { createElement, createRef } from 'react';
+import { act, createElement, createRef } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
+import { FakeEvent, installMiniDom } from '../../test/miniDom';
+import * as contentCountModule from '../../utils/contentCount';
 import ChapterEditor, {
   PassageDiffPopover,
   resolveManuscriptEscapeTarget,
@@ -413,5 +415,82 @@ describe('ChapterEditor', () => {
     expect(suppressNextSelectRef.current).toBe(true);
     expect(focus).toHaveBeenCalledTimes(1);
     expect(setSelectionRange).toHaveBeenCalledWith(2, fakeTextarea.value.length);
+  });
+
+  it('memoizes countContentUnits across non-text updates like selection changes and passageOpen toggles', async () => {
+    const dom = installMiniDom();
+    const countSpy = vi.spyOn(contentCountModule, 'countContentUnits');
+    try {
+      const { createRoot } = await import('react-dom/client');
+      const root = createRoot(dom.container as unknown as HTMLElement);
+      const textareaRef = createRef<HTMLTextAreaElement>();
+      const baseProps = {
+        projectId: 'book-1',
+        baseRevisionId: 'rev-1',
+        chapter: 4,
+        title: '潮汐钟',
+        text: '林默推开铁门，雨点打在石阶上。'.repeat(50),
+        textareaRef,
+        dirty: false,
+        canSave: true,
+        canEdit: true,
+        saving: false,
+        saveMessage: '已保存',
+        generating: false,
+        generationStages: [],
+        contentLanguage: 'zh-CN',
+        passageOpen: false,
+        onChange: () => undefined,
+        onSave: () => undefined,
+        onGenerate: () => undefined,
+      };
+
+      await act(async () => {
+        root.render(createElement(ChapterEditor, baseProps));
+      });
+      expect(countSpy).toHaveBeenCalledTimes(1);
+
+      // Update textarea selection (non-text internal state update)
+      const textarea = dom.container.querySelector('textarea');
+      expect(textarea).not.toBeNull();
+      if (textarea) {
+        textarea.selectionStart = 0;
+        textarea.selectionEnd = 10;
+        await act(async () => {
+          textarea.dispatchEvent(new FakeEvent('select', { bubbles: true }));
+        });
+      }
+      expect(countSpy).toHaveBeenCalledTimes(1);
+
+      // Toggle non-text prop (passageOpen)
+      await act(async () => {
+        root.render(createElement(ChapterEditor, { ...baseProps, passageOpen: true }));
+      });
+      expect(countSpy).toHaveBeenCalledTimes(1);
+
+      // Updating text DOES recompute countContentUnits
+      await act(async () => {
+        root.render(createElement(ChapterEditor, { ...baseProps, passageOpen: true, text: `${baseProps.text}新字` }));
+      });
+      expect(countSpy).toHaveBeenCalledTimes(2);
+
+      // Updating contentLanguage DOES recompute countContentUnits
+      await act(async () => {
+        root.render(createElement(ChapterEditor, {
+          ...baseProps,
+          passageOpen: true,
+          text: `${baseProps.text}新字`,
+          contentLanguage: 'en-US',
+        }));
+      });
+      expect(countSpy).toHaveBeenCalledTimes(3);
+
+      await act(async () => {
+        root.unmount();
+      });
+    } finally {
+      countSpy.mockRestore();
+      dom.cleanup();
+    }
   });
 });

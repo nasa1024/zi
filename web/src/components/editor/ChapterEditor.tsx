@@ -36,7 +36,7 @@ export interface PendingDraftBackup {
   updatedAt: string;
 }
 
-interface ChapterEditorProps {
+export interface ChapterEditorProps {
   projectId?: string;
   baseRevisionId?: string | null;
   chapter: number;
@@ -699,7 +699,10 @@ export default function ChapterEditor({
     if (!passageSnapshot || passageStreaming || selectionStale) return;
     void runPassageRequest(passageSnapshot);
   }, [passageSnapshot, passageStreaming, runPassageRequest, selectionStale]);
-  const count = countContentUnits(text, contentLanguage);
+  const count = useMemo(
+    () => countContentUnits(text, contentLanguage),
+    [text, contentLanguage],
+  );
   const numberLocale = contentLanguage?.startsWith('en') ? 'en-US' : 'zh-CN';
   const countLabel = count.unit === 'words' ? '词数' : '字数';
   const uniqueStages = useMemo(() => {
@@ -774,7 +777,10 @@ export default function ChapterEditor({
       ? '候选生成中，稿纸暂时只读'
       : '候选切换中，稿纸暂时只读';
 
-  const backupCount = pendingBackup ? countContentUnits(pendingBackup.text, contentLanguage) : null;
+  const backupCount = useMemo(
+    () => (pendingBackup ? countContentUnits(pendingBackup.text, contentLanguage) : null),
+    [pendingBackup, contentLanguage],
+  );
   const resolvedTargetWords = typeof targetWords === 'number' && Number.isFinite(targetWords) && targetWords > 0
     ? Math.round(targetWords)
     : null;

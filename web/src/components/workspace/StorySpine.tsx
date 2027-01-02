@@ -1,9 +1,9 @@
-import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { memo, useEffect, useId, useMemo, useRef, useState } from 'react';
 import type { FormEvent, JSX } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import type { StoryMapChapter, VolumeInfo } from '../../api/types';
 
-interface StorySpineProps {
+export interface StorySpineProps {
   projectId: string;
   chapters: StoryMapChapter[];
   volumes: VolumeInfo[];
@@ -133,7 +133,7 @@ function buildChapterPath(projectId: string, chapter: number, workspaceSearch: s
   return `/studio/${encodeURIComponent(projectId)}/write/${chapter}${workspaceSearch}`;
 }
 
-export default function StorySpine({
+function StorySpine({
   projectId,
   chapters,
   volumes,
@@ -402,3 +402,5 @@ export default function StorySpine({
     </aside>
   );
 }
+
+export default memo(StorySpine);

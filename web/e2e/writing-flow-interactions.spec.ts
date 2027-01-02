@@ -482,8 +482,9 @@ test('blank chapter opens unlocked and autosaves after 2s idle with null base_re
   await expect(editor).not.toHaveAttribute('readonly', '');
 
   await editor.fill('第五章手写开篇：列车在浓雾中停靠。');
-  const backupBeforeSave = await page.evaluate(() => window.localStorage.getItem('zi:draft-backup:flow-book:5'));
-  expect(backupBeforeSave).toContain('第五章手写开篇');
+  await expect
+    .poll(() => page.evaluate(() => window.localStorage.getItem('zi:draft-backup:flow-book:5')), { timeout: 1_500 })
+    .toContain('第五章手写开篇');
 
   await expect.poll(() => state.patchCalls.length, { timeout: 5_000 }).toBe(1);
   expect(state.patchCalls[0]).toEqual({

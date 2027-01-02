@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { JSX } from 'react';
 import {
   useBeforeUnload,
@@ -26,8 +26,8 @@ import type {
   VolumeInfo,
 } from '../../api/types';
 import CandidateProofs from '../../components/editor/CandidateProofs';
-import ChapterEditor from '../../components/editor/ChapterEditor';
 import type { AutosaveState } from '../../components/editor/ChapterEditor';
+import DraftEditorBoundary from '../../components/editor/DraftEditorBoundary';
 import ManuscriptSearchModal from '../../components/editor/ManuscriptSearchModal';
 import type { ManuscriptMatchTarget } from '../../components/editor/ManuscriptSearchModal';
 import AlignmentReportPanel from '../../components/planning/AlignmentReportPanel';
@@ -50,10 +50,11 @@ import { useWorkspaceOutlet } from '../../components/workspace/WorkspaceShell';
 import { useDocumentTitle } from '../../hooks/useDocumentTitle';
 import {
   clearDraftBackup,
+  createDebouncedDraftBackup,
   readDraftBackup,
   writeDraftBackup,
 } from '../../utils/draftBackup';
-import type { LocalDraftBackup } from '../../utils/draftBackup';
+import type { DebouncedDraftBackupController, LocalDraftBackup } from '../../utils/draftBackup';
 import { sessionStatusLabel, userFacingError } from '../../utils/uiText';
 
 export const INITIAL_WRITING_SAVE_MESSAGE = '正在同步章节状态…';
@@ -424,7 +425,11 @@ export default function WritingWorkspacePage(): JSX.Element {
   const [previewRevision, setPreviewRevision] = useState<ChapterDraftRevisionSummary | null>(null);
   const [restoringRevision, setRestoringRevision] = useState(false);
   const [draft, setDraft] = useState<ChapterDraft | null>(null);
-  const [text, setText] = useState('');
+  const [externalTextSync, setExternalTextSync] = useState<{ text: string; version: number }>({
+    text: '',
+    version: 0,
+  });
+  const [hasNonEmptyText, setHasNonEmptyText] = useState(false);
   const [dirty, setDirty] = useState(false);
   const [loadedKey, setLoadedKey] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
@@ -458,11 +463,33 @@ export default function WritingWorkspacePage(): JSX.Element {
   const revisionIdRef = useRef<string | null>(null);
   const savingRef = useRef(false);
   const restoringRevisionRef = useRef(false);
+  const autosaveConflictRef = useRef(false);
+  const unmountedRef = useRef(false);
+  const debouncedBackupRef = useRef<DebouncedDraftBackupController | null>(null);
+  if (debouncedBackupRef.current == null) {
+    debouncedBackupRef.current = createDebouncedDraftBackup();
+  }
   const chapterKeyRef = useRef(`${project.project_id}:${chapter}`);
   const saveRef = useRef<(options?: { manual?: boolean }) => Promise<boolean>>(async () => false);
 
   chapterKeyRef.current = `${project.project_id}:${chapter}`;
   revisionIdRef.current = draft?.revision_id ?? null;
+  autosaveConflictRef.current = autosaveConflict;
+
+  const syncEditorText = useCallback((nextText: string): void => {
+    latestTextRef.current = nextText;
+    setHasNonEmptyText(nextText.trim().length > 0);
+    setExternalTextSync((prev) => ({ text: nextText, version: prev.version + 1 }));
+  }, []);
+
+  const clearChapterDraftBackup = useCallback((projectId: string, chapterNo: number): void => {
+    debouncedBackupRef.current?.cancel(projectId, chapterNo);
+    clearDraftBackup(projectId, chapterNo);
+  }, []);
+
+  const flushPendingDraftBackup = useCallback((): void => {
+    debouncedBackupRef.current?.flush();
+  }, []);
 
   const clearAutosaveTimer = useCallback((): void => {
     if (autosaveTimerRef.current != null) {
@@ -562,7 +589,7 @@ export default function WritingWorkspacePage(): JSX.Element {
         setPendingBackup(localBackup);
       } else {
         if (localBackup && localBackup.text === serverText) {
-          clearDraftBackup(project.project_id, chapter);
+          clearChapterDraftBackup(project.project_id, chapter);
         }
         setPendingBackup(null);
       }
@@ -572,8 +599,7 @@ export default function WritingWorkspacePage(): JSX.Element {
       setDraft(recoveredDraft);
       revisionIdRef.current = recoveredDraft?.revision_id ?? null;
       lastSyncedTextRef.current = serverText;
-      latestTextRef.current = serverText;
-      setText(serverText);
+      syncEditorText(serverText);
       setContract(resolvedContract);
       setAlignment(report);
       setVersions(planVersions);
@@ -616,7 +642,7 @@ export default function WritingWorkspacePage(): JSX.Element {
         setLoading(false);
       }
     }
-  }, [chapter, chapterKey, clearAutosaveTimer, project.project_id]);
+  }, [chapter, chapterKey, clearAutosaveTimer, clearChapterDraftBackup, project.project_id, syncEditorText]);
 
   useEffect(() => {
     setLoadError(null);
@@ -684,11 +710,30 @@ export default function WritingWorkspacePage(): JSX.Element {
   }, [location.hash]);
 
   useEffect(() => () => {
-    clearAutosaveTimer();
-    loadRequestIdRef.current += 1;
-    generationReconcileTokenRef.current += 1;
-    generationAbortRef.current?.abort();
-  }, [clearAutosaveTimer]);
+    flushPendingDraftBackup();
+  }, [chapterKey, flushPendingDraftBackup]);
+
+  useEffect(() => {
+    const handlePageHide = (): void => {
+      flushPendingDraftBackup();
+    };
+    window.addEventListener('pagehide', handlePageHide);
+    return () => {
+      window.removeEventListener('pagehide', handlePageHide);
+    };
+  }, [flushPendingDraftBackup]);
+
+  useEffect(() => {
+    unmountedRef.current = false;
+    return () => {
+      unmountedRef.current = true;
+      flushPendingDraftBackup();
+      clearAutosaveTimer();
+      loadRequestIdRef.current += 1;
+      generationReconcileTokenRef.current += 1;
+      generationAbortRef.current?.abort();
+    };
+  }, [clearAutosaveTimer, flushPendingDraftBackup]);
 
   const refreshDraftRevisions = useCallback(async (): Promise<void> => {
     const requestChapterKey = chapterKeyRef.current;
@@ -738,12 +783,11 @@ export default function WritingWorkspacePage(): JSX.Element {
     setDraft(latest);
     revisionIdRef.current = latest.revision_id ?? null;
     lastSyncedTextRef.current = nextText;
-    latestTextRef.current = nextText;
-    setText(nextText);
+    syncEditorText(nextText);
     setDirty(false);
     setAutosaveConflict(false);
     setPendingBackup(null);
-    clearDraftBackup(project.project_id, chapter);
+    clearChapterDraftBackup(project.project_id, chapter);
     setAutosaveState(latest.revision_id ? 'saved' : 'idle');
     setSaveMessage(
       latest.revision_id
@@ -752,7 +796,7 @@ export default function WritingWorkspacePage(): JSX.Element {
     );
     void refreshDraftRevisions();
     return latest;
-  }, [chapter, clearAutosaveTimer, project.project_id, refreshDraftRevisions]);
+  }, [chapter, clearAutosaveTimer, clearChapterDraftBackup, project.project_id, refreshDraftRevisions, syncEditorText]);
 
   const revisionId = draft?.revision_id ?? null;
   const workspaceSearch = new URLSearchParams(location.search).get('session') ? location.search : '';
@@ -771,10 +815,11 @@ export default function WritingWorkspacePage(): JSX.Element {
   const blocker = useBlocker(shouldBlockNavigation);
 
   useBeforeUnload(useCallback((event) => {
+    flushPendingDraftBackup();
     if (!navigationUnsafe) return;
     event.preventDefault();
     event.returnValue = '';
-  }, [navigationUnsafe]));
+  }, [flushPendingDraftBackup, navigationUnsafe]));
 
   const navigateToStage = useCallback((hash: '' | '#candidates' | '#proofread' | '#continue'): void => {
     navigate({ pathname: location.pathname, search: location.search, hash }, { replace: true });
@@ -792,7 +837,7 @@ export default function WritingWorkspacePage(): JSX.Element {
     }
     if (textToSave === lastSyncedTextRef.current) {
       setDirty(false);
-      clearDraftBackup(project.project_id, chapter);
+      clearChapterDraftBackup(project.project_id, chapter);
       setAutosaveState(revisionIdRef.current ? 'saved' : 'idle');
       setSaveMessage(revisionIdRef.current ? '正文已与服务端同步' : '空白章节已解锁，可直接写作，停顿 2 秒后自动保存');
       return !autosaveConflict;
@@ -820,9 +865,9 @@ export default function WritingWorkspacePage(): JSX.Element {
 
       const synced = latestTextRef.current === saved.draft_text;
       if (synced) {
-        setText(saved.draft_text);
+        syncEditorText(saved.draft_text);
         setDirty(false);
-        clearDraftBackup(project.project_id, chapter);
+        clearChapterDraftBackup(project.project_id, chapter);
         setAutosaveState('saved');
         setSaveMessage(
           saved.revision_round == null
@@ -833,6 +878,7 @@ export default function WritingWorkspacePage(): JSX.Element {
         );
       } else {
         setDirty(true);
+        debouncedBackupRef.current?.cancel(project.project_id, chapter);
         const backedUp = writeDraftBackup(project.project_id, chapter, {
           text: latestTextRef.current,
           updatedAt: new Date().toISOString(),
@@ -866,6 +912,7 @@ export default function WritingWorkspacePage(): JSX.Element {
       return synced && latestTextRef.current === saved.draft_text;
     } catch (saveError) {
       if (chapterKeyRef.current !== requestChapterKey) return false;
+      debouncedBackupRef.current?.cancel(project.project_id, chapter);
       const backedUp = writeDraftBackup(project.project_id, chapter, {
         text: latestTextRef.current,
         updatedAt: new Date().toISOString(),
@@ -917,6 +964,7 @@ export default function WritingWorkspacePage(): JSX.Element {
     autosaveConflict,
     chapter,
     clearAutosaveTimer,
+    clearChapterDraftBackup,
     generating,
     loading,
     project.project_id,
@@ -924,6 +972,7 @@ export default function WritingWorkspacePage(): JSX.Element {
     runDetail,
     scheduleAutosave,
     selecting,
+    syncEditorText,
   ]);
 
   saveRef.current = save;
@@ -953,13 +1002,14 @@ export default function WritingWorkspacePage(): JSX.Element {
 
   const handleTextChange = useCallback((value: string): void => {
     latestTextRef.current = value;
-    setText(value);
-    setPendingBackup(null);
+    const nonEmpty = value.trim().length > 0;
+    setHasNonEmptyText(nonEmpty);
+    setPendingBackup((prev) => (prev ? null : prev));
 
     if (value === lastSyncedTextRef.current && !autosaveConflict) {
       clearAutosaveTimer();
       setDirty(false);
-      clearDraftBackup(project.project_id, chapter);
+      clearChapterDraftBackup(project.project_id, chapter);
       setAutosaveState(revisionIdRef.current ? 'saved' : 'idle');
       setSaveMessage(
         revisionIdRef.current
@@ -970,32 +1020,62 @@ export default function WritingWorkspacePage(): JSX.Element {
     }
 
     setDirty(true);
-    const backedUp = writeDraftBackup(project.project_id, chapter, {
+    const backupPayload: LocalDraftBackup = {
       text: value,
       updatedAt: new Date().toISOString(),
       baseRevisionId: revisionIdRef.current,
-    });
+    };
 
-    if (!value.trim()) {
+    if (autosaveConflict) {
       clearAutosaveTimer();
-      setAutosaveState(autosaveConflict ? 'conflict' : 'dirty');
+      debouncedBackupRef.current?.cancel(project.project_id, chapter);
+      writeDraftBackup(project.project_id, chapter, backupPayload);
+      setAutosaveState('conflict');
+      setSaveMessage(
+        !nonEmpty
+          ? '正文仅含空白，暂不自动保存'
+          : '版本冲突：自动保存已暂停，本地正文已更新备份',
+      );
+      return;
+    }
+
+    const scheduledKey = `${project.project_id}:${chapter}`;
+    debouncedBackupRef.current?.schedule(
+      project.project_id,
+      chapter,
+      backupPayload,
+      (backedUp) => {
+        if (
+          unmountedRef.current
+          || chapterKeyRef.current !== scheduledKey
+          || !latestTextRef.current.trim()
+          || latestTextRef.current === lastSyncedTextRef.current
+          || savingRef.current
+          || autosaveConflictRef.current
+        ) {
+          return;
+        }
+        setSaveMessage(
+          backedUp
+            ? '已写入本地备份，停顿 2 秒后自动保存…'
+            : '有未保存修改，停顿 2 秒后自动保存…',
+        );
+      },
+    );
+
+    if (!nonEmpty) {
+      clearAutosaveTimer();
+      setAutosaveState('dirty');
       setSaveMessage('正文仅含空白，暂不自动保存');
       return;
     }
 
-    if (autosaveConflict) {
-      clearAutosaveTimer();
-      setAutosaveState('conflict');
-      setSaveMessage('版本冲突：自动保存已暂停，本地正文已更新备份');
-      return;
-    }
-
     setAutosaveState('dirty');
-    setSaveMessage(
-      backedUp
-        ? '已写入本地备份，停顿 2 秒后自动保存…'
-        : '有未保存修改，停顿 2 秒后自动保存…',
-    );
+    setSaveMessage((prev) => (
+      prev === '已写入本地备份，停顿 2 秒后自动保存…'
+        ? prev
+        : '有未保存修改，停顿 2 秒后自动保存…'
+    ));
     if (!generating && !awaitingGenerationSettlement && selecting == null && !restoringRevision) {
       scheduleAutosave();
     }
@@ -1004,6 +1084,7 @@ export default function WritingWorkspacePage(): JSX.Element {
     autosaveConflict,
     chapter,
     clearAutosaveTimer,
+    clearChapterDraftBackup,
     generating,
     project.project_id,
     restoringRevision,
@@ -1040,12 +1121,11 @@ export default function WritingWorkspacePage(): JSX.Element {
       setDraft(restored);
       revisionIdRef.current = restored.revision_id ?? null;
       lastSyncedTextRef.current = restored.draft_text;
-      latestTextRef.current = restored.draft_text;
-      setText(restored.draft_text);
+      syncEditorText(restored.draft_text);
       setDirty(false);
       setAutosaveConflict(false);
       setPendingBackup(null);
-      clearDraftBackup(project.project_id, chapter);
+      clearChapterDraftBackup(project.project_id, chapter);
       setAutosaveState('saved');
       setCandidatesHistorical(isRunDetailHistorical(restored, runDetail, true));
       setSaveMessage(
@@ -1073,6 +1153,7 @@ export default function WritingWorkspacePage(): JSX.Element {
     } catch (restoreError) {
       if (chapterKeyRef.current !== requestChapterKey) return;
       if (restoreError instanceof ApiError && restoreError.status === 409) {
+        flushPendingDraftBackup();
         setAutosaveConflict(true);
         setAutosaveState('conflict');
         try {
@@ -1097,19 +1178,21 @@ export default function WritingWorkspacePage(): JSX.Element {
     awaitingGenerationSettlement,
     chapter,
     clearAutosaveTimer,
+    clearChapterDraftBackup,
+    flushPendingDraftBackup,
     generating,
     project.project_id,
     refreshDraftRevisions,
     runDetail,
     selecting,
+    syncEditorText,
   ]);
 
   const restoreLocalBackup = useCallback((): void => {
     if (!pendingBackup) return;
     const restoredText = pendingBackup.text;
     setPendingBackup(null);
-    latestTextRef.current = restoredText;
-    setText(restoredText);
+    syncEditorText(restoredText);
     setDirty(true);
     setActionError(null);
     setAutosaveState('dirty');
@@ -1124,17 +1207,18 @@ export default function WritingWorkspacePage(): JSX.Element {
     pendingBackup,
     scheduleAutosave,
     selecting,
+    syncEditorText,
   ]);
 
   const discardLocalBackup = useCallback((): void => {
-    clearDraftBackup(project.project_id, chapter);
+    clearChapterDraftBackup(project.project_id, chapter);
     setPendingBackup(null);
     setSaveMessage(
       revisionIdRef.current
         ? '已忽略本地备份，当前显示服务端正文'
         : '已忽略本地备份，可直接开始写作',
     );
-  }, [chapter, project.project_id]);
+  }, [chapter, clearChapterDraftBackup, project.project_id]);
 
   const reconcileGeneration = useCallback<GenerationReconcile>(async (
     token: number,
@@ -1249,11 +1333,10 @@ export default function WritingWorkspacePage(): JSX.Element {
             revisionIdRef.current = null;
             const generatedText = done.draft_text ?? '';
             lastSyncedTextRef.current = generatedText;
-            latestTextRef.current = generatedText;
-            setText(generatedText);
+            syncEditorText(generatedText);
             setDirty(false);
             setPendingBackup(null);
-            clearDraftBackup(project.project_id, chapter);
+            clearChapterDraftBackup(project.project_id, chapter);
             setSaveMessage('生成稿已落盘，正在同步最新修订版本…');
             if (done.alignment_report) setAlignment(done.alignment_report);
             const syncRun = async (): Promise<void> => {
@@ -1336,11 +1419,10 @@ export default function WritingWorkspacePage(): JSX.Element {
         setDraft(latestDraft);
         revisionIdRef.current = latestDraft.revision_id ?? null;
         lastSyncedTextRef.current = latestDraft.draft_text;
-        latestTextRef.current = latestDraft.draft_text;
-        setText(latestDraft.draft_text);
+        syncEditorText(latestDraft.draft_text);
         setDirty(false);
         setPendingBackup(null);
-        clearDraftBackup(project.project_id, chapter);
+        clearChapterDraftBackup(project.project_id, chapter);
         setAutosaveState(latestDraft.revision_id ? 'saved' : 'idle');
         setCandidatesHistorical(true);
         setSaveMessage('检测到更新的服务端修订；历史候选已切换为只读');
@@ -1352,11 +1434,10 @@ export default function WritingWorkspacePage(): JSX.Element {
       setDraft(null);
       revisionIdRef.current = null;
       lastSyncedTextRef.current = detail.draft_text;
-      latestTextRef.current = detail.draft_text;
-      setText(detail.draft_text);
+      syncEditorText(detail.draft_text);
       setDirty(false);
       setPendingBackup(null);
-      clearDraftBackup(project.project_id, chapter);
+      clearChapterDraftBackup(project.project_id, chapter);
       setSaveMessage('人工选稿已落盘，正在同步最新修订版本…');
       try {
         await syncLatestDraft(detail.draft_text);
@@ -1492,15 +1573,16 @@ export default function WritingWorkspacePage(): JSX.Element {
         ? '正在采用候选稿，请等待同步完成后再恢复。'
         : null;
   const canEdit = !generating && !awaitingGenerationSettlement && selecting == null && !restoringRevision;
-  const canSave = canEdit && text.trim().length > 0;
+  const canSave = canEdit && hasNonEmptyText;
   const canContinue = Boolean(
     revisionId
-    && text.trim()
+    && hasNonEmptyText
     && !dirty
     && !generating
     && !awaitingGenerationSettlement
     && selecting == null,
   );
+  const exportOptions = useMemo(() => buildWritingExportOptions(chapter), [chapter]);
 
   return (
     <div className={`writing-workspace${focusMode ? ' is-focus-mode' : ''}`}>
@@ -1520,13 +1602,14 @@ export default function WritingWorkspacePage(): JSX.Element {
         actionError={actionError}
         onRetry={() => { void load(); }}
         editor={(
-          <ChapterEditor
+          <DraftEditorBoundary
             projectId={project.project_id}
             baseRevisionId={revisionId}
             chapter={chapter}
             title={title}
             goal={contract?.goal ?? card?.goal}
-            text={text}
+            externalText={externalTextSync.text}
+            externalTextVersion={externalTextSync.version}
             textareaRef={editorRef}
             dirty={dirty}
             canSave={canSave}
@@ -1551,7 +1634,7 @@ export default function WritingWorkspacePage(): JSX.Element {
             canContinue={canContinue}
             canEdit={canEdit}
             onContinue={() => navigate(`/studio/${encodeURIComponent(project.project_id)}/write/${chapter + 1}${workspaceSearch}`)}
-            onChange={handleTextChange}
+            onTextChange={handleTextChange}
             onSave={() => void save({ manual: true })}
             onGenerate={() => void generate()}
             onOpenManuscriptSearch={openManuscriptSearch}
@@ -1567,7 +1650,7 @@ export default function WritingWorkspacePage(): JSX.Element {
                   setSaveMessage(`已开始下载：${filename}`);
                 }}
                 onError={(msg) => setActionError(msg)}
-                options={buildWritingExportOptions(chapter)}
+                options={exportOptions}
               />
             )}
           />
@@ -1645,7 +1728,7 @@ export default function WritingWorkspacePage(): JSX.Element {
         chapter={chapter}
         contentLanguage={project.content_language}
         revision={previewRevision}
-        currentText={text}
+        currentText={previewRevision ? latestTextRef.current : ''}
         currentRevisionRound={draft?.revision_round ?? null}
         dirty={dirty}
         restoreBlockedReason={restoreBlockedReason}
