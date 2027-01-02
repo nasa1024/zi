@@ -29,3 +29,10 @@ repos:
         language: system
         files: ^web/.*\.(ts|tsx|js|jsx|mjs|cjs)$
         exclude: ^web/(dist|node_modules|playwright-report|test-results)/|\.d\.ts$
+      - id: web-typecheck
+        name: typecheck (web)
+        entry: npm --prefix web run typecheck
+        language: system
+        files: ^web/(.*\.(ts|tsx)|tsconfig.*\.json)$
+        exclude: ^web/(dist|node_modules|playwright-report|test-results)/
+        pass_filenames: false

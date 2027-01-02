@@ -38,6 +38,7 @@ The frontend is managed separately with npm from `web/`:
 ```powershell
 cd web
 npm ci
+npm run typecheck
 npm run lint
 npm run check
 # First-time setup if Chromium is not installed: npx playwright install chromium
@@ -48,7 +49,7 @@ npm run test:e2e
 
 ## Pre-commit hooks
 
-Install the repository git hooks to run Ruff, mypy, and frontend ESLint on staged changes before committing:
+Install the repository git hooks to run Ruff, mypy, frontend ESLint, and frontend TypeScript type checking on staged changes before committing:
 
 ```powershell
 uvx pre-commit install
