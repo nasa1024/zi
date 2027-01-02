@@ -73,3 +73,96 @@ export function clearDraftBackup(
     // Ignore storage privacy/quota errors so editing and saving remain unblocked.
   }
 }
+
+export const DRAFT_BACKUP_DEBOUNCE_MS = 450;
+
+export interface DebouncedDraftBackupOptions {
+  delayMs?: number;
+  storage?: Storage | null;
+  write?: typeof writeDraftBackup;
+}
+
+export interface DebouncedDraftBackupController {
+  schedule: (
+    projectId: string,
+    chapter: number,
+    backup: LocalDraftBackup,
+    onResult?: (backedUp: boolean) => void,
+  ) => void;
+  flush: () => boolean | null;
+  cancel: (projectId?: string, chapter?: number) => void;
+  hasPending: () => boolean;
+}
+
+interface PendingBackupEntry {
+  projectId: string;
+  chapter: number;
+  backup: LocalDraftBackup;
+  onResult?: (backedUp: boolean) => void;
+}
+
+export function createDebouncedDraftBackup(
+  options: DebouncedDraftBackupOptions = {},
+): DebouncedDraftBackupController {
+  const delayMs = options.delayMs ?? DRAFT_BACKUP_DEBOUNCE_MS;
+  const write = options.write ?? writeDraftBackup;
+  let timerId: ReturnType<typeof setTimeout> | null = null;
+  let pending: PendingBackupEntry | null = null;
+
+  const clearTimer = (): void => {
+    if (timerId != null) {
+      globalThis.clearTimeout(timerId);
+      timerId = null;
+    }
+  };
+
+  const flush = (): boolean | null => {
+    clearTimer();
+    const entry = pending;
+    if (!entry) return null;
+    pending = null;
+    const backedUp = write(entry.projectId, entry.chapter, entry.backup, options.storage);
+    entry.onResult?.(backedUp);
+    return backedUp;
+  };
+
+  const cancel = (projectId?: string, chapter?: number): void => {
+    if (!pending) {
+      clearTimer();
+      return;
+    }
+    if (
+      projectId !== undefined
+      && chapter !== undefined
+      && (pending.projectId !== projectId || pending.chapter !== chapter)
+    ) {
+      return;
+    }
+    clearTimer();
+    pending = null;
+  };
+
+  const schedule = (
+    projectId: string,
+    chapter: number,
+    backup: LocalDraftBackup,
+    onResult?: (backedUp: boolean) => void,
+  ): void => {
+    if (
+      pending
+      && (pending.projectId !== projectId || pending.chapter !== chapter)
+    ) {
+      flush();
+    }
+    clearTimer();
+    pending = { projectId, chapter, backup, onResult };
+    timerId = globalThis.setTimeout(() => {
+      timerId = null;
+      flush();
+    }, delayMs);
+  };
+
+  const hasPending = (): boolean => pending != null;
+
+  return { schedule, flush, cancel, hasPending };
+}
