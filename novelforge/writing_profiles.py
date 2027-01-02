@@ -917,6 +917,120 @@ def get_project_writing_profile(
     )
 
 
+def get_project_writing_profiles_for_chapters(
+    conn: sqlite3.Connection,
+    chapters: Iterable[int],
+) -> dict[int, dict[str, Any]]:
+    """Resolve effective writing profiles for multiple chapters using batched DB reads.
+
+    Produces the same per-chapter profile as calling
+    ``get_project_writing_profile(conn, chapter=ch)`` individually while loading
+    ``writing_profile_versions`` (and, if needed, ``meta_kv``) at most once.
+    """
+    unique_chapters = sorted({int(ch) for ch in chapters})
+    if not unique_chapters:
+        return {}
+
+    version_rows: list[sqlite3.Row] = []
+    try:
+        version_rows = conn.execute(
+            "SELECT revision, effective_from_chapter, snapshot_json"
+            " FROM writing_profile_versions ORDER BY revision DESC"
+        ).fetchall()
+    except sqlite3.OperationalError as exc:
+        if not _is_missing_profile_versions_table(exc):
+            raise
+
+    decoded_versions: dict[int, dict[str, Any]] = {}
+    fallback_meta: tuple[dict[str, Any], int, int, bool] | None = None
+    legacy_zh_profile: dict[str, Any] | None = None
+
+    def _load_meta_fallback() -> tuple[dict[str, Any], int, int, bool]:
+        nonlocal fallback_meta
+        if fallback_meta is not None:
+            return fallback_meta
+        language = get_meta(conn, "content_language")
+        legacy = not language
+        raw: dict[str, Any] = {
+            "content_language": language or "zh-CN",
+            "target_market": get_meta(conn, "target_market"),
+            "publication_format": get_meta(conn, "publication_format"),
+            "primary_genre": get_meta(conn, "primary_genre"),
+            "story_tags": _load_json_meta(conn, "story_tags_json", []),
+            "audience_rating": get_meta(conn, "audience_rating"),
+            "content_warnings": _load_json_meta(conn, "content_warnings_json", []),
+            "writing_profile_id": get_meta(conn, "writing_profile_id"),
+            "writing_profile_overrides": _load_json_meta(
+                conn, "writing_profile_overrides_json", {}
+            ),
+        }
+        try:
+            profile = normalize_writing_selection(raw)
+        except WritingProfileError:
+            profile = normalize_writing_selection({"content_language": "zh-CN"})
+            legacy = True
+        revision_raw = get_meta(conn, "writing_profile_version")
+        try:
+            revision = int(revision_raw) if revision_raw is not None else 0
+        except ValueError:
+            revision = 0
+        effective_raw = get_meta(conn, "writing_profile_effective_from_chapter")
+        try:
+            effective = int(effective_raw) if effective_raw is not None else 1
+        except ValueError:
+            effective = 1
+        resolved = _finalize_resolved_profile(
+            profile,
+            revision=revision,
+            effective_from_chapter=effective,
+            legacy=legacy,
+        )
+        fallback_meta = (resolved, revision, effective, legacy)
+        return fallback_meta
+
+    result: dict[int, dict[str, Any]] = {}
+    for ch in unique_chapters:
+        target = max(1, ch)
+        matched_row: sqlite3.Row | None = None
+        for row in version_rows:
+            if int(row["effective_from_chapter"]) <= target:
+                matched_row = row
+                break
+        if matched_row is not None:
+            rev = int(matched_row["revision"])
+            cached = decoded_versions.get(rev)
+            if cached is None:
+                try:
+                    snapshot = json.loads(matched_row["snapshot_json"])
+                    profile = _load_profile_snapshot(snapshot)
+                except (json.JSONDecodeError, TypeError, WritingProfileError) as exc:
+                    raise WritingProfileError("corrupt stored writing profile snapshot") from exc
+                cached = _finalize_resolved_profile(
+                    profile,
+                    revision=rev,
+                    effective_from_chapter=int(matched_row["effective_from_chapter"]),
+                    legacy=False,
+                )
+                decoded_versions[rev] = cached
+            result[ch] = cached
+            continue
+
+        resolved_meta, revision, effective, _ = _load_meta_fallback()
+        if revision > 0 and effective > target:
+            if legacy_zh_profile is None:
+                legacy_zh_profile = _finalize_resolved_profile(
+                    normalize_writing_selection({"content_language": "zh-CN"}),
+                    revision=0,
+                    effective_from_chapter=1,
+                    legacy=True,
+                )
+            result[ch] = legacy_zh_profile
+        else:
+            result[ch] = resolved_meta
+
+    return result
+
+
 # 中文块的枚举 → 中文标签；未知值（含自定义覆盖）原样输出。
 _ZH_RULE_LABELS: dict[str, dict[str, str]] = {
     "pov": {

@@ -572,7 +572,11 @@ def replace_drafts(
             code="missing_expected_revisions",
         )
 
-    from ..control_plane.orchestrator import DraftRevisionConflict, _persist_draft
+    from ..control_plane.orchestrator import (
+        BatchDraftItem,
+        DraftRevisionConflict,
+        _persist_drafts_batch,
+    )
 
     with _project_replace_lock(project_id):
         latest_rows = _load_latest_draft_rows(
@@ -584,8 +588,9 @@ def replace_drafts(
         )
         latest_by_chapter = {row.chapter: row for row in latest_rows}
 
-        # Compute planned edits across all chapters in scope.
-        planned: list[tuple[LatestDraftRow, str, list[re.Match[str]]]] = []
+        # Compute planned edits across all chapters in scope, keeping initial
+        # text in memory for incremental FTS reuse and commit snippet building.
+        planned: list[tuple[LatestDraftRow, str, str, list[re.Match[str]]]] = []
         for row in latest_rows:
             text = _read_row_text(conn, row, db_path=db_path)
             if not text:
@@ -596,12 +601,12 @@ def replace_drafts(
             new_text = pattern.sub(lambda _m: replacement, text)
             if new_text == text:
                 continue
-            planned.append((row, new_text, matches))
+            planned.append((row, text, new_text, matches))
 
         # Validate every affected chapter AND every chapter in expected_base_revisions
         # before writing anything so no partial replacements ever occur.
         chapters_to_validate = sorted(
-            {row.chapter for row, _, _ in planned} | set(expected_base_revisions.keys())
+            {row.chapter for row, _, _, _ in planned} | set(expected_base_revisions.keys())
         )
         conflicts: list[dict[str, Any]] = []
         for ch in chapters_to_validate:
@@ -641,73 +646,74 @@ def replace_drafts(
                 },
             )
 
-        target_chapters = {row.chapter for row, _, _ in planned}
+        target_chapters = {row.chapter for row, _, _, _ in planned}
         if target_chapters:
             _check_active_generation_locks(conn, project_id, target_chapters)
 
+        batch_items = [
+            BatchDraftItem(
+                chapter=row.chapter,
+                text=new_text,
+                expected_base_revision_id=row.draft_id,
+                old_text=old_text,
+            )
+            for row, old_text, new_text, _ in planned
+        ]
+
+        try:
+            batch_results = _persist_drafts_batch(
+                conn,
+                batch_items,
+                project_id,
+                str(db_path),
+                supersede_alignment=True,
+                extra_expected_revisions=expected_base_revisions,
+            )
+        except DraftRevisionConflict as exc:
+            conflict_list = exc.conflicts or [
+                {
+                    "chapter": exc.chapter,
+                    "expected_revision_id": exc.expected_id,
+                    "current_revision_id": exc.current_id,
+                }
+            ]
+            first = conflict_list[0]
+            conflict_chapters = "、".join(
+                f"第 {c['chapter']} 章" for c in conflict_list if c.get("chapter") is not None
+            )
+            msg = (
+                f"{conflict_chapters}已产生新修订，请重新预览后再执行批量替换"
+                if conflict_chapters
+                else "草稿已产生新修订，请重新预览后再执行批量替换"
+            )
+            raise BatchReplaceError(
+                msg,
+                status_code=409,
+                code="revision_conflict",
+                details={
+                    "chapter": first["chapter"],
+                    "expected_revision_id": first["expected_revision_id"],
+                    "current_revision_id": first["current_revision_id"],
+                    "conflicts": conflict_list,
+                },
+            ) from exc
+        except Exception as exc:
+            raise BatchReplaceError(
+                "批量替换草稿修订落盘失败",
+                status_code=500,
+                code="persist_failed",
+            ) from exc
+
+        results_by_chapter = {res.chapter: res for res in batch_results}
         committed_chapters: list[dict[str, Any]] = []
         total_replacements = 0
         emitted_snippets = 0
         snippets_truncated = False
 
-        for row, new_text, matches in planned:
-            try:
-                new_draft_id = _persist_draft(
-                    conn,
-                    new_text,
-                    row.chapter,
-                    project_id,
-                    str(db_path),
-                    expected_base_revision_id=row.draft_id,
-                )
-            except DraftRevisionConflict as exc:
-                raise BatchReplaceError(
-                    f"第 {row.chapter} 章已产生新修订，请重新预览后再执行批量替换",
-                    status_code=409,
-                    code="revision_conflict",
-                    details={
-                        "chapter": row.chapter,
-                        "expected_revision_id": exc.expected_id,
-                        "current_revision_id": exc.current_id,
-                        "conflicts": [
-                            {
-                                "chapter": row.chapter,
-                                "expected_revision_id": exc.expected_id,
-                                "current_revision_id": exc.current_id,
-                            }
-                        ],
-                    },
-                ) from exc
-
-            if new_draft_id is None:
-                raise BatchReplaceError(
-                    f"第 {row.chapter} 章草稿修订落盘失败",
-                    status_code=500,
-                    code="persist_failed",
-                    details={"chapter": row.chapter},
-                )
-
-            conn.execute(
-                "UPDATE chapter_actuals SET status='superseded', superseded_at=datetime('now')"
-                " WHERE chapter=? AND status='current'",
-                (row.chapter,),
-            )
-            conn.execute(
-                "UPDATE plan_alignment_reports SET status='superseded',"
-                " superseded_at=datetime('now') WHERE chapter=? AND status='current'",
-                (row.chapter,),
-            )
-            conn.commit()
-
-            new_row = conn.execute(
-                "SELECT revision_round FROM draft_index WHERE id=?",
-                (new_draft_id,),
-            ).fetchone()
-            new_round = int(new_row["revision_round"]) if new_row is not None else None
-
+        for row, old_text, _new_text, matches in planned:
+            res = results_by_chapter[row.chapter]
             remaining_budget = max(0, max_total_snippets - emitted_snippets)
             allowed = min(max_snippets_per_chapter, remaining_budget)
-            old_text = _read_row_text(conn, row, db_path=db_path) or ""
             snippets = _build_replace_snippets(old_text, matches, replacement, max_snippets=allowed)
             emitted_snippets += len(snippets)
             if len(snippets) < len(matches):
@@ -719,8 +725,8 @@ def replace_drafts(
                     "title": row.title,
                     "base_revision_id": row.draft_id,
                     "base_revision_round": row.revision_round,
-                    "new_revision_id": new_draft_id,
-                    "new_revision_round": new_round,
+                    "new_revision_id": res.draft_id,
+                    "new_revision_round": res.revision_round,
                     "replacement_count": len(matches),
                     "snippets": snippets,
                 }
