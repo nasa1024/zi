@@ -8,6 +8,8 @@ from __future__ import annotations
 
 import json
 import sqlite3
+from collections.abc import Sequence
+from dataclasses import dataclass
 from pathlib import Path
 
 from .. import SCHEMA_VERSION
@@ -206,6 +208,156 @@ def index_draft_fts(
         # 兼容尚未执行 v18 的独立旧库连接。
         pass
     return len(chunk_rows)
+
+
+@dataclass(frozen=True)
+class BatchDraftFtsItem:
+    draft_id: str
+    chapter: int
+    new_text: str
+    old_draft_id: str | None = None
+    old_text: str | None = None
+    old_fts_indexed_at: str | None = None
+
+
+def update_drafts_fts_batch(
+    conn: sqlite3.Connection,
+    items: Sequence[BatchDraftFtsItem],
+    *,
+    tokenizer_context: tuple[str, tuple[str, ...]] | None = None,
+) -> int:
+    """Batch-update ``drafts_fts`` for multiple chapters inside the caller's transaction.
+
+    Reuses existing tokenized ``body`` rows from ``drafts_fts`` for unchanged
+    paragraphs whenever ``old_fts_indexed_at`` is set and paragraph line ranges
+    are unchanged, falling back to full-chapter ``index_draft_fts`` otherwise.
+    """
+    if not items:
+        return 0
+
+    resolved_context = (
+        project_tokenizer_context(conn) if tokenizer_context is None else tokenizer_context
+    )
+    language, terms = resolved_context
+
+    incremental_candidates: list[
+        tuple[
+            BatchDraftFtsItem,
+            list[tuple[int, int, str]],
+            list[tuple[int, int, str]],
+        ]
+    ] = []
+    fallback_items: list[BatchDraftFtsItem] = []
+
+    for item in items:
+        if (
+            item.old_draft_id is None
+            or item.old_fts_indexed_at is None
+            or item.old_text is None
+            or item.old_text.count("\n") != item.new_text.count("\n")
+            or item.old_text.count("\r") != item.new_text.count("\r")
+        ):
+            fallback_items.append(item)
+            continue
+
+        old_chunks = list(_iter_draft_chunks(item.old_text))
+        new_chunks = list(_iter_draft_chunks(item.new_text))
+        if len(old_chunks) != len(new_chunks) or any(
+            o_start != n_start or o_end != n_end
+            for (o_start, o_end, _), (n_start, n_end, _) in zip(old_chunks, new_chunks, strict=True)
+        ):
+            fallback_items.append(item)
+            continue
+
+        incremental_candidates.append((item, old_chunks, new_chunks))
+
+    existing_by_chapter: dict[int, dict[tuple[int, int], str]] = {}
+    if incremental_candidates:
+        expected_old_id = {item.chapter: item.old_draft_id for item, _, _ in incremental_candidates}
+        candidate_chapters = list(expected_old_id.keys())
+        chunk_size = 500
+        for offset in range(0, len(candidate_chapters), chunk_size):
+            batch_chapters = candidate_chapters[offset : offset + chunk_size]
+            placeholders = ",".join("?" for _ in batch_chapters)
+            rows = conn.execute(
+                f"SELECT chapter_no, draft_id, line_start, line_end, body"
+                f" FROM drafts_fts WHERE chapter_no IN ({placeholders})",
+                batch_chapters,
+            ).fetchall()
+            for r in rows:
+                ch = int(r["chapter_no"])
+                if str(r["draft_id"]) != expected_old_id.get(ch):
+                    continue
+                existing_by_chapter.setdefault(ch, {})[
+                    (int(r["line_start"]), int(r["line_end"]))
+                ] = str(r["body"])
+
+    incremental_chapters: list[int] = []
+    incremental_draft_ids: list[str] = []
+    incremental_rows: list[tuple[str, int, int, int, str]] = []
+
+    for item, old_chunks, new_chunks in incremental_candidates:
+        existing_ranges = existing_by_chapter.get(item.chapter)
+        if old_chunks and not existing_ranges:
+            fallback_items.append(item)
+            continue
+
+        incremental_chapters.append(item.chapter)
+        incremental_draft_ids.append(item.draft_id)
+        for (o_start, o_end, o_body), (n_start, n_end, n_body) in zip(
+            old_chunks, new_chunks, strict=True
+        ):
+            if (
+                n_body == o_body
+                and existing_ranges is not None
+                and (n_start, n_end) in existing_ranges
+            ):
+                tokenized = existing_ranges[(n_start, n_end)]
+            else:
+                tokenized = tokenize(n_body, language, user_terms=terms)
+            if tokenized:
+                incremental_rows.append((item.draft_id, item.chapter, n_start, n_end, tokenized))
+
+    total_chunks = 0
+    if incremental_chapters:
+        chunk_size = 500
+        for offset in range(0, len(incremental_chapters), chunk_size):
+            batch_chapters = incremental_chapters[offset : offset + chunk_size]
+            placeholders = ",".join("?" for _ in batch_chapters)
+            conn.execute(
+                f"DELETE FROM drafts_fts WHERE chapter_no IN ({placeholders})",
+                batch_chapters,
+            )
+        if incremental_rows:
+            conn.executemany(
+                "INSERT INTO drafts_fts(draft_id, chapter_no, line_start, line_end, body)"
+                " VALUES(?,?,?,?,?)",
+                incremental_rows,
+            )
+            total_chunks += len(incremental_rows)
+        try:
+            for offset in range(0, len(incremental_draft_ids), chunk_size):
+                batch_ids = incremental_draft_ids[offset : offset + chunk_size]
+                placeholders = ",".join("?" for _ in batch_ids)
+                conn.execute(
+                    f"UPDATE draft_index SET fts_indexed_at=datetime('now')"
+                    f" WHERE id IN ({placeholders})",
+                    batch_ids,
+                )
+        except sqlite3.Error:
+            pass
+
+    for item in fallback_items:
+        total_chunks += index_draft_fts(
+            conn,
+            item.draft_id,
+            item.chapter,
+            item.new_text,
+            tokenizer_context=resolved_context,
+            clear_existing=True,
+        )
+
+    return total_chunks
 
 
 def rebuild_drafts_fts(conn: sqlite3.Connection) -> dict[str, int]:

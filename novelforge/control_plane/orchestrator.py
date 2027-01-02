@@ -8,6 +8,8 @@ from __future__ import annotations
 import json
 import re
 import sqlite3
+from collections.abc import Mapping, Sequence
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -33,6 +35,7 @@ from ..world.replay import get_world_state
 from ..writing_profiles import (
     compile_system_prompt,
     get_project_writing_profile,
+    get_project_writing_profiles_for_chapters,
     profile_prompt_block,
 )
 from .budget import CircuitTripped
@@ -45,15 +48,41 @@ from .skill_registry import SkillRegistry, get_registry
 class DraftRevisionConflict(RuntimeError):
     """The requested base draft is no longer the chapter's latest revision."""
 
-    def __init__(self, expected_id: str | None, current_id: str | None) -> None:
+    def __init__(
+        self,
+        expected_id: str | None,
+        current_id: str | None,
+        *,
+        chapter: int | None = None,
+        conflicts: list[dict[str, Any]] | None = None,
+    ) -> None:
         self.expected_id = expected_id
         self.current_id = current_id
+        self.chapter = chapter
+        self.conflicts = conflicts
         super().__init__(
             f"draft base revision changed: expected={expected_id}, current={current_id}"
         )
 
 
 _NO_BASE_REVISION_CHECK: Any = object()
+_L0_BATCH_WRITE_WORKERS = 8
+
+
+@dataclass(frozen=True)
+class BatchDraftItem:
+    chapter: int
+    text: str
+    expected_base_revision_id: Any = _NO_BASE_REVISION_CHECK
+    old_text: str | None = None
+
+
+@dataclass(frozen=True)
+class BatchDraftResult:
+    chapter: int
+    draft_id: str
+    revision_round: int
+    file_path: str
 
 
 @dataclass
@@ -2546,6 +2575,123 @@ def _update_global_synopsis(
         conn.commit()
 
 
+def _apply_single_chapter_draft_updates(
+    conn: sqlite3.Connection,
+    *,
+    draft_id: str,
+    chapter: int,
+    revision_round: int,
+    relative_path: str,
+    sha256: str,
+    word_count: int,
+    profile: Mapping[str, Any],
+    had_prior_revision: bool,
+    invalidate_global_synopsis: bool = True,
+    supersede_alignment: bool = False,
+) -> None:
+    """Apply all non-FTS table updates for one newly persisted chapter draft."""
+    try:
+        conn.execute(
+            "INSERT INTO draft_index("
+            "id, chapter, revision_round, file_path, sha256, word_count, status,"
+            " content_language, writing_profile_id, writing_profile_version, prompt_version)"
+            " VALUES(?,?,?,?,?,?,'draft',?,?,?,?)",
+            (
+                draft_id,
+                chapter,
+                revision_round,
+                relative_path,
+                sha256,
+                word_count,
+                profile["content_language"],
+                profile["writing_profile_id"],
+                profile["writing_profile_version"],
+                profile["prompt_version"],
+            ),
+        )
+    except sqlite3.OperationalError:
+        conn.execute(
+            "INSERT INTO draft_index(id, chapter, revision_round, file_path, sha256, word_count, status)"
+            " VALUES(?,?,?,?,?,?,'draft')",
+            (draft_id, chapter, revision_round, relative_path, sha256, word_count),
+        )
+    # 新修订是新的当前证据源；旧稿原子保留用于审计，但不再声称是当前证据。
+    try:
+        conn.execute(
+            "UPDATE l1_atoms SET status='superseded'"
+            " WHERE chapter=? AND status IN ('active','unanchored')"
+            " AND (draft_id IS NULL OR draft_id<>?)",
+            (chapter, draft_id),
+        )
+    except sqlite3.Error:
+        pass
+    # 新修订会使该章旧 L2 场景/向量/词法索引失效；删除派生索引，等待本次 settle
+    # 或维护任务重建。L0 历史文件和 draft_index 修订记录仍完整保留。
+    try:
+        conn.execute(
+            "DELETE FROM l2_scenes_fts WHERE CAST(chapter AS INTEGER)=?",
+            (int(chapter),),
+        )
+    except sqlite3.Error:
+        pass
+    try:
+        conn.execute(
+            "DELETE FROM scene_vec WHERE scene_id IN (SELECT id FROM l2_scenes WHERE chapter=?)",
+            (chapter,),
+        )
+        conn.execute("DELETE FROM l2_scenes WHERE chapter=?", (chapter,))
+    except sqlite3.Error:
+        pass
+    # 章/卷/全书摘要同样是正文派生快照；换稿后宁可暂缺，也不能继续召回旧稿摘要。
+    # 卷摘要与全书梗概只在该章已有旧修订（换稿）时失效：新章首次落盘时它们
+    # 汇总的是此前各章，仍然有效，清掉会让长篇多数章节失去超出前情窗口的记忆。
+    try:
+        conn.execute("DELETE FROM chapter_summaries WHERE chapter=?", (chapter,))
+        if had_prior_revision:
+            conn.execute(
+                "UPDATE volumes SET rolling_summary=NULL"
+                " WHERE start_chapter IS NOT NULL AND start_chapter<=?"
+                " AND (end_chapter IS NULL OR end_chapter>=?)",
+                (chapter, chapter),
+            )
+            if invalidate_global_synopsis:
+                conn.execute("DELETE FROM meta_kv WHERE key='global_synopsis'")
+    except sqlite3.Error:
+        pass
+    # 已选择的章节卡进入 drafted；未来卡仍保持 planned。
+    conn.execute(
+        "UPDATE chapter_cards SET"
+        " status=CASE WHEN status='planned' THEN 'drafted' ELSE status END,"
+        " draft_id=?, word_count=? WHERE chapter=?",
+        (draft_id, word_count, chapter),
+    )
+    # The version referenced by the chapter projection is the contract that
+    # produced this durable draft.  Mark only active→executed; historical
+    # superseded/candidate versions remain untouched and auditable.
+    try:
+        conn.execute(
+            "UPDATE chapter_plan_versions SET status='executed',"
+            " activated_at=COALESCE(activated_at, datetime('now'))"
+            " WHERE status='active' AND id=("
+            " SELECT current_plan_version_id FROM chapter_cards WHERE chapter=?"
+            " )",
+            (chapter,),
+        )
+    except sqlite3.Error:
+        pass
+    if supersede_alignment:
+        conn.execute(
+            "UPDATE chapter_actuals SET status='superseded', superseded_at=datetime('now')"
+            " WHERE chapter=? AND status='current'",
+            (chapter,),
+        )
+        conn.execute(
+            "UPDATE plan_alignment_reports SET status='superseded',"
+            " superseded_at=datetime('now') WHERE chapter=? AND status='current'",
+            (chapter,),
+        )
+
+
 def _persist_draft(
     conn: sqlite3.Connection,
     text: str,
@@ -2596,7 +2742,7 @@ def _persist_draft(
             and latest_id != expected_base_revision_id
         ):
             conn.rollback()
-            raise DraftRevisionConflict(expected_base_revision_id, latest_id)
+            raise DraftRevisionConflict(expected_base_revision_id, latest_id, chapter=chapter)
 
         # 查当前章最大 revision_round，递增
         row = conn.execute(
@@ -2619,97 +2765,21 @@ def _persist_draft(
             chapter=chapter,
         )
         word_count = _content_units(text, profile["content_language"])
-        try:
-            conn.execute(
-                "INSERT INTO draft_index("
-                "id, chapter, revision_round, file_path, sha256, word_count, status,"
-                " content_language, writing_profile_id, writing_profile_version, prompt_version)"
-                " VALUES(?,?,?,?,?,?,'draft',?,?,?,?)",
-                (
-                    draft_id,
-                    chapter,
-                    revision_round,
-                    relative_path,
-                    sha256,
-                    word_count,
-                    profile["content_language"],
-                    profile["writing_profile_id"],
-                    profile["writing_profile_version"],
-                    profile["prompt_version"],
-                ),
-            )
-        except sqlite3.OperationalError:
-            conn.execute(
-                "INSERT INTO draft_index(id, chapter, revision_round, file_path, sha256, word_count, status)"
-                " VALUES(?,?,?,?,?,?,'draft')",
-                (draft_id, chapter, revision_round, relative_path, sha256, word_count),
-            )
-        # 新修订是新的当前证据源；旧稿原子保留用于审计，但不再声称是当前证据。
-        try:
-            conn.execute(
-                "UPDATE l1_atoms SET status='superseded'"
-                " WHERE chapter=? AND status IN ('active','unanchored')"
-                " AND (draft_id IS NULL OR draft_id<>?)",
-                (chapter, draft_id),
-            )
-        except sqlite3.Error:
-            pass
-        # 新修订会使该章旧 L2 场景/向量/词法索引失效；删除派生索引，等待本次 settle
-        # 或维护任务重建。L0 历史文件和 draft_index 修订记录仍完整保留。
-        try:
-            conn.execute(
-                "DELETE FROM l2_scenes_fts WHERE CAST(chapter AS INTEGER)=?",
-                (int(chapter),),
-            )
-        except sqlite3.Error:
-            pass
-        try:
-            conn.execute(
-                "DELETE FROM scene_vec WHERE scene_id IN"
-                " (SELECT id FROM l2_scenes WHERE chapter=?)",
-                (chapter,),
-            )
-            conn.execute("DELETE FROM l2_scenes WHERE chapter=?", (chapter,))
-        except sqlite3.Error:
-            pass
-        # 章/卷/全书摘要同样是正文派生快照；换稿后宁可暂缺，也不能继续召回旧稿摘要。
-        # 卷摘要与全书梗概只在该章已有旧修订（换稿）时失效：新章首次落盘时它们
-        # 汇总的是此前各章，仍然有效，清掉会让长篇多数章节失去超出前情窗口的记忆。
-        try:
-            conn.execute("DELETE FROM chapter_summaries WHERE chapter=?", (chapter,))
-            if latest_id is not None:
-                conn.execute(
-                    "UPDATE volumes SET rolling_summary=NULL"
-                    " WHERE start_chapter IS NOT NULL AND start_chapter<=?"
-                    " AND (end_chapter IS NULL OR end_chapter>=?)",
-                    (chapter, chapter),
-                )
-                conn.execute("DELETE FROM meta_kv WHERE key='global_synopsis'")
-        except sqlite3.Error:
-            pass
+        _apply_single_chapter_draft_updates(
+            conn,
+            draft_id=draft_id,
+            chapter=chapter,
+            revision_round=revision_round,
+            relative_path=relative_path,
+            sha256=sha256,
+            word_count=word_count,
+            profile=profile,
+            had_prior_revision=(latest_id is not None),
+            invalidate_global_synopsis=True,
+            supersede_alignment=False,
+        )
         # L0 FTS 与 draft_index 同事务提交；只索引最新修订。
         index_draft_fts(conn, draft_id, chapter, text)
-        # 已选择的章节卡进入 drafted；未来卡仍保持 planned。
-        conn.execute(
-            "UPDATE chapter_cards SET"
-            " status=CASE WHEN status='planned' THEN 'drafted' ELSE status END,"
-            " draft_id=?, word_count=? WHERE chapter=?",
-            (draft_id, word_count, chapter),
-        )
-        # The version referenced by the chapter projection is the contract that
-        # produced this durable draft.  Mark only active→executed; historical
-        # superseded/candidate versions remain untouched and auditable.
-        try:
-            conn.execute(
-                "UPDATE chapter_plan_versions SET status='executed',"
-                " activated_at=COALESCE(activated_at, datetime('now'))"
-                " WHERE status='active' AND id=("
-                " SELECT current_plan_version_id FROM chapter_cards WHERE chapter=?"
-                " )",
-                (chapter,),
-            )
-        except sqlite3.Error:
-            pass
         conn.commit()
         return draft_id
     except DraftRevisionConflict:
@@ -2726,3 +2796,264 @@ def _persist_draft(
         except OSError:
             pass
         return None
+
+
+def _persist_drafts_batch(
+    conn: sqlite3.Connection,
+    items: Sequence[BatchDraftItem],
+    project_id: str,
+    db_path: str = "novel.db",
+    *,
+    supersede_alignment: bool = False,
+    extra_expected_revisions: Mapping[int, str | None] | None = None,
+    max_l0_workers: int = _L0_BATCH_WRITE_WORKERS,
+) -> list[BatchDraftResult]:
+    """Persist multiple chapter drafts atomically in one SQLite transaction.
+
+    Resolves ``database_file``, ``project_tokenizer_context``, and chapter writing
+    profiles once per batch, validates all ``expected_base_revision_id`` checks
+    under one ``BEGIN IMMEDIATE`` lock, writes append-only L0 files in parallel
+    with bounded concurrency (preserving temp→fsync→rename), applies shared
+    per-chapter DB updates and incremental FTS updates, and commits once.
+    Rolls back and unlinks every L0 file created in the batch on any error.
+    """
+    if not items:
+        return []
+
+    from pathlib import Path
+
+    from ..db.connection import (
+        BatchDraftFtsItem,
+        project_tokenizer_context,
+        update_drafts_fts_batch,
+    )
+    from ..db.l0 import atomic_write_l0, database_file
+
+    actual_db = database_file(conn)
+    l0_dir = (actual_db.parent if actual_db is not None else Path(db_path).parent) / "l0"
+
+    if conn.in_transaction:
+        conn.commit()
+    conn.execute("BEGIN IMMEDIATE")
+
+    written_paths: list[Path] = []
+    staged_paths: list[Path] = []
+    try:
+        target_chapters = [item.chapter for item in items]
+        chapters_to_query = sorted(
+            set(target_chapters) | set((extra_expected_revisions or {}).keys())
+        )
+
+        # Fetch latest draft_id, max revision_round, and fts_indexed_at in batched queries.
+        latest_by_chapter: dict[int, tuple[str, int, str | None]] = {}
+        chunk_size = 500
+        for offset in range(0, len(chapters_to_query), chunk_size):
+            batch_chapters = chapters_to_query[offset : offset + chunk_size]
+            placeholders = ",".join("?" for _ in batch_chapters)
+            try:
+                rows = conn.execute(
+                    "SELECT di.chapter, di.id, di.revision_round, di.fts_indexed_at"
+                    " FROM draft_index di"
+                    " JOIN ("
+                    "   SELECT chapter, MAX(revision_round) AS max_r"
+                    f"   FROM draft_index WHERE chapter IN ({placeholders})"
+                    "   GROUP BY chapter"
+                    " ) latest"
+                    "   ON latest.chapter = di.chapter AND latest.max_r = di.revision_round"
+                    " ORDER BY di.chapter ASC, di.created_at DESC",
+                    batch_chapters,
+                ).fetchall()
+            except sqlite3.OperationalError:
+                rows = conn.execute(
+                    "SELECT di.chapter, di.id, di.revision_round, NULL AS fts_indexed_at"
+                    " FROM draft_index di"
+                    " JOIN ("
+                    "   SELECT chapter, MAX(revision_round) AS max_r"
+                    f"   FROM draft_index WHERE chapter IN ({placeholders})"
+                    "   GROUP BY chapter"
+                    " ) latest"
+                    "   ON latest.chapter = di.chapter AND latest.max_r = di.revision_round"
+                    " ORDER BY di.chapter ASC, di.created_at DESC",
+                    batch_chapters,
+                ).fetchall()
+            for r in rows:
+                ch = int(r["chapter"])
+                if ch not in latest_by_chapter:
+                    latest_by_chapter[ch] = (
+                        str(r["id"]),
+                        int(r["revision_round"]),
+                        str(r["fts_indexed_at"]) if r["fts_indexed_at"] else None,
+                    )
+
+        # Compare-and-swap validation across all chapters under the write lock
+        # before any L0 file is written.
+        expected_checks: dict[int, str | None] = {}
+        if extra_expected_revisions:
+            for ch, exp_id in extra_expected_revisions.items():
+                expected_checks[int(ch)] = exp_id
+        for item in items:
+            if item.expected_base_revision_id is not _NO_BASE_REVISION_CHECK:
+                expected_checks[item.chapter] = item.expected_base_revision_id
+
+        conflicts: list[dict[str, Any]] = []
+        for ch in sorted(expected_checks.keys()):
+            expected_id = expected_checks[ch]
+            latest_info = latest_by_chapter.get(ch)
+            current_id = latest_info[0] if latest_info is not None else None
+            if expected_id != current_id:
+                conflicts.append(
+                    {
+                        "chapter": ch,
+                        "expected_revision_id": expected_id,
+                        "current_revision_id": current_id,
+                    }
+                )
+        if conflicts:
+            conn.rollback()
+            first = conflicts[0]
+            raise DraftRevisionConflict(
+                first["expected_revision_id"],
+                first["current_revision_id"],
+                chapter=first["chapter"],
+                conflicts=conflicts,
+            )
+
+        # Resolve shared batch metadata once.
+        tokenizer_context = project_tokenizer_context(conn)
+        profiles_by_chapter = get_project_writing_profiles_for_chapters(conn, target_chapters)
+
+        # Stage per-chapter revision metadata before writing L0 files.
+        staged: list[
+            tuple[BatchDraftItem, str, int, str, str, str | None, str | None, dict[str, Any], int]
+        ] = []
+        resolved_l0_dir = l0_dir.resolve()
+        for item in items:
+            latest_info = latest_by_chapter.get(item.chapter)
+            latest_id = latest_info[0] if latest_info is not None else None
+            revision_round = (latest_info[1] + 1) if latest_info is not None else 0
+            old_fts_indexed_at = latest_info[2] if latest_info is not None else None
+
+            draft_id = new_id("draft")
+            filename = f"ch{item.chapter:04d}_r{revision_round:02d}_{draft_id[-8:]}.txt"
+            relative_path = f"l0/{filename}"
+            profile = profiles_by_chapter[item.chapter]
+            word_count = _content_units(item.text, profile["content_language"])
+
+            staged_paths.append(resolved_l0_dir / filename)
+            staged.append(
+                (
+                    item,
+                    draft_id,
+                    revision_round,
+                    filename,
+                    relative_path,
+                    latest_id,
+                    old_fts_indexed_at,
+                    profile,
+                    word_count,
+                )
+            )
+
+        # Stage and write L0 files in parallel with bounded concurrency.
+        sha256_by_chapter: dict[int, str] = {}
+        workers = max(1, min(max_l0_workers, len(staged)))
+        if workers == 1:
+            for s in staged:
+                final_path, sha256 = atomic_write_l0(l0_dir, s[3], s[0].text)
+                written_paths.append(final_path)
+                sha256_by_chapter[s[0].chapter] = sha256
+        else:
+            with ThreadPoolExecutor(max_workers=workers) as pool:
+                futures = [
+                    (s[0].chapter, pool.submit(atomic_write_l0, l0_dir, s[3], s[0].text))
+                    for s in staged
+                ]
+                first_exc: BaseException | None = None
+                for ch, fut in futures:
+                    try:
+                        final_path, sha256 = fut.result()
+                        written_paths.append(final_path)
+                        sha256_by_chapter[ch] = sha256
+                    except BaseException as exc:
+                        if first_exc is None:
+                            first_exc = exc
+                if first_exc is not None:
+                    raise first_exc
+
+        # Execute all DB updates inside the single transaction.
+        any_prior_revision = False
+        fts_items: list[BatchDraftFtsItem] = []
+        results: list[BatchDraftResult] = []
+        for (
+            item,
+            draft_id,
+            revision_round,
+            _filename,
+            relative_path,
+            latest_id,
+            old_fts_indexed_at,
+            profile,
+            word_count,
+        ) in staged:
+            had_prior = latest_id is not None
+            any_prior_revision = any_prior_revision or had_prior
+            _apply_single_chapter_draft_updates(
+                conn,
+                draft_id=draft_id,
+                chapter=item.chapter,
+                revision_round=revision_round,
+                relative_path=relative_path,
+                sha256=sha256_by_chapter[item.chapter],
+                word_count=word_count,
+                profile=profile,
+                had_prior_revision=had_prior,
+                invalidate_global_synopsis=False,
+                supersede_alignment=supersede_alignment,
+            )
+            fts_items.append(
+                BatchDraftFtsItem(
+                    draft_id=draft_id,
+                    chapter=item.chapter,
+                    new_text=item.text,
+                    old_draft_id=latest_id,
+                    old_text=item.old_text,
+                    old_fts_indexed_at=old_fts_indexed_at,
+                )
+            )
+            results.append(
+                BatchDraftResult(
+                    chapter=item.chapter,
+                    draft_id=draft_id,
+                    revision_round=revision_round,
+                    file_path=relative_path,
+                )
+            )
+
+        if any_prior_revision:
+            try:
+                conn.execute("DELETE FROM meta_kv WHERE key='global_synopsis'")
+            except sqlite3.Error:
+                pass
+
+        update_drafts_fts_batch(conn, fts_items, tokenizer_context=tokenizer_context)
+        conn.commit()
+        return results
+    except DraftRevisionConflict:
+        try:
+            if conn.in_transaction:
+                conn.rollback()
+        except Exception:
+            pass
+        raise
+    except Exception:
+        try:
+            if conn.in_transaction:
+                conn.rollback()
+        except Exception:
+            pass
+        for path in dict.fromkeys((*written_paths, *staged_paths)):
+            try:
+                path.unlink(missing_ok=True)
+            except OSError:
+                pass
+        raise
