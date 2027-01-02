@@ -1180,3 +1180,317 @@ def test_l2_scenes_fts_revision_invalidation_health_and_rebuild(tmp_path):
         assert _lexical_rank_scenes(conn, "玄铁矿洞", as_of=5, limit=5) == []
     finally:
         conn.close()
+
+
+def test_memory_health_uses_constant_sql_and_single_l1_scan_at_scale(tmp_path):
+    from novelforge.config import NovelForgeConfig
+    from novelforge.db.l0 import atomic_write_l0
+    from novelforge.memory.maintenance import memory_health
+
+    def _seed_and_trace(name: str, num_chapters: int) -> tuple[dict, list[str], list[tuple]]:
+        db = tmp_path / name / "novel.db"
+        db.parent.mkdir()
+        l0_dir = db.parent / "l0"
+        conn = init_db(db)
+        try:
+            for ch in range(1, num_chapters + 1):
+                fname = f"ch{ch:04d}_r00.txt"
+                atomic_write_l0(l0_dir, fname, f"第{ch}章正文\n第二行")
+                old_did = f"old_{ch}"
+                did = f"d_{ch}"
+                conn.execute(
+                    "INSERT INTO draft_index(id, chapter, revision_round, file_path, sha256,"
+                    " l1_status, l2_status) VALUES(?, ?, 0, ?, 'h0', 'completed', 'completed')",
+                    (old_did, ch, f"l0/old_{fname}"),
+                )
+                conn.execute(
+                    "INSERT INTO draft_index(id, chapter, revision_round, file_path, sha256,"
+                    " l1_status, l2_status) VALUES(?, ?, 1, ?, 'h', 'completed', 'completed')",
+                    (did, ch, f"l0/{fname}"),
+                )
+                conn.execute(
+                    "INSERT INTO l1_atoms(id, chapter, draft_id, atom_text,"
+                    " source_line_start, source_line_end, status)"
+                    " VALUES(?, ?, ?, ?, 1, 2, 'active')",
+                    (f"a_{ch}_ok", ch, did, "有效原子"),
+                )
+                conn.execute(
+                    "INSERT INTO l1_atoms(id, chapter, draft_id, atom_text, status)"
+                    " VALUES(?, ?, ?, ?, 'superseded')",
+                    (f"a_{ch}_old", ch, old_did, "过期原子"),
+                )
+                sid = f"s_{ch}"
+                conn.execute(
+                    "INSERT INTO l2_scenes(id, chapter, scene_seq, scene_text, summary,"
+                    " embedding_model, embedding_dim, embedding_version, indexed_at)"
+                    " VALUES(?, ?, 0, '场景', '摘要', 'hash', 256, 'v1', '2026-01-01')",
+                    (sid, ch),
+                )
+                conn.execute(
+                    "INSERT INTO scene_vec(scene_id, chapter, dim, vec_json, model, version)"
+                    " VALUES(?, ?, 256, '[]', 'hash', 'v1')",
+                    (sid, ch),
+                )
+            conn.commit()
+
+            cfg = NovelForgeConfig(db_path=str(db))
+            traced: list[str] = []
+            conn.set_trace_callback(traced.append)
+            try:
+                health = memory_health(conn, cfg)
+            finally:
+                conn.set_trace_callback(None)
+
+            l1_sqls = [sql for sql in traced if "FROM L1_ATOMS" in " ".join(sql.upper().split())]
+            assert len(l1_sqls) == 1
+            plan = [tuple(r) for r in conn.execute("EXPLAIN QUERY PLAN " + l1_sqls[0]).fetchall()]
+            return health, traced, plan
+        finally:
+            conn.close()
+
+    small_health, small_sqls, _ = _seed_and_trace("small_5", 5)
+    large_health, large_sqls, large_plan = _seed_and_trace("large_500", 500)
+
+    pragma_calls = [s for s in large_sqls if "PRAGMA DATABASE_LIST" in " ".join(s.upper().split())]
+    l1_queries = [s for s in large_sqls if "L1_ATOMS" in " ".join(s.upper().split())]
+    orphan_vec_queries = [
+        s
+        for s in large_sqls
+        if "FROM SCENE_VEC" in " ".join(s.upper().split())
+        and "LEFT JOIN L2_SCENES" in " ".join(s.upper().split())
+    ]
+
+    assert len(pragma_calls) <= 1
+    assert len(l1_queries) == 1
+    assert orphan_vec_queries == []
+    # SQL 语句总数与章节数无关（O(1)）
+    assert len(large_sqls) == len(small_sqls)
+
+    # EXPLAIN QUERY PLAN 验证 l1_atoms 仅扫描一次
+    l1_scans = [
+        row[3] for row in large_plan if "SCAN a" in str(row[3]) or "l1_atoms" in str(row[3])
+    ]
+    assert len(l1_scans) == 1
+
+    assert small_health["layers"]["l0"]["details"]["files_present"] == 5
+    assert large_health["layers"]["l0"]["details"]["files_present"] == 500
+    assert large_health["layers"]["l0"]["details"]["files_missing"] == 0
+    assert large_health["layers"]["l1"]["rows"] == 500
+    assert large_health["layers"]["l1"]["chapters"] == 500
+    assert large_health["layers"]["l1"]["details"]["anchored"] == 500
+    assert large_health["layers"]["l1"]["details"]["unanchored"] == 0
+    assert large_health["layers"]["l1"]["details"]["total_rows"] == 1000
+    assert large_health["layers"]["l1"]["details"]["superseded"] == 500
+    assert large_health["layers"]["l2"]["details"]["vectors"] == 500
+    assert large_health["layers"]["l2"]["details"]["orphan_vectors"] == 0
+
+
+def test_memory_health_edge_cases_empty_escaping_atoms_vectors_and_in_memory(tmp_path, monkeypatch):
+    import os
+
+    from novelforge.config import NovelForgeConfig
+    from novelforge.db.connection import connect, init_db_from_conn
+    from novelforge.db.l0 import atomic_write_l0
+    from novelforge.memory.maintenance import memory_health
+
+    # 1. 空项目
+    empty_db = tmp_path / "empty" / "novel.db"
+    empty_db.parent.mkdir()
+    empty_conn = init_db(empty_db)
+    try:
+        cfg_empty = NovelForgeConfig(db_path=str(empty_db))
+        traced_empty: list[str] = []
+        empty_conn.set_trace_callback(traced_empty.append)
+        try:
+            empty_health = memory_health(empty_conn, cfg_empty)
+        finally:
+            empty_conn.set_trace_callback(None)
+        assert not any("PRAGMA DATABASE_LIST" in s.upper() for s in traced_empty)
+        assert empty_health["latest_chapter"] == 0
+        assert empty_health["layers"]["l0"]["chapters"] == 0
+        assert empty_health["layers"]["l0"]["details"]["files_present"] == 0
+        assert empty_health["layers"]["l0"]["details"]["files_missing"] == 0
+        assert empty_health["layers"]["l1"]["rows"] == 0
+        assert empty_health["layers"]["l1"]["details"] == {
+            "anchored": 0,
+            "unanchored": 0,
+            "failed_chapters": 0,
+            "total_rows": 0,
+            "superseded": 0,
+        }
+        assert empty_health["layers"]["l2"]["details"]["orphan_vectors"] == 0
+        assert empty_health["warnings"] == []
+    finally:
+        empty_conn.close()
+
+    # 2. 混合场景：正常/缺失/路径越界/符号链接越界 + superseded/unanchored/NULL draft_id + stale/orphan vectors
+    proj = tmp_path / "mixed"
+    outside = tmp_path / "outside"
+    proj.mkdir()
+    outside.mkdir()
+    secret = outside / "secret.txt"
+    secret.write_text("机密", encoding="utf-8")
+
+    db = proj / "novel.db"
+    conn = init_db(db)
+    try:
+        atomic_write_l0(proj / "l0", "ch0001_r00.txt", "第一章\n第二行")
+        symlink_created = False
+        escape_link = proj / "l0" / "escape_link.txt"
+        try:
+            escape_link.symlink_to(secret)
+            symlink_created = True
+        except OSError:
+            if os.name != "nt":
+                raise
+
+        conn.execute(
+            "INSERT INTO draft_index(id, chapter, revision_round, file_path, sha256, l1_status, l2_status)"
+            " VALUES('d1_old', 1, 0, 'l0/ch0001_old.txt', 'h', 'completed', 'completed')"
+        )
+        conn.execute(
+            "INSERT INTO draft_index(id, chapter, revision_round, file_path, sha256, l1_status, l2_status)"
+            " VALUES('d1', 1, 1, 'l0/ch0001_r00.txt', 'h', 'completed', 'completed')"
+        )
+        conn.execute(
+            "INSERT INTO draft_index(id, chapter, revision_round, file_path, sha256, l1_status, l2_status)"
+            " VALUES('d2_missing', 2, 0, 'l0/missing.txt', 'h', 'completed', 'completed')"
+        )
+        conn.execute(
+            "INSERT INTO draft_index(id, chapter, revision_round, file_path, sha256, l1_status, l2_status)"
+            " VALUES('d3_escape', 3, 0, '../outside/secret.txt', 'h', 'failed', 'failed')"
+        )
+        expected_missing = 2
+        if symlink_created:
+            conn.execute(
+                "INSERT INTO draft_index(id, chapter, revision_round, file_path, sha256, l1_status, l2_status)"
+                " VALUES('d4_symlink', 4, 0, 'l0/escape_link.txt', 'h', 'completed', 'completed')"
+            )
+            expected_missing = 3
+
+        # l1_atoms:
+        # - d1 anchored active (counted in l1_atoms, l1_chapters, l1_anchored)
+        # - d1 unanchored active with invalid lines (counted in l1_atoms, NOT anchored)
+        # - d2_missing active with valid lines (counted in l1_atoms, l1_chapters, NOT anchored because file missing)
+        # - d1_old superseded (NOT in latest, counted in total_rows and superseded)
+        # - NULL draft_id active (NOT in latest, counted in total_rows only)
+        conn.execute(
+            "INSERT INTO l1_atoms(id, chapter, draft_id, atom_text, source_line_start, source_line_end, status)"
+            " VALUES('a1', 1, 'd1', '已锚定', 1, 2, 'active')"
+        )
+        conn.execute(
+            "INSERT INTO l1_atoms(id, chapter, draft_id, atom_text, source_line_start, source_line_end, status)"
+            " VALUES('a2', 1, 'd1', '无行号', 3, 2, 'active')"
+        )
+        conn.execute(
+            "INSERT INTO l1_atoms(id, chapter, draft_id, atom_text, source_line_start, source_line_end, status)"
+            " VALUES('a3', 2, 'd2_missing', '缺文件', 1, 1, 'active')"
+        )
+        conn.execute(
+            "INSERT INTO l1_atoms(id, chapter, draft_id, atom_text, source_line_start, source_line_end, status)"
+            " VALUES('a4', 1, 'd1_old', '已替代', 1, 1, 'superseded')"
+        )
+        conn.execute(
+            "INSERT INTO l1_atoms(id, chapter, draft_id, atom_text, source_line_start, source_line_end, status)"
+            " VALUES('a5', 1, NULL, '无draft', 1, 1, 'active')"
+        )
+
+        # l2_scenes & scene_vec: 1 usable, 1 stale, 1 orphan
+        conn.execute(
+            "INSERT INTO l2_scenes(id, chapter, scene_seq, scene_text, summary,"
+            " embedding_model, embedding_dim, embedding_version, indexed_at)"
+            " VALUES('s_ok', 1, 0, '场景1', '摘要1', 'hash', 256, 'v1', '2026-01-01')"
+        )
+        conn.execute(
+            "INSERT INTO l2_scenes(id, chapter, scene_seq, scene_text, summary,"
+            " embedding_model, embedding_dim, embedding_version, indexed_at)"
+            " VALUES('s_stale', 1, 1, '场景2', '摘要2', 'old', 64, 'v0', '2026-01-01')"
+        )
+        conn.execute(
+            "INSERT INTO scene_vec(scene_id, chapter, dim, vec_json, model, version)"
+            " VALUES('s_ok', 1, 256, '[]', 'hash', 'v1')"
+        )
+        conn.execute(
+            "INSERT INTO scene_vec(scene_id, chapter, dim, vec_json, model, version)"
+            " VALUES('s_stale', 1, 64, '[]', 'old', 'v0')"
+        )
+        conn.execute(
+            "INSERT INTO scene_vec(scene_id, chapter, dim, vec_json, model, version)"
+            " VALUES('s_orphan', 1, 256, '[]', 'hash', 'v1')"
+        )
+        conn.commit()
+
+        cfg = NovelForgeConfig(db_path=str(db))
+        health = memory_health(conn, cfg)
+        assert health["layers"]["l0"]["details"]["files_present"] == 1
+        assert health["layers"]["l0"]["details"]["files_missing"] == expected_missing
+        assert health["layers"]["l1"]["rows"] == 3
+        assert health["layers"]["l1"]["chapters"] == 2
+        assert health["layers"]["l1"]["details"] == {
+            "anchored": 1,
+            "unanchored": 2,
+            "failed_chapters": 1,
+            "total_rows": 5,
+            "superseded": 1,
+        }
+        l2_details = health["layers"]["l2"]["details"]
+        assert l2_details["vectors"] == 1
+        assert l2_details["vector_rows"] == 3
+        assert l2_details["stale_vectors"] == 1
+        assert l2_details["orphan_vectors"] == 1
+        assert any("L0 文件缺失" in w for w in health["warnings"])
+        assert any("过期" in w for w in health["warnings"])
+        assert any("孤儿记录" in w for w in health["warnings"])
+    finally:
+        conn.close()
+
+    # 3. 整个 l0 目录是指向外部的符号链接时，不应抛错，所有章计为 missing，l1_atoms 仍准确统计
+    esc_proj = tmp_path / "escaping_l0_proj"
+    esc_proj.mkdir()
+    try:
+        (esc_proj / "l0").symlink_to(outside, target_is_directory=True)
+    except OSError:
+        if os.name != "nt":
+            raise
+    else:
+        esc_conn = init_db(esc_proj / "novel.db")
+        try:
+            esc_conn.execute(
+                "INSERT INTO draft_index(id, chapter, revision_round, file_path, sha256)"
+                " VALUES('d_esc', 1, 0, 'l0/secret.txt', 'h')"
+            )
+            esc_conn.execute(
+                "INSERT INTO l1_atoms(id, chapter, draft_id, atom_text, source_line_start, source_line_end, status)"
+                " VALUES('a_esc', 1, 'd_esc', '原子', 1, 1, 'active')"
+            )
+            esc_conn.commit()
+            esc_health = memory_health(
+                esc_conn, NovelForgeConfig(db_path=str(esc_proj / "novel.db"))
+            )
+            assert esc_health["layers"]["l0"]["details"]["files_present"] == 0
+            assert esc_health["layers"]["l0"]["details"]["files_missing"] == 1
+            assert esc_health["layers"]["l1"]["rows"] == 1
+            assert esc_health["layers"]["l1"]["chapters"] == 1
+            assert esc_health["layers"]["l1"]["details"]["anchored"] == 0
+            assert esc_health["layers"]["l1"]["details"]["unanchored"] == 1
+        finally:
+            esc_conn.close()
+
+    # 4. 内存 SQLite 连接回退到 CWD
+    mem_dir = tmp_path / "mem_cwd"
+    mem_dir.mkdir()
+    monkeypatch.chdir(mem_dir)
+    atomic_write_l0(mem_dir / "l0", "ch0001_r00.txt", "内存库正文")
+    mem_conn = connect(":memory:")
+    init_db_from_conn(mem_conn)
+    try:
+        mem_conn.execute(
+            "INSERT INTO draft_index(id, chapter, revision_round, file_path, sha256)"
+            " VALUES('d_mem', 1, 0, 'l0/ch0001_r00.txt', 'h')"
+        )
+        mem_conn.commit()
+        mem_health = memory_health(mem_conn, NovelForgeConfig())
+        assert mem_health["layers"]["l0"]["details"]["files_present"] == 1
+        assert mem_health["layers"]["l0"]["details"]["files_missing"] == 0
+    finally:
+        mem_conn.close()

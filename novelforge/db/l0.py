@@ -67,6 +67,41 @@ def database_file(conn: sqlite3.Connection) -> Path | None:
     return None
 
 
+def resolve_l0_root(
+    conn: sqlite3.Connection,
+    *,
+    db_path: str | Path | None = None,
+) -> tuple[Path, Path]:
+    """解析并返回项目根目录与 l0 根目录 ``(base, l0_root)``。
+
+    同时校验 ``l0_root`` 位于项目根目录之内，防止符号链接越界。
+    """
+    db_file = Path(db_path).resolve() if db_path else database_file(conn)
+    base = (db_file.parent if db_file is not None else Path.cwd()).resolve()
+    l0_root = (base / "l0").resolve()
+    try:
+        l0_root.relative_to(base)
+    except ValueError as exc:
+        raise ValueError("项目 l0 目录解析到项目根目录之外") from exc
+    return base, l0_root
+
+
+def resolve_draft_path_from_root(
+    file_path: str | Path,
+    *,
+    base: Path,
+    l0_root: Path,
+) -> Path:
+    """基于已解析的 ``(base, l0_root)`` 解析 draft 文件路径并执行越界校验。"""
+    path = Path(file_path)
+    resolved = path.resolve() if path.is_absolute() else (base / path).resolve()
+    try:
+        resolved.relative_to(l0_root)
+    except ValueError as exc:
+        raise ValueError(f"draft file_path 越出项目 l0 目录: {file_path}") from exc
+    return resolved
+
+
 def resolve_draft_path(
     conn: sqlite3.Connection,
     file_path: str | Path,
@@ -79,21 +114,8 @@ def resolve_draft_path(
     novel.db 所在项目目录解析，绝不能相对进程 CWD，否则不同项目的同名章节会
     串读。内存库没有数据库路径时保留 CWD 回退，主要用于历史测试兼容。
     """
-    db_file = Path(db_path).resolve() if db_path else database_file(conn)
-    base = db_file.parent if db_file is not None else Path.cwd()
-    base = base.resolve()
-    l0_root = (base / "l0").resolve()
-    try:
-        l0_root.relative_to(base)
-    except ValueError as exc:
-        raise ValueError("项目 l0 目录解析到项目根目录之外") from exc
-    path = Path(file_path)
-    resolved = path.resolve() if path.is_absolute() else (base / path).resolve()
-    try:
-        resolved.relative_to(l0_root)
-    except ValueError as exc:
-        raise ValueError(f"draft file_path 越出项目 l0 目录: {file_path}") from exc
-    return resolved
+    base, l0_root = resolve_l0_root(conn, db_path=db_path)
+    return resolve_draft_path_from_root(file_path, base=base, l0_root=l0_root)
 
 
 def load_draft_text_by_id(

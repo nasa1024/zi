@@ -404,3 +404,94 @@ class TestPipelineRunStateMachine:
         assert "orphan_run" in crashed
         row = conn.execute("SELECT status FROM pipeline_run WHERE run_id='orphan_run'").fetchone()
         assert row["status"] == "crashed"
+
+
+class TestResolveL0Root:
+    def test_resolves_valid_paths_and_rejects_escapes(self, tmp_path):
+        from novelforge.db.connection import init_db
+        from novelforge.db.l0 import (
+            atomic_write_l0,
+            resolve_draft_path,
+            resolve_draft_path_from_root,
+            resolve_l0_root,
+        )
+
+        project = tmp_path / "project"
+        outside = tmp_path / "outside"
+        project.mkdir()
+        outside.mkdir()
+        secret = outside / "secret.txt"
+        secret.write_text("secret", encoding="utf-8")
+
+        db_path = project / "novel.db"
+        conn = init_db(db_path)
+        try:
+            written, _ = atomic_write_l0(project / "l0", "ch0001_r00.txt", "正文")
+            base, l0_root = resolve_l0_root(conn)
+            assert base == project.resolve()
+            assert l0_root == (project / "l0").resolve()
+
+            rel_resolved = resolve_draft_path_from_root(
+                "l0/ch0001_r00.txt", base=base, l0_root=l0_root
+            )
+            abs_resolved = resolve_draft_path_from_root(written, base=base, l0_root=l0_root)
+            assert rel_resolved == written
+            assert abs_resolved == written
+            assert resolve_draft_path(conn, "l0/ch0001_r00.txt") == written
+
+            with pytest.raises(ValueError, match="越出项目 l0 目录"):
+                resolve_draft_path_from_root("../outside/secret.txt", base=base, l0_root=l0_root)
+            with pytest.raises(ValueError, match="越出项目 l0 目录"):
+                resolve_draft_path_from_root(secret, base=base, l0_root=l0_root)
+
+            escape_link = project / "l0" / "escape_link.txt"
+            try:
+                escape_link.symlink_to(secret)
+            except OSError:
+                if os.name != "nt":
+                    raise
+                pytest.skip("Windows account cannot create file symlinks")
+            with pytest.raises(ValueError, match="越出项目 l0 目录"):
+                resolve_draft_path_from_root("l0/escape_link.txt", base=base, l0_root=l0_root)
+        finally:
+            conn.close()
+
+    def test_rejects_escaping_l0_root_symlink(self, tmp_path):
+        from novelforge.db.connection import init_db
+        from novelforge.db.l0 import resolve_l0_root
+
+        project = tmp_path / "project"
+        outside = tmp_path / "outside"
+        project.mkdir()
+        outside.mkdir()
+        link = project / "l0"
+        try:
+            link.symlink_to(outside, target_is_directory=True)
+        except OSError:
+            if os.name != "nt":
+                raise
+            pytest.skip("Windows account cannot create directory symlinks")
+
+        conn = init_db(project / "novel.db")
+        try:
+            with pytest.raises(ValueError, match="越出项目根目录|项目根目录之外"):
+                resolve_l0_root(conn)
+        finally:
+            conn.close()
+
+    def test_in_memory_connection_falls_back_to_cwd(self, tmp_path, monkeypatch):
+        from novelforge.db.l0 import atomic_write_l0, resolve_draft_path_from_root, resolve_l0_root
+
+        monkeypatch.chdir(tmp_path)
+        written, _ = atomic_write_l0(tmp_path / "l0", "ch0001_r00.txt", "内存正文")
+        conn = sqlite3.connect(":memory:")
+        try:
+            base, l0_root = resolve_l0_root(conn)
+            assert base == tmp_path.resolve()
+            assert l0_root == (tmp_path / "l0").resolve()
+            assert (
+                resolve_draft_path_from_root("l0/ch0001_r00.txt", base=base, l0_root=l0_root)
+                == written
+            )
+        finally:
+            conn.close()

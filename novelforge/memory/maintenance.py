@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
+import json
 import sqlite3
 from concurrent.futures import ThreadPoolExecutor
 
 from ..config import NovelForgeConfig, effective_memory_settings
 from ..db.connection import rebuild_drafts_fts, rebuild_scenes_fts
-from ..db.l0 import load_latest_draft_text, resolve_draft_path
+from ..db.l0 import load_latest_draft_text, resolve_draft_path_from_root, resolve_l0_root
 from .embedding import build_embedder
 from .l1_atoms import rebuild_l1_atoms
 from .l2_aggregate import run_l2_window
@@ -94,17 +95,25 @@ def memory_health(conn: sqlite3.Connection, cfg: NovelForgeConfig) -> dict:
         " ORDER BY di.chapter"
     ).fetchall()
     present = missing = 0
-    present_draft_ids: list[str] = []
-    for row in latest:
+    latest_draft_flags: dict[str, int] = {row["id"]: 0 for row in latest}
+    if latest:
         try:
-            exists = resolve_draft_path(conn, row["file_path"]).exists()
-        except (TypeError, ValueError, OSError):
-            exists = False
-        if exists:
-            present += 1
-            present_draft_ids.append(row["id"])
+            base, l0_root = resolve_l0_root(conn)
+        except (ValueError, OSError):
+            missing = len(latest)
         else:
-            missing += 1
+            for row in latest:
+                try:
+                    exists = resolve_draft_path_from_root(
+                        row["file_path"], base=base, l0_root=l0_root
+                    ).exists()
+                except (TypeError, ValueError, OSError):
+                    exists = False
+                if exists:
+                    present += 1
+                    latest_draft_flags[row["id"]] = 1
+                else:
+                    missing += 1
 
     draft_chapters = len(latest)
     fts_chapters = _count(conn, "SELECT COUNT(DISTINCT chapter_no) FROM drafts_fts")
@@ -112,30 +121,34 @@ def memory_health(conn: sqlite3.Connection, cfg: NovelForgeConfig) -> dict:
     l1_failed = sum(1 for row in latest if row["l1_status"] == "failed")
     l2_completed = sum(1 for row in latest if row["l2_status"] == "completed")
     l2_failed = sum(1 for row in latest if row["l2_status"] == "failed")
-    latest_ids = [row["id"] for row in latest]
-    latest_ph = ",".join("?" * len(latest_ids)) or "NULL"
-    present_ph = ",".join("?" * len(present_draft_ids)) or "NULL"
-    l1_atoms = _count(
-        conn,
-        f"SELECT COUNT(*) FROM l1_atoms WHERE draft_id IN ({latest_ph})",
-        tuple(latest_ids),
-    )
-    l1_chapters = _count(
-        conn,
-        f"SELECT COUNT(DISTINCT chapter) FROM l1_atoms WHERE draft_id IN ({latest_ph})",
-        tuple(latest_ids),
-    )
-    l1_anchored = _count(
-        conn,
-        f"SELECT COUNT(*) FROM l1_atoms WHERE draft_id IN ({present_ph})"
-        " AND status='active' AND source_line_start IS NOT NULL"
-        " AND source_line_end IS NOT NULL AND source_line_start>=1"
-        " AND source_line_end>=source_line_start",
-        tuple(present_draft_ids),
-    )
+    l1_row = conn.execute(
+        "WITH latest_drafts(id, is_present) AS MATERIALIZED ("
+        "    SELECT key, value FROM json_each(?)"
+        ")"
+        " SELECT"
+        "    COUNT(*) AS l1_total_rows,"
+        "    COALESCE(SUM(CASE WHEN a.status='superseded' THEN 1 ELSE 0 END), 0) AS l1_superseded,"
+        "    COALESCE(SUM(CASE WHEN ld.id IS NOT NULL THEN 1 ELSE 0 END), 0) AS l1_atoms,"
+        "    COUNT(DISTINCT CASE WHEN ld.id IS NOT NULL THEN a.chapter END) AS l1_chapters,"
+        "    COALESCE(SUM("
+        "        CASE WHEN ld.is_present = 1"
+        "            AND a.status='active'"
+        "            AND a.source_line_start IS NOT NULL"
+        "            AND a.source_line_end IS NOT NULL"
+        "            AND a.source_line_start>=1"
+        "            AND a.source_line_end>=a.source_line_start"
+        "        THEN 1 ELSE 0 END"
+        "    ), 0) AS l1_anchored"
+        " FROM l1_atoms a"
+        " LEFT JOIN latest_drafts ld ON ld.id = a.draft_id",
+        (json.dumps(latest_draft_flags),),
+    ).fetchone()
+    l1_total_rows = int(l1_row[0]) if l1_row is not None else 0
+    l1_superseded = int(l1_row[1]) if l1_row is not None else 0
+    l1_atoms = int(l1_row[2]) if l1_row is not None else 0
+    l1_chapters = int(l1_row[3]) if l1_row is not None else 0
+    l1_anchored = int(l1_row[4]) if l1_row is not None else 0
     l1_unanchored = max(0, l1_atoms - l1_anchored)
-    l1_total_rows = _count(conn, "SELECT COUNT(*) FROM l1_atoms")
-    l1_superseded = _count(conn, "SELECT COUNT(*) FROM l1_atoms WHERE status='superseded'")
     l2_scenes = _count(conn, "SELECT COUNT(*) FROM l2_scenes")
     l2_chapters = _count(conn, "SELECT COUNT(DISTINCT chapter) FROM l2_scenes")
     try:
@@ -169,11 +182,7 @@ def memory_health(conn: sqlite3.Connection, cfg: NovelForgeConfig) -> dict:
             usable_vectors += 1
         else:
             stale_vectors += 1
-    orphan_vectors = _count(
-        conn,
-        "SELECT COUNT(*) FROM scene_vec v"
-        " LEFT JOIN l2_scenes s ON s.id=v.scene_id WHERE s.id IS NULL",
-    )
+    orphan_vectors = max(0, vectors - (usable_vectors + stale_vectors))
     summaries = _count(conn, "SELECT COUNT(DISTINCT chapter) FROM chapter_summaries")
     warnings: list[str] = []
     if missing:
