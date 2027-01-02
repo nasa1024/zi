@@ -199,6 +199,8 @@ async function mockWorkspaceApis(page: Page): Promise<void> {
   });
 }
 
+test.use({ reducedMotion: 'reduce' });
+
 test.beforeEach(async ({ page }) => {
   await mockWorkspaceApis(page);
 });
@@ -273,6 +275,10 @@ for (const viewport of [
 
     const nav = page.locator('.workspace-primary-nav');
     await expect(nav).toBeVisible();
+    // Wait for entrance animations (e.g. .writing-workspace desk-open) to settle before measuring layout
+    await page.evaluate(async () => {
+      await Promise.all(document.getAnimations().map((anim) => anim.finished));
+    });
     const navBox = (await nav.boundingBox())!;
 
     if (viewport.width > 860) {
